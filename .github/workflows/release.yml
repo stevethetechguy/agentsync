@@ -4,13 +4,19 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
-  id-token: write  # lets PyPI trust this workflow, so no token is stored anywhere
-
 jobs:
+  # The full test suite on macOS, Linux and Windows. Nothing is published unless it passes.
+  test:
+    uses: ./.github/workflows/test.yml
+    permissions:
+      contents: read
+
   release:
+    needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write  # lets PyPI trust this workflow, so no token is stored anywhere
     environment:
       name: pypi
       url: https://pypi.org/project/agsy/
@@ -35,8 +41,6 @@ jobs:
             exit 1
           fi
 
-      - run: uv sync
-      - run: uv run pytest -q
       - run: uv build
 
       - name: Write the release notes from CHANGELOG.md

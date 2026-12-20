@@ -2,6 +2,16 @@
 
 Every release of agsy, newest first. Versions follow [Semantic Versioning](https://semver.org): a patch release fixes bugs, a minor release adds features without breaking anything, and a major release breaks something.
 
+## [0.5.1] - 2026-12-20
+
+### Fixed
+
+- `agsy watch` could miss a save on Windows. Windows updates a file's timestamp only every ~16 ms, so a second quick save could keep the same one. It now compares file contents.
+
+### Changed
+
+- A release runs the full test suite on macOS, Linux and Windows before anything is published.
+
 ## [0.5.0] - 2026-12-20
 
 ### Changed
