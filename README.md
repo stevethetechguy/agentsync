@@ -115,25 +115,6 @@ repos:
       - id: agsy-check
 ```
 
-## Working with a team
-
-Treat `agents/` like code and the copies like a lockfile.
-
-- **Edit `agents/`, never the copies.** agsy rewrites a copy that was changed by hand, and `agsy check` reports it.
-- **Commit the copies.** The tools read them straight from the repo, so a fresh clone works without agsy.
-- **If a merge conflicts in an agent,** resolve the conflict in `agents/<name>.md`, run `agsy sync` to rewrite its copies, and stage everything. Don't merge the copies by hand. agsy won't sync a file that still has conflict markers, so a half-finished merge can't reach the tools.
-- **Keep personal agents out of the repo,** in each tool's folder in your home directory, such as `~/.claude/agents/`. When a project agent and a personal agent share a name, Claude Code uses the project's.
-
-To collapse the copies in GitHub's pull request view so reviews show only the source change, add this to `.gitattributes`. It also collapses agents you made by hand in those folders.
-
-```gitattributes
-.claude/agents/*.md linguist-generated
-.codex/agents/*.toml linguist-generated
-.cursor/agents/*.md linguist-generated
-.gemini/agents/*.md linguist-generated
-.grok/agents/*.md linguist-generated
-```
-
 ## Updating and uninstalling
 
 ```sh

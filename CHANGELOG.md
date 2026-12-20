@@ -8,10 +8,6 @@ Every release of agsy, newest first. Versions follow [Semantic Versioning](https
 
 - An agent file with merge conflict markers is now an error for `sync`, `check` and `watch`. Before, agsy copied the `<<<<<<<` and `>>>>>>>` lines into every tool, and `agsy check` passed.
 
-### Added
-
-- A "Working with a team" section in the README: edit only `agents/`, resolve conflicts with `agsy sync`, keep personal agents out of the repo, and collapse the copies in pull requests.
-
 ## [0.5.1] - 2026-12-20
 
 ### Fixed
