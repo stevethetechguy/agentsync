@@ -2,6 +2,25 @@
 
 Every release of agsy, newest first. Versions follow [Semantic Versioning](https://semver.org): a patch release fixes bugs, a minor release adds features without breaking anything, and a major release breaks something.
 
+## [0.8.0] - 2026-12-20
+
+### Changed
+
+- **Breaking:** `agents.toml` and `agents.local.toml` move into a `.agsy/` folder, next to each tool's own folder, the way `.claude/` holds `settings.json` and `settings.local.json`. A project with the files at its root gets an error that points here.
+
+### Upgrading from 0.7
+
+Move both files into a new `.agsy/` folder, then run `agsy sync`:
+
+```sh
+mkdir .agsy
+git mv agents.toml .agsy/agents.toml
+mv agents.local.toml .agsy/agents.local.toml   # if you have local agents
+agsy sync
+```
+
+The sync adds `/.agsy/agents.local.toml` to `.gitignore`. The old `/agents.local.toml` line can be deleted. The copies keep their names, so only their first comment line changes.
+
 ## [0.7.0] - 2026-12-20
 
 ### Changed
