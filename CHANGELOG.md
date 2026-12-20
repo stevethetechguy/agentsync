@@ -2,6 +2,12 @@
 
 Every release of agsy, newest first. Versions follow [Semantic Versioning](https://semver.org): a patch release fixes bugs, a minor release adds features without breaking anything, and a major release breaks something.
 
+## [0.6.0] - 2026-12-20
+
+### Added
+
+- Local agents: an agent file named `<name>.local.md` is synced like any other, with `.local` in each copy's name, and kept out of git. agsy adds lines to `.gitignore` that ignore `agents/*.local.md` and those copies, once, during `agsy install` or the first sync that finds a local agent.
+
 ## [0.5.2] - 2026-12-20
 
 ### Fixed

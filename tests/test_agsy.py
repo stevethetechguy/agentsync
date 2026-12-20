@@ -215,6 +215,73 @@ def test_watch_sees_a_save_that_keeps_the_same_timestamp(tmp_path):
     assert "You build more." in (root / ".claude/agents/demo-builder.md").read_text()
 
 
+# Local agents.
+
+
+NOTES = """---
+name: my-notes
+description: Keeps my notes.
+---
+
+You keep my notes.
+"""
+
+
+def git(root, *args):
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True).stdout
+
+
+def visible_to_git(root):
+    return git(root, "status", "--porcelain", "--untracked-files=all")
+
+
+def local_copies(name):
+    return [rel.replace(f"/{name}.", f"/{name}.local.") for rel in copies(name)]
+
+
+def test_a_local_agent_is_synced_but_never_committed(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    (root / "agents/my-notes.local.md").write_text(NOTES)
+    git(root, "init", "-q")
+
+    assert sync(root)[0] == "wrote .gitignore"
+    for rel in local_copies("my-notes"):
+        text = (root / rel).read_text()
+        assert "from agents/my-notes.local.md." in text
+        assert re.search(r'^name ?[:=] ?"?my-notes"?$', text, re.MULTILINE)
+    assert "demo-builder" in visible_to_git(root)
+    assert "my-notes" not in visible_to_git(root)
+    assert sync(root) == []
+
+    (root / "agents/my-notes.local.md").unlink()
+    sync(root)
+    assert not any((root / rel).exists() for rel in local_copies("my-notes"))
+
+
+def test_the_gitignore_lines_are_added_once_and_keep_yours(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    (root / ".gitignore").write_text("node_modules/")
+    install(root)
+    install(root)
+    text = (root / ".gitignore").read_text()
+    assert text.startswith("node_modules/\n\n# agsy: local agents")
+    assert text.count("# agsy") == 1
+    assert "/.codex/agents/*.local.toml\n" in text
+
+
+def test_a_local_agent_cannot_share_a_name_with_a_shared_one(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    (root / "agents/demo-builder.local.md").write_text(BUILDER)
+    with pytest.raises(ValueError, match="can't both exist"):
+        sync(root)
+
+
+def test_sync_leaves_gitignore_alone_without_local_agents(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    sync(root)
+    assert not (root / ".gitignore").exists()
+
+
 # Installing hooks.
 
 
