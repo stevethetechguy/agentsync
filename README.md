@@ -1,8 +1,8 @@
 # agsy
 
-[![PyPI](https://img.shields.io/pypi/v/agsy)](https://pypi.org/project/agsy/)
+[![PyPI](https://img.shields.io/pypi/v/agsy?label=pypi)](https://pypi.org/project/agsy/)
 [![tests](https://github.com/stevethetechguy/agsy/actions/workflows/test.yml/badge.svg)](https://github.com/stevethetechguy/agsy/actions/workflows/test.yml)
-[![python](https://img.shields.io/pypi/pyversions/agsy)](https://pypi.org/project/agsy/)
+[![python](https://img.shields.io/pypi/pyversions/agsy?label=python)](https://pypi.org/project/agsy/)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 Write your AI coding agents once. Use them in Claude Code, Codex, Gemini CLI and Grok Build.
