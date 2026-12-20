@@ -189,7 +189,7 @@ With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`
 ```yaml
 repos:
   - repo: https://github.com/stevethetechguy/asink-cli
-    rev: v0.14.0
+    rev: v0.14.1
     hooks:
       - id: asink-check
 ```

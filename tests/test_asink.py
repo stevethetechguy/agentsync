@@ -893,14 +893,14 @@ def pypi(tmp_path, monkeypatch):
 
 def test_upgrade_installs_the_newest_with_uv(pypi, capsys):
     assert cli.main(["upgrade"]) == 0
-    assert pypi == [["uv", "tool", "install", "asink-cli@latest"]]  # @latest also drops an old pin
-    assert capsys.readouterr().out.startswith("asink 0.12.0 -> 0.13.0: uv tool install")
+    assert pypi == [["uv", "tool", "install", "--refresh-package", "asink-cli", "asink-cli@latest"]]  # @latest also drops an old pin
+    assert capsys.readouterr().out.startswith("asink 0.12.0 -> 0.13.0: uv tool install --refresh-package asink-cli")
 
 
 @pytest.mark.parametrize("version", ["0.13.0", "v0.13.0"])
 def test_upgrade_to_a_version_installs_that_one(pypi, version):
     assert cli.main(["upgrade", version]) == 0
-    assert pypi == [["uv", "tool", "install", "asink-cli==0.13.0"]]
+    assert pypi == [["uv", "tool", "install", "--refresh-package", "asink-cli", "asink-cli==0.13.0"]]
 
 
 def test_upgrade_to_a_version_that_doesnt_exist_is_an_error_and_changes_nothing(pypi, capsys):
@@ -922,7 +922,7 @@ def test_upgrade_never_goes_back_unless_you_name_the_version(pypi, monkeypatch, 
     assert capsys.readouterr().out == "asink 0.14.0 is already installed.\n"
     assert pypi == []
     assert cli.main(["upgrade", "0.12.0"]) == 0
-    assert pypi == [["uv", "tool", "install", "asink-cli==0.12.0"]]
+    assert pypi == [["uv", "tool", "install", "--refresh-package", "asink-cli", "asink-cli==0.12.0"]]
 
 
 def test_upgrade_uses_pipx_when_pipx_installed_asink(pypi, tmp_path):
@@ -940,4 +940,4 @@ def test_upgrade_says_what_to_run_when_it_cant(pypi, tmp_path, monkeypatch, caps
     (tmp_path / "uv-receipt.toml").write_text("")
     monkeypatch.setattr(cli.subprocess, "run", lambda command: subprocess.CompletedProcess(command, 1))  # uv failed
     assert cli.main(["upgrade"]) == 1
-    assert "Run it yourself: uv tool install asink-cli@latest" in capsys.readouterr().err
+    assert "Run it yourself: uv tool install --refresh-package asink-cli asink-cli@latest" in capsys.readouterr().err
