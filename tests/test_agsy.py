@@ -695,7 +695,7 @@ def test_check_reports_out_of_date_copies(tmp_path, monkeypatch, capsys):
     assert lines[-1].strip() == "Run agsy sync to update them."
 
 
-@pytest.mark.parametrize("flag", ["-V", "-v", "--version"])
+@pytest.mark.parametrize("flag", ["-V", "--version"])
 def test_cli_version_flags(flag, capsys):
     with pytest.raises(SystemExit) as exit:
         cli.main([flag])

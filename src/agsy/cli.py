@@ -485,7 +485,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="agsy",
         description="Write AI coding agents once in .agsy/agents.toml and copy them into the format each coding tool reads.",
     )
-    parser.add_argument("-V", "-v", "--version", action="version", version=f"agsy {__version__}", help="show agsy's version")
+    parser.add_argument("-V", "--version", action="version", version=f"agsy {__version__}", help="show agsy's version")
     commands = parser.add_subparsers(dest="command", metavar="<command>", title="commands")
     install_command = commands.add_parser("install", help="choose your tools, add sync hooks to their settings, then sync")
     install_command.add_argument("--tools", metavar="NAMES", help=f"comma-separated, instead of checkboxes: {','.join(TOOLS)}")

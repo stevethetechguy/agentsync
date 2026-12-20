@@ -147,7 +147,7 @@ agsy check     report on agsy's files and the copies, and exit 1 if anything is 
 agsy watch     sync on every change to .agsy/agents.toml until Ctrl+C
 ```
 
-`agsy help`, `agsy --help` or `-h` lists the commands, and `agsy --version`, `-V` or `-v` shows the version. Run the commands anywhere in the project. agsy works from the root of the git repository. `sync` prints nothing when everything is already in sync.
+`agsy help`, `agsy --help` or `-h` lists the commands, and `agsy --version` or `-V` shows the version. Run the commands anywhere in the project. agsy works from the root of the git repository. `sync` prints nothing when everything is already in sync.
 
 ## CI and pre-commit
 

@@ -6,7 +6,7 @@ Every release of agsy, newest first. Versions follow [Semantic Versioning](https
 
 ### Added
 
-- `agsy -V` and `agsy -v` show the version, like `agsy --version`.
+- `agsy -V` shows the version, like `agsy --version`, as in uv and ruff.
 - `agsy help` shows the help, like `agsy --help`. `agsy` with no command shows it too, instead of an error.
 
 ### Changed
