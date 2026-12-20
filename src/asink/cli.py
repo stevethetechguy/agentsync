@@ -230,7 +230,7 @@ def read_agents(root: Path, local: bool = False) -> list[Agent]:
         old = next((name for name in OLD_SOURCES if (root / name).exists()), None)
         if old:
             raise FileNotFoundError(f"no {SOURCE} in {root}. asink reads {SOURCE} instead of {old} since 0.8.0: "
-                                    "see https://github.com/stevethetechguy/asink/blob/main/CHANGELOG.md")
+                                    "see https://github.com/stevethetechguy/asink-cli/blob/main/CHANGELOG.md")
         raise FileNotFoundError(f"no {SOURCE} in {root}. Run asink install first.")
     return parse_agents(text, rel, local)
 

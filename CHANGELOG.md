@@ -10,7 +10,7 @@ agsy is now called asink. On PyPI it's `asink-cli`, since PyPI doesn't allow the
 
 1. `uv tool uninstall agsy`, then `uv tool install asink-cli`.
 2. Run `asink install` in each project. It moves `.agsy/` to `.asink/`, with its line in `.gitignore`, and replaces agsy's hooks and copies with asink's.
-3. If you use the pre-commit hook, change the repo to `https://github.com/stevethetechguy/asink`, `rev` to `v0.12.0`, and the id to `asink-check`.
+3. If you use the pre-commit hook, change the repo to `https://github.com/stevethetechguy/asink-cli`, `rev` to `v0.12.0`, and the id to `asink-check`.
 
 Once a project's hooks run `asink sync`, everyone working on it needs asink installed.
 
@@ -21,7 +21,7 @@ Once a project's hooks run `asink sync`, everyone working on it needs asink inst
 
 ### Changed
 
-- The command, the GitHub repo and the project folder are named asink: `asink sync`, `.asink/agents.toml`. The PyPI package is `asink-cli`. Grok Build's hooks move to `.grok/hooks/asink.json`, and the pre-commit hook is `asink-check`.
+- The command and the project folder are named asink: `asink sync`, `.asink/agents.toml`. The PyPI package and the GitHub repo are `asink-cli`. Grok Build's hooks move to `.grok/hooks/asink.json`, and the pre-commit hook is `asink-check`.
 - The fields are listed in the order an agent usually has them: `description`, `readonly`, `tools`, `instructions`.
 
 ## [0.11.0] - 2026-12-20

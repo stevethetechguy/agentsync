@@ -1,7 +1,7 @@
 # asink
 
 [![PyPI](https://img.shields.io/pypi/v/asink-cli?label=pypi)](https://pypi.org/project/asink-cli/)
-[![tests](https://github.com/stevethetechguy/asink/actions/workflows/test.yml/badge.svg)](https://github.com/stevethetechguy/asink/actions/workflows/test.yml)
+[![tests](https://github.com/stevethetechguy/asink-cli/actions/workflows/test.yml/badge.svg)](https://github.com/stevethetechguy/asink-cli/actions/workflows/test.yml)
 [![python](https://img.shields.io/pypi/pyversions/asink-cli?label=python)](https://pypi.org/project/asink-cli/)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -169,7 +169,7 @@ With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`
 
 ```yaml
 repos:
-  - repo: https://github.com/stevethetechguy/asink
+  - repo: https://github.com/stevethetechguy/asink-cli
     rev: v0.12.0
     hooks:
       - id: asink-check

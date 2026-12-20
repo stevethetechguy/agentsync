@@ -3,8 +3,8 @@
 ## Development
 
 ```sh
-git clone https://github.com/stevethetechguy/asink.git
-cd asink
+git clone https://github.com/stevethetechguy/asink-cli.git
+cd asink-cli
 uv sync
 uv run pytest
 ```
