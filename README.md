@@ -1,8 +1,8 @@
 # asink
 
-[![PyPI](https://img.shields.io/pypi/v/asink?label=pypi)](https://pypi.org/project/asink/)
+[![PyPI](https://img.shields.io/pypi/v/asink-cli?label=pypi)](https://pypi.org/project/asink-cli/)
 [![tests](https://github.com/stevethetechguy/asink/actions/workflows/test.yml/badge.svg)](https://github.com/stevethetechguy/asink/actions/workflows/test.yml)
-[![python](https://img.shields.io/pypi/pyversions/asink?label=python)](https://pypi.org/project/asink/)
+[![python](https://img.shields.io/pypi/pyversions/asink-cli?label=python)](https://pypi.org/project/asink-cli/)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 Write your AI coding agents once. Use them in Claude Code, Codex, Gemini CLI and Grok Build.
@@ -29,14 +29,16 @@ wrote .codex/agents/reviewer.toml
 With [uv](https://docs.astral.sh/uv/):
 
 ```sh
-uv tool install asink
+uv tool install asink-cli
 ```
 
 Or with [pipx](https://pipx.pypa.io):
 
 ```sh
-pipx install asink
+pipx install asink-cli
 ```
+
+The package is `asink-cli`, since PyPI doesn't allow the name `asink`. The command it installs is `asink`.
 
 asink runs on macOS, Linux and Windows, with Python 3.12 or later. uv downloads a suitable Python for you if you don't have one.
 
@@ -176,11 +178,11 @@ repos:
 ## Updating and uninstalling
 
 ```sh
-uv tool upgrade asink      # or: pipx upgrade asink
-uv tool uninstall asink    # or: pipx uninstall asink
+uv tool upgrade asink-cli      # or: pipx upgrade asink-cli
+uv tool uninstall asink-cli    # or: pipx uninstall asink-cli
 ```
 
-[CHANGELOG.md](CHANGELOG.md) lists what changed in each release. asink was called agsy before 0.12.0: to switch, run `uv tool uninstall agsy`, then `uv tool install asink`, then `asink install` in each project, which moves `.agsy/` to `.asink/` and replaces agsy's hooks and copies. Before uninstalling, remove the `asink sync` hook entries from the four settings files. The copies are ordinary files, so every tool keeps its agents.
+[CHANGELOG.md](CHANGELOG.md) lists what changed in each release. asink was called agsy before 0.12.0: to switch, run `uv tool uninstall agsy`, then `uv tool install asink-cli`, then `asink install` in each project, which moves `.agsy/` to `.asink/` and replaces agsy's hooks and copies. Before uninstalling, remove the `asink sync` hook entries from the four settings files. The copies are ordinary files, so every tool keeps its agents.
 
 ## Contributing
 
