@@ -109,6 +109,18 @@ instructions = '''
 
 A tool in an agent's list that isn't in `config.toml` is skipped. So taking a tool off an agent's list, or dropping it from `config.toml`, removes that agent's copy from the tool's folder on the next sync.
 
+## Agents for every project
+
+Agents you want in every project go in your home folder:
+
+```sh
+asink install --global
+```
+
+It works as in a project, with your home folder in the project's place. It asks which tools you use and saves them in `~/.asink/config.toml`, adds the sync hooks to each tool's settings there, such as `~/.claude/settings.json`, and creates `~/.asink/agents.toml`. Each tool gets its copies in its folder in your home folder, such as `~/.claude/agents/`, and reads them in every project.
+
+`sync`, `check` and `watch` take `--global` too. The hooks run `asink sync --global`, so they keep the copies in your home folder up to date from any project. Codex runs them only after you trust them in `/hooks`, and Gemini CLI and Grok Build only in folders you trust. `asink sync --global` updates the copies at any time. There's no `agents.local.toml` in your home folder, since nothing there is committed.
+
 ## What it writes
 
 | Tool | In `config.toml` | Agents | Hooks |
@@ -152,7 +164,7 @@ asink check     report on asink's files and the copies, and exit 1 if anything i
 asink watch     sync on every change to .asink/agents.toml until Ctrl+C
 ```
 
-`asink help`, `asink --help` or `-h` lists the commands, and `asink --version` or `-V` shows the version. Run the commands anywhere in the project. asink works from the root of the git repository. `sync` prints nothing when everything is already in sync.
+Add `--global` to any of them for the agents in your home folder. `asink help`, `asink --help` or `-h` lists the commands, and `asink --version` or `-V` shows the version. Run the commands anywhere in the project. asink works from the root of the git repository. `sync` prints nothing when everything is already in sync.
 
 ## CI and pre-commit
 
@@ -173,7 +185,7 @@ With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`
 ```yaml
 repos:
   - repo: https://github.com/stevethetechguy/asink-cli
-    rev: v0.12.0
+    rev: v0.13.0
     hooks:
       - id: asink-check
 ```

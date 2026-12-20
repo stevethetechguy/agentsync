@@ -2,6 +2,12 @@
 
 Every release of asink, called agsy before 0.12.0, newest first. Versions follow [Semantic Versioning](https://semver.org): a patch release fixes bugs, a minor release adds features without breaking anything, and a major release breaks something.
 
+## [0.13.0] - 2026-12-20
+
+### Added
+
+- `--global`, for agents you want in every project. `asink install --global` sets asink up in your home folder: the agents go in `~/.asink/agents.toml`, and each tool gets its copies in its folder there, such as `~/.claude/agents/`, which it reads in every project. Its hooks run `asink sync --global`, so they keep those copies up to date from any project. `sync`, `check` and `watch` take `--global` too.
+
 ## [0.12.0] - 2026-12-20
 
 agsy is now called asink. On PyPI it's `asink-cli`, since PyPI doesn't allow the name `asink`. The `agsy` package stays at 0.11.0.

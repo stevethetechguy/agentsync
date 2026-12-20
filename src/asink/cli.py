@@ -26,7 +26,7 @@ LOCAL = ".local"
 GITIGNORE_HEADER = "# asink: local agents and their copies"
 CONFIG = ".asink/config.toml"
 CONFIG_HEADER = """\
-# asink settings. Run asink install to change them with checkboxes, or edit this file.
+# asink settings. Run {install} to change them with checkboxes, or edit this file.
 # tools: the tools that get a copy of each agent. They are claude-code, codex,
 # gemini-cli and grok-build.
 """
@@ -39,7 +39,7 @@ FIELDS = {"description": str, "readonly": bool, "tools": list, "instructions": s
 REQUIRED = ["description", "instructions"]
 STARTER = """\
 # Your AI coding agents. asink copies each one into the format of Claude Code, Codex,
-# Gemini CLI and Grok Build. Add one like this, then run asink sync:
+# Gemini CLI and Grok Build. Add one like this, then run {sync}:
 #
 # [agents.reviewer]
 # description = "Reviews code for bugs. Use after making changes."
@@ -80,8 +80,8 @@ HOOK_FILES = {
 }
 # Grok Build's hooks before 0.10, in Cursor's format, and before 0.12, when asink was agsy.
 OLD_HOOK_FILES = [".cursor/hooks.json", ".grok/hooks/agsy.json"]
-# Each hook runs "asink sync --hook <event>": plain words, so it runs the same in sh, bash,
-# cmd and PowerShell.
+# Each hook runs "asink sync --hook <event>", or in your home folder "asink sync --global --hook
+# <event>": plain words, so it runs the same in sh, bash, cmd and PowerShell.
 HOOK_COMMAND = "asink sync"
 # asink was called agsy before 0.12. asink install moves agsy's folder, .agsy/, to .asink/,
 # and what agsy wrote counts as asink's own, so its copies and hooks are replaced too.
@@ -217,26 +217,44 @@ def find_root(start: Path) -> Path:
     return next((folder for folder in (start, *start.parents) if (folder / ".git").exists()), start)
 
 
+def is_home(root: Path) -> bool:
+    """Whether root is your home folder, which holds the agents for every project: asink
+    install --global, or any command run there. It has no agents.local.toml, since nothing
+    there is committed, and its hooks run asink sync --global, so they work in any project."""
+    return root.resolve() == Path.home().resolve()
+
+
+def _command(root: Path, name: str) -> str:
+    return f"asink {name} --global" if is_home(root) else f"asink {name}"
+
+
+def shown(text: str, root: Path) -> str:
+    """Text with the paths in your home folder written from ~/, so neither you nor the AI takes
+    ~/.asink/agents.toml for a project's .asink/agents.toml."""
+    return re.sub(r"(?<![\w/~])\.(?=[a-z])", "~/.", text) if is_home(root) else text
+
+
 def read_agents(root: Path, local: bool = False) -> list[Agent]:
     """The agents in agents.toml, or with local, in agents.local.toml, which can be left out."""
     rel = LOCAL_SOURCE if local else SOURCE
     text = _read(root / rel)
     if text is None and local:
         return []
-    if text is None and (root / OLD_FOLDER).is_dir():
-        raise FileNotFoundError(f"no {SOURCE} in {root}, but there's {OLD_FOLDER}/ from agsy, asink's old name. "
-                                f"Run asink install to move it to {FOLDER}/.")
-    if text is None:
+    if text is None and not is_home(root):  # a project that an earlier version set up
+        if (root / OLD_FOLDER).is_dir():
+            raise FileNotFoundError(f"no {SOURCE} in {root}, but there's {OLD_FOLDER}/ from agsy, asink's old name. "
+                                    f"Run asink install to move it to {FOLDER}/.")
         old = next((name for name in OLD_SOURCES if (root / name).exists()), None)
         if old:
             raise FileNotFoundError(f"no {SOURCE} in {root}. asink reads {SOURCE} instead of {old} since 0.8.0: "
                                     "see https://github.com/stevethetechguy/asink-cli/blob/main/CHANGELOG.md")
-        raise FileNotFoundError(f"no {SOURCE} in {root}. Run asink install first.")
+    if text is None:
+        raise FileNotFoundError(f"no {SOURCE} in {root}. Run {_command(root, 'install')} first.")
     return parse_agents(text, rel, local)
 
 
 def load_agents(root: Path) -> list[Agent]:
-    agents = read_agents(root) + read_agents(root, local=True)
+    agents = read_agents(root) + ([] if is_home(root) else read_agents(root, local=True))
     shared = {agent.name for agent in agents if not agent.local}
     for agent in agents:
         if agent.local and agent.name in shared:
@@ -251,7 +269,7 @@ def load_config(root: Path, missing_ok: bool = False) -> list[str]:
     if text is None:
         if missing_ok:
             return list(TOOLS)
-        raise ValueError(f"no {CONFIG} in {root}. Run asink install to choose your tools.")
+        raise ValueError(f"no {CONFIG} in {root}. Run {_command(root, 'install')} to choose your tools.")
     try:
         settings = tomllib.loads(text.replace("\r\n", "\n"))
     except tomllib.TOMLDecodeError as error:
@@ -302,14 +320,14 @@ def plan(root: Path) -> tuple[dict[str, str], list[str]]:
         one = len(theirs) == 1
         raise ValueError(
             f"{', '.join(theirs)} {'has' if one else 'have'} no asink header, so asink won't overwrite {'it' if one else 'them'}. "
-            f"Rename the agent in {SOURCE}, or delete {'the file' if one else 'those files'}, then run asink sync."
+            f"Rename the agent in {SOURCE}, or delete {'the file' if one else 'those files'}, then run {_command(root, 'sync')}."
         )
     edited = [rel for rel in [*writes, *stale] if generated(current.get(rel)) and edited_by_hand(current[rel])]
     if edited:
         one = len(edited) == 1
         raise ValueError(
             f"{', '.join(edited)} {'was' if one else 'were'} edited by hand, so asink won't overwrite {'it' if one else 'them'}. "
-            f"Make the change in {SOURCE} or {LOCAL_SOURCE}, then delete {'the copy' if one else 'those copies'} and run asink sync."
+            f"Make the change in {SOURCE}{'' if is_home(root) else f' or {LOCAL_SOURCE}'}, then delete {'the copy' if one else 'those copies'} and run {_command(root, 'sync')}."
         )
     return writes, stale
 
@@ -317,7 +335,7 @@ def plan(root: Path) -> tuple[dict[str, str], list[str]]:
 def sync(root: Path) -> list[str]:
     writes, stale = plan(root)
     # The .gitignore lines go first, so git never sees a local agent's copies.
-    ignored = ignore_local(root) if (root / LOCAL_SOURCE).is_file() else []
+    ignored = ignore_local(root) if (root / LOCAL_SOURCE).is_file() and not is_home(root) else []
     for rel, text in writes.items():
         _write(root / rel, text)
     for rel in stale:
@@ -343,7 +361,7 @@ def report(root: Path) -> tuple[list[str], bool]:
         return f"{len(agents)} {kind}agent{'' if len(agents) == 1 else 's'}"
 
     lines = [status(lambda: f"{SOURCE}: {count(read_agents(root))}")]
-    if (root / LOCAL_SOURCE).is_file():
+    if (root / LOCAL_SOURCE).is_file() and not is_home(root):
         lines.append(status(lambda: f"{LOCAL_SOURCE}: {count(read_agents(root, local=True), 'local ')}"))
     lines.append(status(lambda: f"{CONFIG}: {', '.join(load_config(root))}"))
     if any(line.startswith("error") for line in lines):
@@ -353,7 +371,7 @@ def report(root: Path) -> tuple[list[str], bool]:
     except (OSError, ValueError) as error:
         return lines + [f"error  {error}"], False
     if problems:
-        return lines + [f"error  {problem}" for problem in problems] + ["       Run asink sync to update them."], False
+        return lines + [f"error  {problem}" for problem in problems] + [f"       Run {_command(root, 'sync')} to update them."], False
     return lines + ["ok     The copies in each tool's folder are up to date."], True
 
 
@@ -368,9 +386,9 @@ def watch(root: Path, interval: float = 0.5, should_stop: Callable[[], bool] = l
             if current != last:
                 last = current
                 for change in sync(root):
-                    print(f"{time.strftime('%H:%M:%S')} {change}", flush=True)
+                    print(f"{time.strftime('%H:%M:%S')} {shown(change, root)}", flush=True)
         except (OSError, ValueError) as error:
-            print(f"{time.strftime('%H:%M:%S')} asink: {error}", file=sys.stderr, flush=True)
+            print(f"{time.strftime('%H:%M:%S')} asink: {shown(str(error), root)}", file=sys.stderr, flush=True)
         time.sleep(interval)
 
 
@@ -416,7 +434,7 @@ def install(root: Path, tools: list[str] | None = None) -> list[str]:
     everything else in them. A tool that was dropped loses asink's hook."""
     changes = move_old_folder(root)  # first, so agsy's config.toml is read
     tools = check_tools(tools, "--tools") if tools is not None else load_config(root, missing_ok=True)
-    config = CONFIG_HEADER + f"tools = [{', '.join(json.dumps(tool) for tool in tools)}]\n"
+    config = CONFIG_HEADER.format(install=_command(root, "install")) + f"tools = [{', '.join(json.dumps(tool) for tool in tools)}]\n"
     if _read(root / CONFIG) != config:
         changes.append(f"{'updated' if (root / CONFIG).exists() else 'wrote'} {CONFIG}")
         _write(root / CONFIG, config)
@@ -436,7 +454,7 @@ def install(root: Path, tools: list[str] | None = None) -> list[str]:
                 del hooks[event]
         if rel in hooked:
             for event, matcher in events.items():
-                command = {"type": "command", "command": f"{HOOK_COMMAND} --hook {event}"}
+                command = {"type": "command", "command": f"{_command(root, 'sync')} --hook {event}"}
                 hooks.setdefault(event, []).append({"matcher": matcher, "hooks": [command]} if matcher else {"hooks": [command]})
         if not hooks:
             del settings["hooks"]
@@ -449,9 +467,9 @@ def install(root: Path, tools: list[str] | None = None) -> list[str]:
             changes.append(f"{'updated' if path.exists() else 'wrote'} {rel}")
             _write(path, text)
     if not (root / SOURCE).exists():
-        _write(root / SOURCE, STARTER)
+        _write(root / SOURCE, STARTER.format(sync=_command(root, "sync")))
         changes.append(f"wrote {SOURCE}")
-    return changes + ignore_local(root) + sync(root)
+    return changes + ([] if is_home(root) else ignore_local(root)) + sync(root)
 
 
 def move_old_folder(root: Path) -> list[str]:
@@ -515,27 +533,29 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("-V", "--version", action="version", version=f"asink {__version__}", help="show asink's version")
     commands = parser.add_subparsers(dest="command", metavar="<command>", title="commands")
-    install_command = commands.add_parser("install", help="choose your tools, add sync hooks to their settings, then sync")
+    home = argparse.ArgumentParser(add_help=False)
+    home.add_argument("--global", dest="home", action="store_true", help="for the agents in ~/.asink/agents.toml, which every project gets")
+    install_command = commands.add_parser("install", parents=[home], help="choose your tools, add sync hooks to their settings, then sync")
     install_command.add_argument("--tools", metavar="NAMES", help=f"comma-separated, instead of checkboxes: {','.join(TOOLS)}")
-    sync_command = commands.add_parser("sync", help="copy the agents in .asink/agents.toml into each tool's folder")
+    sync_command = commands.add_parser("sync", parents=[home], help="copy the agents in .asink/agents.toml into each tool's folder")
     sync_command.add_argument("--hook", metavar="EVENT", help="for the tools' hooks: print nothing, or a problem as JSON for the AI and you, and exit 0")
-    commands.add_parser("check", help="report on asink's files and the copies, and exit 1 if anything is wrong")
-    commands.add_parser("watch", help="sync on every change to .asink/agents.toml until Ctrl+C")
+    commands.add_parser("check", parents=[home], help="report on asink's files and the copies, and exit 1 if anything is wrong")
+    commands.add_parser("watch", parents=[home], help="sync on every change to .asink/agents.toml until Ctrl+C")
     commands.add_parser("help", help="show this help")
     args = parser.parse_args(argv)
     if args.command in (None, "help"):  # plain asink shows the help too, as uv and ruff do
         parser.print_help()
         return 0 if args.command else 2
 
-    root = find_root(Path.cwd())
+    root = Path.home() if args.home else find_root(Path.cwd())
     try:
         if args.command == "check":
             lines, ok = report(root)
-            print("\n".join(lines))
+            print(shown("\n".join(lines), root))
             if not ok:
                 return 1
         elif args.command == "watch":
-            print(f"Watching {SOURCE}. Press Ctrl+C to stop.", flush=True)
+            print(shown(f"Watching {SOURCE}. Press Ctrl+C to stop.", root), flush=True)
             watch(root)
         elif args.command == "install":
             if args.tools is not None:
@@ -545,15 +565,16 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 tools = None  # not in a terminal, as in CI: keep config.toml as it is
             for change in install(root, tools):
-                print(change)
+                print(shown(change, root))
         else:
             changes = sync(root)
             if not args.hook:  # a hook prints only JSON, which some tools insist on
                 for change in changes:
-                    print(change)
+                    print(shown(change, root))
     except KeyboardInterrupt:
         return 130
     except (OSError, ValueError) as error:
+        error = ValueError(shown(str(error), root))
         if getattr(args, "hook", None):
             print(hook_reply(args.hook, error))
             return 0
