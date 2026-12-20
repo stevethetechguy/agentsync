@@ -2,6 +2,23 @@
 
 Every release of agsy, newest first. Versions follow [Semantic Versioning](https://semver.org): a patch release fixes bugs, a minor release adds features without breaking anything, and a major release breaks something.
 
+## [0.10.0] - 2026-12-20
+
+### Added
+
+- When agsy can't sync, as with a typo in `.agsy/agents.toml` or a copy edited by hand, its hooks tell the AI, which can fix the problem, and show you the message. They never fail, so nothing is blocked. Before, the error went only to the tool's hook log.
+- Gemini CLI runs a sync when a session starts, as the other tools do.
+
+### Changed
+
+- The hooks run `agsy sync --hook <event>`, which prints nothing or a JSON reply for the tool, instead of `agsy sync`.
+- Grok Build's hooks are in `.grok/hooks/agsy.json`, in Grok Build's own format, instead of `.cursor/hooks.json`. Its Cursor-format hooks couldn't pass anything to the AI.
+- `agsy install` removes a settings file that held only agsy's hooks when you drop that tool, instead of leaving it empty.
+
+### Upgrading
+
+Upgrade agsy, then run `agsy install` in each project. It replaces the old hooks and takes agsy's entries out of `.cursor/hooks.json`. Codex asks you to trust the changed hooks once, in `/hooks`. Everyone who works in the project needs agsy 0.10.0 or later, since an older agsy doesn't know `--hook`.
+
 ## [0.9.0] - 2026-12-20
 
 ### Added

@@ -61,7 +61,7 @@ TOOLS = {
     "claude-code": ("Claude Code", ["claude"], ".claude/settings.json"),
     "codex": ("Codex", ["codex"], ".codex/hooks.json"),
     "gemini-cli": ("Gemini CLI", ["gemini"], ".gemini/settings.json"),
-    "grok-build": ("Grok Build", ["cursor", "grok"], ".cursor/hooks.json"),
+    "grok-build": ("Grok Build", ["cursor", "grok"], ".grok/hooks/agsy.json"),
 }
 READONLY = {
     "claude": ["tools: Read, Grep, Glob"],
@@ -71,16 +71,16 @@ READONLY = {
 }
 
 # The hooks install adds: each tool's settings file, the events that run a sync, and
-# the tool calls each event matches (None matches all). Grok Build reads .cursor/hooks.json,
-# which has a flat format.
+# the tool calls each event matches (None matches all).
 HOOK_FILES = {
     ".claude/settings.json": {"SessionStart": None, "PostToolUse": "Write|Edit"},
     ".codex/hooks.json": {"SessionStart": None, "PostToolUse": "apply_patch|Edit|Write"},
-    ".gemini/settings.json": {"AfterTool": "write_file|replace"},
-    ".cursor/hooks.json": {"sessionStart": None, "afterFileEdit": None},
+    ".gemini/settings.json": {"SessionStart": None, "AfterTool": "write_file|replace"},
+    ".grok/hooks/agsy.json": {"SessionStart": None, "PostToolUse": "Edit|Write"},
 }
-FLAT_HOOK_FILE = ".cursor/hooks.json"
-# Plain, so it runs the same in sh, bash, cmd and PowerShell.
+OLD_HOOK_FILE = ".cursor/hooks.json"  # Grok Build's hooks before 0.10, in Cursor's format
+# Each hook runs "agsy sync --hook <event>": plain words, so it runs the same in sh, bash,
+# cmd and PowerShell.
 HOOK_COMMAND = "agsy sync"
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -354,7 +354,7 @@ def install(root: Path, tools: list[str] | None = None) -> list[str]:
         changes.append(f"{'updated' if (root / CONFIG).exists() else 'wrote'} {CONFIG}")
         _write(root / CONFIG, config)
     hooked = {TOOLS[tool][2] for tool in tools}
-    for rel, events in HOOK_FILES.items():
+    for rel, events in [*HOOK_FILES.items(), (OLD_HOOK_FILE, {})]:
         path = root / rel
         if rel not in hooked and HOOK_COMMAND not in (_read(path) or ""):
             continue  # a tool you don't use, with no agsy hook to take out
@@ -362,22 +362,21 @@ def install(root: Path, tools: list[str] | None = None) -> list[str]:
             settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
         except ValueError as error:
             raise ValueError(f"{rel} isn't valid JSON: {error}") from None
-        flat = rel == FLAT_HOOK_FILE
-        if flat:
-            settings.setdefault("version", 1)
         hooks = settings.setdefault("hooks", {})
         for event in list(hooks):  # take out agsy's hooks first, so installing again adds nothing
-            hooks[event] = [kept for entry in hooks[event] if (kept := _without_agsy(entry, flat))]
+            hooks[event] = [kept for entry in hooks[event] if (kept := _without_agsy(entry))]
             if not hooks[event]:
                 del hooks[event]
         if rel in hooked:
             for event, matcher in events.items():
-                if flat:
-                    entry = {"command": HOOK_COMMAND}
-                else:
-                    command = {"type": "command", "command": HOOK_COMMAND}
-                    entry = {"matcher": matcher, "hooks": [command]} if matcher else {"hooks": [command]}
-                hooks.setdefault(event, []).append(entry)
+                command = {"type": "command", "command": f"{HOOK_COMMAND} --hook {event}"}
+                hooks.setdefault(event, []).append({"matcher": matcher, "hooks": [command]} if matcher else {"hooks": [command]})
+        if not hooks:
+            del settings["hooks"]
+        if set(settings) <= {"version"}:  # nothing left, besides the version a Cursor file has
+            path.unlink()
+            changes.append(f"removed {rel}")
+            continue
         text = json.dumps(settings, indent=2) + "\n"
         if _read(path) != text:
             _write(path, text)
@@ -388,18 +387,27 @@ def install(root: Path, tools: list[str] | None = None) -> list[str]:
     return changes + ignore_local(root) + sync(root)
 
 
-def _without_agsy(entry: dict, flat: bool) -> dict | None:
+def _without_agsy(entry: dict) -> dict | None:
     """The hook entry without agsy's commands, or None if nothing else is left."""
     def ours(hook: dict) -> bool:
         return HOOK_COMMAND in hook.get("command", "")
 
-    if flat:
+    if "hooks" not in entry:  # Cursor's format, which holds one command
         return None if ours(entry) else entry
     hooks = entry.get("hooks", [])
     kept = [hook for hook in hooks if not ours(hook)]
     if len(kept) == len(hooks):
         return entry
     return {**entry, "hooks": kept} if kept else None
+
+
+def hook_reply(event: str, error: Exception) -> str:
+    """What agsy sync --hook prints when it can't sync: the problem, for the AI, which can fix
+    it, and for you. The hook still succeeds, so nothing is blocked."""
+    return json.dumps({
+        "systemMessage": f"agsy: {error}",
+        "hookSpecificOutput": {"hookEventName": event, "additionalContext": f"agsy couldn't update the agent copies: {error}"},
+    })
 
 
 def _read(path: Path) -> str | None:
@@ -423,7 +431,8 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True, metavar="<command>")
     install_command = commands.add_parser("install", help="choose your tools, add sync hooks to their settings, then sync")
     install_command.add_argument("--tools", metavar="NAMES", help=f"comma-separated, instead of checkboxes: {','.join(TOOLS)}")
-    commands.add_parser("sync", help="copy the agents in .agsy/agents.toml into each tool's folder")
+    sync_command = commands.add_parser("sync", help="copy the agents in .agsy/agents.toml into each tool's folder")
+    sync_command.add_argument("--hook", metavar="EVENT", help="for the tools' hooks: print nothing, or a problem as JSON for the AI and you, and exit 0")
     commands.add_parser("check", help="exit 1 if any copy is out of date, without changing anything")
     commands.add_parser("watch", help="sync on every change to .agsy/agents.toml until Ctrl+C")
     args = parser.parse_args(argv)
@@ -448,11 +457,16 @@ def main(argv: list[str] | None = None) -> int:
             for change in install(root, tools):
                 print(change)
         else:
-            for change in sync(root):
-                print(change)
+            changes = sync(root)
+            if not args.hook:  # a hook prints only JSON, which some tools insist on
+                for change in changes:
+                    print(change)
     except KeyboardInterrupt:
         return 130
     except (OSError, ValueError) as error:
+        if getattr(args, "hook", None):
+            print(hook_reply(args.hook, error))
+            return 0
         print(f"agsy: {error}", file=sys.stderr)
         return 1
     return 0
