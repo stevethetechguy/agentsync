@@ -1,13 +1,13 @@
 [project]
 name = "asink-cli"  # PyPI doesn't allow "asink". The command is asink.
-version = "0.13.0"
-description = "Write your AI coding agents once. Use them in Claude Code, Codex, Gemini CLI and Grok Build."
+version = "0.14.0"
+description = "Write your AI coding agents once. Use them in Claude Code, Codex, Gemini CLI, Grok Build and Antigravity."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "stevethetechguy" }]
-keywords = ["ai", "agents", "subagents", "claude-code", "codex", "gemini-cli", "grok-build", "cursor", "cli"]
+keywords = ["ai", "agents", "subagents", "claude-code", "codex", "gemini-cli", "grok-build", "antigravity", "cursor", "cli"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
