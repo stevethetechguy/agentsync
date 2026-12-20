@@ -695,6 +695,24 @@ def test_check_reports_out_of_date_copies(tmp_path, monkeypatch, capsys):
     assert lines[-1].strip() == "Run agsy sync to update them."
 
 
+@pytest.mark.parametrize("flag", ["-V", "--version"])
+def test_cli_version_flags(flag, capsys):
+    with pytest.raises(SystemExit) as exit:
+        cli.main([flag])
+    assert exit.value.code == 0
+    assert capsys.readouterr().out == f"agsy {cli.__version__}\n"
+
+
+@pytest.mark.parametrize("args, code", [(["help"], 0), (["-h"], 0), (["--help"], 0), ([], 2)])
+def test_cli_help(args, code, capsys):
+    try:
+        assert cli.main(args) == code
+    except SystemExit as exit:  # argparse's own -h and --help
+        assert exit.code == code
+    out = capsys.readouterr().out
+    assert out.startswith("usage: agsy") and "install" in out and "check" in out
+
+
 def test_cli_reports_errors_without_a_traceback(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     assert cli.main(["sync"]) == 1

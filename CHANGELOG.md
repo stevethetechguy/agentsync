@@ -2,6 +2,17 @@
 
 Every release of agsy, newest first. Versions follow [Semantic Versioning](https://semver.org): a patch release fixes bugs, a minor release adds features without breaking anything, and a major release breaks something.
 
+## [0.12.0] - 2026-12-20
+
+### Added
+
+- `agsy -V` shows the version, like `agsy --version`, as in uv and ruff.
+- `agsy help` shows the help, like `agsy --help`. `agsy` with no command shows it too, instead of an error.
+
+### Changed
+
+- The fields are listed in the order an agent usually has them: `description`, `readonly`, `tools`, `instructions`.
+
 ## [0.11.0] - 2026-12-20
 
 ### Added
