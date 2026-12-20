@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from asink import cli
-from asink.cli import ask_tools, check, find_root, install, parse_agents, render_codex, sync, watch
+from asink.cli import ask_tools, check, find_root, init, parse_agents, render_codex, sync, watch
 
 QA = """
 [agents.demo-qa]
@@ -273,8 +273,8 @@ def test_a_local_agent_is_synced_but_never_committed(tmp_path):
 def test_the_gitignore_lines_are_added_once_and_keep_yours(tmp_path):
     root = make_project(tmp_path, BUILDER)
     (root / ".gitignore").write_text("node_modules/")
-    install(root)
-    install(root)
+    init(root)
+    init(root)
     text = (root / ".gitignore").read_text()
     assert text.startswith("node_modules/\n\n# asink: local agents")
     assert text.count("# asink") == 1
@@ -399,13 +399,13 @@ def test_dropping_a_tool_removes_it_from_agents_that_list_it(tmp_path):
     assert check(root) == []
 
 
-def test_a_missing_config_is_an_error_until_install_writes_it(tmp_path):
+def test_a_missing_config_is_an_error_until_init_writes_it(tmp_path):
     root = make_project(tmp_path, BUILDER)
     (root / ".asink/config.toml").unlink()
     for run in (sync, check):
-        with pytest.raises(ValueError, match=r"no \.asink/config\.toml in .*Run asink install to choose your tools"):
+        with pytest.raises(ValueError, match=r"no \.asink/config\.toml in .*Run asink init to choose your tools"):
             run(root)
-    install(root)  # outside a terminal, every tool
+    init(root)  # outside a terminal, every tool
     assert tomllib.loads((root / ".asink/config.toml").read_text()) == {"tools": list(cli.TOOLS)}
     assert check(root) == []
 
@@ -425,24 +425,24 @@ def test_a_bad_config_explains_the_problem(tmp_path, text, message):
         sync(root)
 
 
-def test_install_saves_the_tools_and_hooks_only_those(tmp_path):
+def test_init_saves_the_tools_and_hooks_only_those(tmp_path):
     root = make_project(tmp_path, BUILDER)
     (root / ".asink/config.toml").unlink()
-    assert install(root, ["claude-code"])[:2] == ["wrote .asink/config.toml", "wrote .claude/settings.json"]
+    assert init(root, ["claude-code"])[:2] == ["wrote .asink/config.toml", "wrote .claude/settings.json"]
     assert tomllib.loads((root / ".asink/config.toml").read_text()) == {"tools": ["claude-code"]}
     assert (root / ".claude/settings.json").exists()
     assert not any((root / folder).exists() for folder in (".codex", ".cursor", ".grok", ".gemini"))
 
 
-def test_install_with_fewer_tools_takes_out_only_asinks_hooks(tmp_path):
+def test_init_with_fewer_tools_takes_out_only_asinks_hooks(tmp_path):
     root = make_project(tmp_path, BUILDER)
-    install(root)
+    init(root)
     codex = json.loads((root / ".codex/hooks.json").read_text())
     codex["hooks"]["Stop"] = [{"hooks": [{"type": "command", "command": "say done"}]}]
     (root / ".codex/hooks.json").write_text(json.dumps(codex))
     (root / ".gemini/settings.json").write_text('{"theme": "dark", "hooks": {}}')  # no asink hook left
 
-    changes = install(root, ["claude-code"])
+    changes = init(root, ["claude-code"])
     assert json.loads((root / ".codex/hooks.json").read_text())["hooks"] == {"Stop": codex["hooks"]["Stop"]}
     assert (root / ".gemini/settings.json").read_text() == '{"theme": "dark", "hooks": {}}'
     assert "removed .grok/hooks/asink.json" in changes  # only asink's hooks were in it
@@ -450,12 +450,12 @@ def test_install_with_fewer_tools_takes_out_only_asinks_hooks(tmp_path):
     assert not (root / ".codex/agents/demo-builder.toml").exists()
 
 
-def test_cli_install_takes_tools_without_checkboxes(tmp_path, monkeypatch, capsys):
+def test_cli_init_takes_tools_without_checkboxes(tmp_path, monkeypatch, capsys):
     make_project(tmp_path, BUILDER)
     monkeypatch.chdir(tmp_path)
-    assert cli.main(["install", "--tools", "codex, gemini-cli"]) == 0
+    assert cli.main(["init", "--tools", "codex, gemini-cli"]) == 0
     assert tomllib.loads((tmp_path / ".asink/config.toml").read_text()) == {"tools": ["codex", "gemini-cli"]}
-    assert cli.main(["install", "--tools", "vscode"]) == 1
+    assert cli.main(["init", "--tools", "vscode"]) == 1
     assert "asink: --tools: unknown tool 'vscode'" in capsys.readouterr().err
 
 
@@ -551,7 +551,7 @@ def hook_commands(root):
     return found
 
 
-def test_install_adds_one_sync_hook_per_event_and_keeps_yours(tmp_path):
+def test_init_adds_one_sync_hook_per_event_and_keeps_yours(tmp_path):
     root = make_project(tmp_path, BUILDER)
     (root / ".claude").mkdir()
     yours = {"permissions": {"allow": ["Bash(ls)"]},
@@ -559,9 +559,9 @@ def test_install_adds_one_sync_hook_per_event_and_keeps_yours(tmp_path):
                        "SessionStart": [{"hooks": [{"type": "command", "command": "asink sync"}]}]}}
     (root / ".claude/settings.json").write_text(json.dumps(yours))
 
-    install(root)
+    init(root)
     first = {rel: (root / rel).read_text() for rel in cli.HOOK_FILES}
-    assert install(root) == []
+    assert init(root) == []
     assert first == {rel: (root / rel).read_text() for rel in cli.HOOK_FILES}
 
     claude = json.loads(first[".claude/settings.json"])
@@ -574,29 +574,29 @@ def test_install_adds_one_sync_hook_per_event_and_keeps_yours(tmp_path):
     assert all((root / rel).exists() for rel in copies("demo-builder"))
 
 
-def test_install_starts_an_agents_toml_with_an_example(tmp_path):
-    assert "wrote .asink/agents.toml" in install(tmp_path)
+def test_init_starts_an_agents_toml_with_an_example(tmp_path):
+    assert "wrote .asink/agents.toml" in init(tmp_path)
     text = (tmp_path / ".asink/agents.toml").read_text()
     assert parse_agents(text) == []
     uncommented = "\n".join(line.removeprefix("#").removeprefix(" ") for line in text.splitlines())
     assert parse_one(uncommented[uncommented.index("[agents."):]).name == "reviewer"
 
 
-def test_install_keeps_an_existing_agents_toml(tmp_path):
+def test_init_keeps_an_existing_agents_toml(tmp_path):
     root = make_project(tmp_path, BUILDER)
-    install(root)
+    init(root)
     assert (root / ".asink/agents.toml").read_text() == BUILDER
 
 
 def test_hook_commands_work_in_every_shell(tmp_path):
     # sh, bash, cmd and PowerShell all run plain words the same way.
-    install(make_project(tmp_path, BUILDER))
+    init(make_project(tmp_path, BUILDER))
     commands = [command for found in hook_commands(tmp_path).values() for command in found]
     assert all(re.fullmatch(r"[a-z]+ [a-z]+ --[a-z]+ [A-Za-z]+", command) for command in commands), commands
 
 
 @pytest.mark.parametrize("yours", [[], [{"command": "say done"}]])
-def test_install_moves_grok_hooks_out_of_cursor_hooks_json(tmp_path, yours):
+def test_init_moves_grok_hooks_out_of_cursor_hooks_json(tmp_path, yours):
     # Before 0.10, Grok Build's hooks were in .cursor/hooks.json, in Cursor's format.
     root = make_project(tmp_path, BUILDER)
     old = {"version": 1, "hooks": {"sessionStart": [{"command": "agsy sync"}], "afterFileEdit": [{"command": "agsy sync"}]}}
@@ -604,7 +604,7 @@ def test_install_moves_grok_hooks_out_of_cursor_hooks_json(tmp_path, yours):
         old["hooks"]["stop"] = yours
     write(root / ".cursor/hooks.json", json.dumps(old))
 
-    changes = install(root, ["grok-build"])
+    changes = init(root, ["grok-build"])
     assert "asink sync --hook PostToolUse" in (root / ".grok/hooks/asink.json").read_text()
     if yours:
         assert json.loads((root / ".cursor/hooks.json").read_text()) == {"version": 1, "hooks": {"stop": yours}}
@@ -625,16 +625,16 @@ def as_agsy_wrote_it(root):
     (root / ".grok/hooks/asink.json").rename(root / ".grok/hooks/agsy.json")
 
 
-def test_install_upgrades_a_project_agsy_made(tmp_path):
+def test_init_upgrades_a_project_agsy_made(tmp_path):
     root = make_project(tmp_path, QA)
     write(root / ".asink/agents.local.toml", BUILDER)
-    install(root)
+    init(root)
     write(root / ".gitignore", "node_modules/\n" + (root / ".gitignore").read_text())
     as_agsy_wrote_it(root)
-    with pytest.raises(FileNotFoundError, match=r"there's \.agsy/ from agsy, asink's old name\. Run asink install"):
+    with pytest.raises(FileNotFoundError, match=r"there's \.agsy/ from agsy, asink's old name\. Run asink init"):
         sync(root)
 
-    changes = install(root)
+    changes = init(root)
     assert changes[:2] == ["moved .agsy to .asink", "updated .gitignore"]
     assert "removed .grok/hooks/agsy.json" in changes
     assert check(root) == []
@@ -643,12 +643,12 @@ def test_install_upgrades_a_project_agsy_made(tmp_path):
     assert (root / ".gitignore").read_text().startswith("node_modules/\n# asink: local agents and their copies\n/.asink/agents.local.toml\n")
 
 
-def test_install_explains_a_broken_settings_file(tmp_path):
+def test_init_explains_a_broken_settings_file(tmp_path):
     root = make_project(tmp_path, BUILDER)
     (root / ".codex").mkdir()
     (root / ".codex/hooks.json").write_text("{not json")
     with pytest.raises(ValueError, match=r"\.codex/hooks\.json isn't valid JSON"):
-        install(root)
+        init(root)
 
 
 # Agents for every project, in your home folder.
@@ -666,9 +666,9 @@ def home(tmp_path, monkeypatch):
 def test_global_agents_go_to_the_tool_folders_in_your_home(home, tmp_path, monkeypatch):
     project = make_project(tmp_path / "project", QA)
     monkeypatch.chdir(project)
-    assert cli.main(["install", "--global", "--tools", "claude-code,codex"]) == 0
+    assert cli.main(["init", "--global", "--tools", "claude-code,codex"]) == 0
     assert "then run asink sync --global:" in (home / ".asink/agents.toml").read_text()
-    assert "Run asink install --global to change them" in (home / ".asink/config.toml").read_text()
+    assert "Run asink init --global to change them" in (home / ".asink/config.toml").read_text()
     write(home / ".asink/agents.toml", BUILDER)
     assert cli.main(["sync", "--global"]) == 0
     assert (home / ".claude/agents/demo-builder.md").exists()
@@ -679,17 +679,17 @@ def test_global_agents_go_to_the_tool_folders_in_your_home(home, tmp_path, monke
 
 
 def test_global_hooks_sync_your_home_from_any_project(home):
-    install(home, list(cli.TOOLS))
+    init(home, list(cli.TOOLS))
     commands = hook_commands(home)
     assert commands[".claude/settings.json SessionStart"] == ["asink sync --global --hook SessionStart"]
     assert all(command.startswith("asink sync --global --hook ") for found in commands.values() for command in found)
-    install(home, list(cli.TOOLS))
+    init(home, list(cli.TOOLS))
     assert hook_commands(home) == commands
 
 
 def test_your_home_has_no_local_agents_or_gitignore(home):
     write(home / ".asink/agents.local.toml", BUILDER)
-    install(home, ["claude-code"])
+    init(home, ["claude-code"])
     assert sync(home) == []
     assert not (home / ".gitignore").exists()
     assert not (home / ".claude/agents/demo-builder.local.md").exists()
@@ -698,16 +698,16 @@ def test_your_home_has_no_local_agents_or_gitignore(home):
 def test_global_errors_name_the_global_command(home, capsys):
     (home / "agents").mkdir()  # a folder of your own, not one an earlier asink made
     assert cli.main(["sync", "--global"]) == 1
-    assert capsys.readouterr().err == f"asink: no ~/.asink/agents.toml in {home}. Run asink install --global first.\n"
+    assert capsys.readouterr().err == f"asink: no ~/.asink/agents.toml in {home}. Run asink init --global first.\n"
     write(home / ".asink/agents.toml", "")
     assert cli.main(["check", "--global"]) == 1
-    assert "Run asink install --global to choose your tools." in capsys.readouterr().out
+    assert "Run asink init --global to choose your tools." in capsys.readouterr().out
 
 
 def test_global_paths_start_at_your_home(home, tmp_path, monkeypatch, capsys):
     # So a hook's message in a project points the AI at ~/.asink/agents.toml, not the project's.
     monkeypatch.chdir(make_project(tmp_path / "project"))
-    assert cli.main(["install", "--global", "--tools", "claude-code"]) == 0
+    assert cli.main(["init", "--global", "--tools", "claude-code"]) == 0
     assert "wrote ~/.claude/settings.json\n" in capsys.readouterr().out
     write(home / ".asink/agents.toml", QA.replace("readonly", "readOnly"))
     assert cli.main(["sync", "--global", "--hook", "SessionStart"]) == 0
@@ -805,7 +805,8 @@ def test_cli_help(args, code, capsys):
     except SystemExit as exit:  # argparse's own -h and --help
         assert exit.code == code
     out = capsys.readouterr().out
-    assert out.startswith("usage: asink") and "install" in out and "check" in out
+    assert out.startswith("usage: asink") and "init" in out and "check" in out
+    assert "install" not in out  # installing is for asink itself: uv tool install asink-cli
 
 
 def test_cli_reports_errors_without_a_traceback(tmp_path, monkeypatch, capsys):
