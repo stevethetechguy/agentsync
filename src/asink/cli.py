@@ -572,9 +572,10 @@ def upgrade(version: str | None = None) -> None:
         print(f"asink {__version__} is already installed.")  # plain upgrade never goes back
         return
     # uv and pipx each leave a file in the environment they install a tool into. The newest
-    # goes in as @latest, which also drops a pin an earlier install left in uv's records.
+    # goes in as @latest, which also drops a pin an earlier install left in uv's records, and
+    # --refresh-package makes uv ask PyPI again, so a release from minutes ago isn't missed.
     if (Path(sys.prefix) / "uv-receipt.toml").exists():
-        command = ["uv", "tool", "install", f"asink-cli=={target}" if version else "asink-cli@latest"]
+        command = ["uv", "tool", "install", "--refresh-package", "asink-cli", f"asink-cli=={target}" if version else "asink-cli@latest"]
     elif (Path(sys.prefix) / "pipx_metadata.json").exists():
         command = ["pipx", "install", "--force", f"asink-cli=={target}"]
     else:

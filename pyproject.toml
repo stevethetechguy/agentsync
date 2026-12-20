@@ -1,6 +1,6 @@
 [project]
 name = "asink-cli"  # PyPI doesn't allow "asink". The command is asink.
-version = "0.14.0"
+version = "0.14.1"
 description = "Write your AI coding agents once. Use them in Claude Code, Codex, Gemini CLI, Grok Build and Antigravity."
 readme = "README.md"
 requires-python = ">=3.12"

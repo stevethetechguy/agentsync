@@ -2,6 +2,12 @@
 
 Every release of asink, called agsy before 0.12.0, newest first. Versions follow [Semantic Versioning](https://semver.org): a patch release fixes bugs, a minor release adds features without breaking anything, and a major release breaks something.
 
+## [0.14.1] - 2026-12-20
+
+### Fixed
+
+- `asink upgrade` right after a release: uv could use its cached list of asink's versions, keep the old version and report success. asink now asks uv to check PyPI again with `--refresh-package asink-cli`.
+
 ## [0.14.0] - 2026-12-20
 
 ### Added
