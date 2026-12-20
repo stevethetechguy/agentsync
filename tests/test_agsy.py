@@ -349,6 +349,19 @@ def with_tools(agent, *tools):
     return agent.replace(header, f"{header}\ntools = {json.dumps(list(tools))}")
 
 
+@pytest.mark.parametrize("yours", ["---\nname: demo-builder\ndescription: Mine.\n---\nMy own.\n", "garbage {{{\n"])
+def test_a_file_without_agsys_header_is_never_overwritten(tmp_path, yours):
+    # Your own agent with the same name as one in agents.toml, or a copy whose header was lost.
+    root = make_project(tmp_path, BUILDER)
+    write(root / ".gemini/agents/demo-builder.md", yours)
+    for run in (sync, check):
+        with pytest.raises(ValueError, match=r"\.gemini/agents/demo-builder\.md has no agsy header"):
+            run(root)
+    assert (root / ".gemini/agents/demo-builder.md").read_text() == yours
+    (root / ".gemini/agents/demo-builder.md").unlink()
+    assert "wrote .gemini/agents/demo-builder.md" in sync(root)
+
+
 def test_an_agent_goes_only_to_its_tools(tmp_path):
     root = make_project(tmp_path, BUILDER, with_tools(QA, "gemini-cli"))
     sync(root)

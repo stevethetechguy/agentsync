@@ -11,6 +11,7 @@ Every release of agsy, newest first. Versions follow [Semantic Versioning](https
 ### Fixed
 
 - `agsy install` says "wrote" for a settings file it creates, instead of "updated".
+- agsy no longer overwrites a file without its header, such as your own agent with the same name as one in `.agsy/agents.toml`, or a copy whose header was lost. `sync` and `check` stop with an error that names it.
 
 ## [0.10.0] - 2026-12-20
 

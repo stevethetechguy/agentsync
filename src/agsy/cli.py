@@ -250,8 +250,9 @@ def check_tools(tools: object, where: str) -> list[str]:
 
 def plan(root: Path) -> tuple[dict[str, str], list[str]]:
     """The copies to write, and the old copies to remove, including those of tools no
-    longer in config.toml or in an agent's tools. Only files agsy generated are ever removed, so agents you make
-    in a tool's folder are left alone. A copy edited by hand is an error, never overwritten."""
+    longer in config.toml or in an agent's tools. Only files agsy generated are ever removed or
+    overwritten, so agents you make in a tool's folder are left alone. A copy edited by hand is
+    an error, never overwritten."""
     tools = load_config(root)
     wanted = {}
     for agent in load_agents(root):
@@ -268,6 +269,13 @@ def plan(root: Path) -> tuple[dict[str, str], list[str]]:
     }
     writes = {rel: text for rel, text in wanted.items() if current.get(rel) != text}
     stale = [rel for rel, text in current.items() if rel not in wanted and MARKER in (text or "")[:200]]
+    theirs = [rel for rel in writes if rel in current and MARKER not in (current[rel] or "")[:200]]
+    if theirs:  # such as your own agent with the same name, or a copy whose header was lost
+        one = len(theirs) == 1
+        raise ValueError(
+            f"{', '.join(theirs)} {'has' if one else 'have'} no agsy header, so agsy won't overwrite {'it' if one else 'them'}. "
+            f"Rename the agent in {SOURCE}, or delete {'the file' if one else 'those files'}, then run agsy sync."
+        )
     edited = [rel for rel in [*writes, *stale] if MARKER in (current.get(rel) or "")[:200] and edited_by_hand(current[rel])]
     if edited:
         one = len(edited) == 1
