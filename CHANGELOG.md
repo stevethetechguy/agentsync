@@ -2,6 +2,41 @@
 
 Every release of agsy, newest first. Versions follow [Semantic Versioning](https://semver.org): a patch release fixes bugs, a minor release adds features without breaking anything, and a major release breaks something.
 
+## [0.7.0] - 2026-12-20
+
+### Changed
+
+- **Breaking:** agents live in one file, `agents.toml`, with an `[agents.<name>]` section for each, instead of one Markdown file per agent in `agents/`. Local agents move from `agents/<name>.local.md` to `agents.local.toml`.
+- An unknown field or section in `agents.toml` is an error, so a typo such as `readOnly` doesn't go unnoticed.
+- `agsy install` creates `agents.toml` with a commented example, instead of an empty `agents/` folder.
+
+### Upgrading from 0.6
+
+For each `agents/<name>.md`, add a section to `agents.toml`. The frontmatter's `description` and `readonly` stay fields, and the text after the frontmatter becomes `instructions`:
+
+```markdown
+---
+name: reviewer
+description: Reviews code for bugs.
+readonly: true
+---
+
+Review the changes. Don't edit files.
+```
+
+becomes
+
+```toml
+[agents.reviewer]
+description = "Reviews code for bugs."
+readonly = true
+instructions = '''
+Review the changes. Don't edit files.
+'''
+```
+
+Then delete `agents/` and run `agsy sync`. The copies keep their names, so only their first comment line changes. Move local agents to `agents.local.toml` the same way. The next sync adds `/agents.local.toml` to `.gitignore`.
+
 ## [0.6.0] - 2026-12-20
 
 ### Added
