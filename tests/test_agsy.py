@@ -371,9 +371,11 @@ def test_install_with_fewer_tools_takes_out_only_agsys_hooks(tmp_path):
     (root / ".codex/hooks.json").write_text(json.dumps(codex))
     (root / ".gemini/settings.json").write_text('{"theme": "dark", "hooks": {}}')  # no agsy hook left
 
-    install(root, ["claude-code"])
+    changes = install(root, ["claude-code"])
     assert json.loads((root / ".codex/hooks.json").read_text())["hooks"] == {"Stop": codex["hooks"]["Stop"]}
     assert (root / ".gemini/settings.json").read_text() == '{"theme": "dark", "hooks": {}}'
+    assert "removed .grok/hooks/agsy.json" in changes  # only agsy's hooks were in it
+    assert not (root / ".grok/hooks/agsy.json").exists()
     assert not (root / ".codex/agents/demo-builder.toml").exists()
 
 
@@ -496,8 +498,8 @@ def test_install_adds_one_sync_hook_per_event_and_keeps_yours(tmp_path):
     assert claude["hooks"]["Stop"] == yours["hooks"]["Stop"]
     commands = hook_commands(root)
     commands.pop(".claude/settings.json Stop")
-    assert len(commands) == 7
-    assert all(found == [cli.HOOK_COMMAND] for found in commands.values()), commands
+    assert commands == {f"{rel} {event}": [f"agsy sync --hook {event}"]
+                        for rel, events in cli.HOOK_FILES.items() for event in events}
     assert all((root / rel).exists() for rel in copies("demo-builder"))
 
 
@@ -515,9 +517,29 @@ def test_install_keeps_an_existing_agents_toml(tmp_path):
     assert (root / ".agsy/agents.toml").read_text() == BUILDER
 
 
-def test_hook_command_works_in_every_shell():
-    # sh, bash, cmd and PowerShell all run a plain command the same way.
-    assert re.fullmatch(r"[a-z]+ [a-z]+", cli.HOOK_COMMAND)
+def test_hook_commands_work_in_every_shell(tmp_path):
+    # sh, bash, cmd and PowerShell all run plain words the same way.
+    install(make_project(tmp_path, BUILDER))
+    commands = [command for found in hook_commands(tmp_path).values() for command in found]
+    assert all(re.fullmatch(r"[a-z]+ [a-z]+ --[a-z]+ [A-Za-z]+", command) for command in commands), commands
+
+
+@pytest.mark.parametrize("yours", [[], [{"command": "say done"}]])
+def test_install_moves_grok_hooks_out_of_cursor_hooks_json(tmp_path, yours):
+    # Before 0.10, Grok Build's hooks were in .cursor/hooks.json, in Cursor's format.
+    root = make_project(tmp_path, BUILDER)
+    old = {"version": 1, "hooks": {"sessionStart": [{"command": "agsy sync"}], "afterFileEdit": [{"command": "agsy sync"}]}}
+    if yours:
+        old["hooks"]["stop"] = yours
+    write(root / ".cursor/hooks.json", json.dumps(old))
+
+    changes = install(root, ["grok-build"])
+    assert "agsy sync --hook PostToolUse" in (root / ".grok/hooks/agsy.json").read_text()
+    if yours:
+        assert json.loads((root / ".cursor/hooks.json").read_text()) == {"version": 1, "hooks": {"stop": yours}}
+    else:
+        assert "removed .cursor/hooks.json" in changes
+        assert not (root / ".cursor/hooks.json").exists()
 
 
 def test_install_explains_a_broken_settings_file(tmp_path):
@@ -529,6 +551,37 @@ def test_install_explains_a_broken_settings_file(tmp_path):
 
 
 # Command line.
+
+
+def run_hook(root, monkeypatch, capsys, event="PostToolUse"):
+    monkeypatch.chdir(root)
+    assert cli.main(["sync", "--hook", event]) == 0  # a hook never fails, so it never blocks the tool
+    return capsys.readouterr()
+
+
+def test_hook_prints_nothing_when_all_is_well(tmp_path, monkeypatch, capsys):
+    root = make_project(tmp_path, BUILDER)
+    assert run_hook(root, monkeypatch, capsys) == ("", "")
+    assert check(root) == []
+
+
+def test_hook_tells_the_ai_and_you_about_a_broken_file(tmp_path, monkeypatch, capsys):
+    root = make_project(tmp_path, QA.replace("readonly", "readOnly"))
+    reply = json.loads(run_hook(root, monkeypatch, capsys, "SessionStart").out)
+    problem = "unknown field 'readOnly'"
+    assert problem in reply["systemMessage"]
+    assert reply["hookSpecificOutput"]["hookEventName"] == "SessionStart"
+    assert problem in reply["hookSpecificOutput"]["additionalContext"]
+
+
+def test_hook_tells_the_ai_about_a_copy_edited_by_hand(tmp_path, monkeypatch, capsys):
+    root = make_project(tmp_path, BUILDER)
+    sync(root)
+    with (root / ".claude/agents/demo-builder.md").open("a") as copy:
+        copy.write("Also run the linter.\n")
+    reply = json.loads(run_hook(root, monkeypatch, capsys).out)
+    assert ".claude/agents/demo-builder.md was edited by hand" in reply["hookSpecificOutput"]["additionalContext"]
+    assert "Also run the linter." in (root / ".claude/agents/demo-builder.md").read_text()
 
 
 def test_cli_version_check_and_sync(tmp_path, monkeypatch, capsys):
