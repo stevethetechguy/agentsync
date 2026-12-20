@@ -184,7 +184,9 @@ def watch(root: Path, interval: float = 0.5, should_stop: Callable[[], bool] = l
     last = None
     while not should_stop():
         try:
-            current = {path.name: path.stat().st_mtime_ns for path in (root / SOURCE).glob("*.md")}
+            # Compare contents, not timestamps: Windows updates a file's timestamp only
+            # every ~16 ms, so a second quick save can keep the same one.
+            current = {path.name: path.read_bytes() for path in (root / SOURCE).glob("*.md")}
             if current != last:
                 last = current
                 for change in sync(root):

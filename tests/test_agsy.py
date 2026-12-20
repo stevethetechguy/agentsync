@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import subprocess
 import sys
@@ -160,13 +161,9 @@ def test_root_is_the_git_repo_even_from_a_subfolder(tmp_path):
 # Watching.
 
 
-def test_watch_survives_a_bad_file_and_recovers(tmp_path, capsys):
-    root = make_project(tmp_path, BUILDER)
-    steps = iter([
-        lambda: None,
-        lambda: (root / "agents/half-written.md").write_text("oops"),
-        lambda: (root / "agents/half-written.md").write_text("---\nname: half-written\ndescription: d\n---\nok\n"),
-    ])
+def run_watch(root, *edits):
+    """Run watch, making one edit between each check, then stop."""
+    steps = iter([lambda: None, *edits])
 
     def should_stop():
         step = next(steps, None)
@@ -175,8 +172,31 @@ def test_watch_survives_a_bad_file_and_recovers(tmp_path, capsys):
         return step is None
 
     watch(root, interval=0, should_stop=should_stop)
+
+
+def test_watch_survives_a_bad_file_and_recovers(tmp_path, capsys):
+    root = make_project(tmp_path, BUILDER)
+    run_watch(
+        root,
+        lambda: (root / "agents/half-written.md").write_text("oops"),
+        lambda: (root / "agents/half-written.md").write_text("---\nname: half-written\ndescription: d\n---\nok\n"),
+    )
     assert "must start with a --- frontmatter block" in capsys.readouterr().err
     assert (root / ".claude/agents/half-written.md").exists()
+
+
+def test_watch_sees_a_save_that_keeps_the_same_timestamp(tmp_path):
+    # Windows updates timestamps coarsely, so two quick saves can share one.
+    root = make_project(tmp_path, BUILDER)
+    source = root / "agents/demo-builder.md"
+    before = source.stat()
+
+    def save_with_same_timestamp():
+        source.write_text(BUILDER.replace("You build things.", "You build more."))
+        os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    run_watch(root, save_with_same_timestamp)
+    assert "You build more." in (root / ".claude/agents/demo-builder.md").read_text()
 
 
 # Installing hooks.
