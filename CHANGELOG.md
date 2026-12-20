@@ -2,6 +2,14 @@
 
 Every release of asink, called agsy before 0.12.0, newest first. Versions follow [Semantic Versioning](https://semver.org): a patch release fixes bugs, a minor release adds features without breaking anything, and a major release breaks something.
 
+## [0.14.0] - 2026-12-20
+
+### Added
+
+- Antigravity, Google's coding agent, as a tool: `antigravity` in `config.toml`. Each agent gets a copy in `.agents/agents/<name>.md`, and `asink init` adds the sync hooks to `.agents/hooks.json`, in a group named `asink`, keeping your other groups. With `--global`, they go in `~/.gemini/config/agents/` and `~/.gemini/config/hooks.json`, where Antigravity reads them. `readonly = true` limits the agent to `read_file`, since Antigravity has no search tool or read-only setting. Its hooks run `asink sync --hook antigravity`, which replies in Antigravity's own format, so when a session starts the AI hears about a problem such as a typo in `agents.toml`. Antigravity's after-edit hooks can't send a message, so a problem made mid-session shows up when the next one starts.
+
+Gemini CLI stays: companies with Gemini Code Assist licenses and paid API keys still use it, though Google moved personal accounts to Antigravity.
+
 ## [0.13.0] - 2026-12-20
 
 ### Added
