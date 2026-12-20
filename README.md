@@ -75,6 +75,12 @@ One Markdown file per agent, with frontmatter and then the agent's instructions.
 
 A `README.md` in `agents/` is ignored.
 
+### Local agents
+
+Name a file `<name>.local.md` to keep that agent on your machine. agsy syncs it like any other agent, and lists it and its copies in `.git/info/exclude`, git's ignore list for your clone only. So it's never committed, and the project's `.gitignore` stays as it is. Delete the file, and the next sync removes its copies and those lines.
+
+A local agent can't share its name with a project agent.
+
 ## What it writes
 
 | Tool | Agents | Hooks |
@@ -110,7 +116,7 @@ With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`
 ```yaml
 repos:
   - repo: https://github.com/stevethetechguy/agsy
-    rev: v0.5.2
+    rev: v0.6.0
     hooks:
       - id: agsy-check
 ```

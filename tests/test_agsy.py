@@ -215,6 +215,75 @@ def test_watch_sees_a_save_that_keeps_the_same_timestamp(tmp_path):
     assert "You build more." in (root / ".claude/agents/demo-builder.md").read_text()
 
 
+# Local agents.
+
+
+NOTES = """---
+name: my-notes
+description: Keeps my notes.
+---
+
+You keep my notes.
+"""
+
+
+def git(root, *args):
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True).stdout
+
+
+def visible_to_git(root):
+    return git(root, "status", "--porcelain", "--untracked-files=all")
+
+
+def test_a_local_agent_is_synced_but_never_committed(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    (root / "agents/my-notes.local.md").write_text(NOTES)
+    git(root, "init", "-q")
+
+    assert sync(root)[0] == "updated .git/info/exclude"
+    for rel in copies("my-notes"):
+        assert "from agents/my-notes.local.md." in (root / rel).read_text()
+    assert "demo-builder" in visible_to_git(root)
+    assert "my-notes" not in visible_to_git(root)
+    assert sync(root) == []
+
+    (root / "agents/my-notes.local.md").unlink()
+    assert sync(root)[0] == "updated .git/info/exclude"
+    assert not (root / ".claude/agents/my-notes.md").exists()
+    assert "agsy" not in (root / ".git/info/exclude").read_text()
+
+
+def test_a_local_agent_stays_out_of_git_in_a_worktree(tmp_path):
+    main = tmp_path / "main"
+    main.mkdir()
+    git(main, "init", "-q")
+    git(main, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "start")
+    git(main, "worktree", "add", "-q", str(tmp_path / "worktree"))
+    worktree = tmp_path / "worktree"
+    (worktree / "agents").mkdir()
+    (worktree / "agents/my-notes.local.md").write_text(NOTES)
+
+    sync(worktree)
+    assert (worktree / ".claude/agents/my-notes.md").exists()
+    assert visible_to_git(worktree) == ""
+
+
+def test_a_local_agent_cannot_share_a_name_with_a_shared_one(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    (root / "agents/demo-builder.local.md").write_text(BUILDER)
+    with pytest.raises(ValueError, match="can't both exist"):
+        sync(root)
+
+
+def test_a_project_without_local_agents_leaves_git_alone(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    git(root, "init", "-q")
+    exclude = root / ".git/info/exclude"
+    exclude.write_text("# mine, with no final newline")
+    sync(root)
+    assert exclude.read_text() == "# mine, with no final newline"
+
+
 # Installing hooks.
 
 
