@@ -6,10 +6,14 @@ on:
 
 permissions:
   contents: write
+  id-token: write  # lets PyPI trust this workflow, so no token is stored anywhere
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/agsy/
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,12 +51,15 @@ jobs:
             echo "Install this version:"
             echo
             echo '```bash'
-            echo "uv tool install git+https://github.com/${GITHUB_REPOSITORY}.git@${GITHUB_REF_NAME}"
+            echo "uv tool install agsy==${GITHUB_REF_NAME#v}"
             echo '```'
             cat changes.md
           } > notes.md
 
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+
       - name: Publish the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "agentsync ${GITHUB_REF_NAME#v}" --notes-file notes.md --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "agsy ${GITHUB_REF_NAME#v}" --notes-file notes.md --verify-tag

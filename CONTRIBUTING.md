@@ -3,13 +3,13 @@
 ## Development
 
 ```sh
-git clone https://github.com/stevethetechguy/agentsync.git
-cd agentsync
+git clone https://github.com/stevethetechguy/agsy.git
+cd agsy
 uv sync
 uv run pytest
 ```
 
-All the code is in `src/agentsync/cli.py`. It uses only the Python standard library; please keep it that way.
+All the code is in `src/agsy/cli.py`. It uses only the Python standard library; please keep it that way.
 
 Work on a branch, and open a pull request against `main`. The tests run on every pull request.
 
@@ -25,6 +25,6 @@ Work on a branch, and open a pull request against `main`. The tests run on every
    git push origin v1.2.3
    ```
 
-The release workflow checks that the tag matches the version and is on `main`, runs the tests, builds the package, and publishes the GitHub Release with that version's changelog section.
+The release workflow checks that the tag matches the version and is on `main`, runs the tests, builds the package, publishes it to PyPI, and publishes the GitHub Release with that version's changelog section.
 
 Versions follow [Semantic Versioning](https://semver.org).
