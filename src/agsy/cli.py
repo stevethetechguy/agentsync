@@ -327,7 +327,10 @@ def ignore_local(root: Path) -> list[str]:
 def ask_tools(current: list[str]) -> list[str]:
     """Checkboxes for the tools, with the current ones checked."""
     import questionary  # only here, so sync and the hooks don't spend time loading it
+    from questionary.prompts import common
 
+    # questionary has no option for its marks, so draw [x] and [ ] instead of ● and ○.
+    common.INDICATOR_SELECTED, common.INDICATOR_UNSELECTED = "[x]", "[ ]"
     choices = [questionary.Choice(name, value=tool, checked=tool in current) for tool, (name, _, _) in TOOLS.items()]
     chosen = questionary.checkbox(
         "Which tools do you use?",

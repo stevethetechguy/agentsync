@@ -405,6 +405,8 @@ def test_checkboxes_start_with_the_current_tools(monkeypatch):
     monkeypatch.setattr(questionary, "checkbox", checkbox)
     assert ask_tools(["claude-code", "grok-build"]) == ["codex"]
     assert seen == {"claude-code": True, "codex": False, "gemini-cli": False, "grok-build": True}
+    from questionary.prompts import common
+    assert (common.INDICATOR_SELECTED, common.INDICATOR_UNSELECTED) == ("[x]", "[ ]")
 
     monkeypatch.setattr(questionary, "checkbox", lambda *args, **options: Answer(None))  # Ctrl+C
     with pytest.raises(KeyboardInterrupt):
