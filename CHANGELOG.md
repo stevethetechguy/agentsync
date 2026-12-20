@@ -17,7 +17,7 @@ Every release of agsy, newest first. Versions follow [Semantic Versioning](https
 
 ### Upgrading
 
-Upgrade agsy, then run `agsy install` in each project. It replaces the old hooks and takes agsy's entries out of `.cursor/hooks.json`. Codex asks you to trust the changed hooks once, in `/hooks`. Everyone who works in the project needs agsy 0.10.0 or later, since an older agsy doesn't know `--hook`.
+Upgrade agsy, then run `agsy install` in each project. It replaces the old hooks and takes agsy's entries out of `.cursor/hooks.json`. Codex asks you to trust the changed hooks once, in `/hooks`, and Gemini CLI warns about them once. Everyone who works in the project needs agsy 0.10.0 or later, since an older agsy doesn't know `--hook`.
 
 ## [0.9.0] - 2026-12-20
 
