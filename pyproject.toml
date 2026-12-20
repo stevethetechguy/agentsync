@@ -1,6 +1,6 @@
 [project]
 name = "agentsync"
-version = "0.2.0"
+version = "0.3.0"
 description = "Keep one agents/ folder in sync with Claude, Grok, Gemini, and Codex."
 readme = "README.md"
 requires-python = ">=3.12"
