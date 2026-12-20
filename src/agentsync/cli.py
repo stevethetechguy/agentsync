@@ -11,9 +11,11 @@ import signal
 import subprocess
 import sys
 import time
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
+from urllib.parse import parse_qs
 
 from . import __version__
 
@@ -491,13 +493,80 @@ def _ensure_hook(entries: list, command: str, *, nested: bool, matcher: str | No
         entries.append({"command": command})
 
 
+# Updates. agentsync follows releases: version tags like v0.3.0 on the repo it was
+# installed from. It never installs unreleased code and never moves to an older version.
+
+RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+_NO_PROMPTS = {"GIT_TERMINAL_PROMPT": "0"}
+
+
+def parse_version(text: str) -> tuple[int, ...] | None:
+    match = RELEASE_TAG.match(text if text.startswith("v") else f"v{text}")
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def install_source(prefix: Path | None = None) -> tuple[str, str | None] | None:
+    """The git URL and ref this copy was installed from, read from the receipt
+    `uv tool install` leaves in the tool's environment. None when agentsync wasn't
+    installed from git that way, for example in a development checkout."""
+    receipt = (prefix or Path(sys.prefix)) / "uv-receipt.toml"
+    if not receipt.exists():
+        return None
+    data = tomllib.loads(receipt.read_text(encoding="utf-8"))
+    for requirement in data.get("tool", {}).get("requirements", []):
+        if requirement.get("name") == "agentsync" and requirement.get("git"):
+            source = requirement["git"].split("#", 1)[0]
+            url, _, query = source.partition("?")
+            refs = parse_qs(query)
+            ref = next((refs[key][0] for key in ("tag", "rev", "branch") if key in refs), None)
+            return url, ref
+    return None
+
+
+def release_tags(url: str) -> list[str]:
+    result = subprocess.run(
+        ["git", "ls-remote", "--tags", "--refs", url],
+        capture_output=True, text=True, check=True, timeout=60,
+        stdin=subprocess.DEVNULL, env={**os.environ, **_NO_PROMPTS},
+    )
+    tags = [line.rsplit("refs/tags/", 1)[1] for line in result.stdout.splitlines() if "refs/tags/" in line]
+    return [tag for tag in tags if RELEASE_TAG.match(tag)]
+
+
+def newest_release(tags: list[str]) -> str | None:
+    return max(tags, key=lambda tag: parse_version(tag) or (), default=None)
+
+
+def update() -> str:
+    """Install the newest release if it is newer than this copy."""
+    source = install_source()
+    if source is None:
+        return "this copy of agentsync wasn't installed from git with uv tool install, so it doesn't update itself"
+    url, ref = source
+    newest = newest_release(release_tags(url))
+    if newest is None:
+        return f"no releases found at {url}"
+    current, target = parse_version(__version__), parse_version(newest)
+    if current and (current > target or (current == target and ref == newest)):
+        return f"agentsync {__version__} is up to date (newest release: {newest})"
+    uv = shutil.which("uv")
+    if not uv:
+        raise FileNotFoundError("uv isn't on PATH, so agentsync can't install the new release")
+    subprocess.run(
+        [uv, "tool", "install", "--force", f"git+{url}@{newest}"],
+        check=True, timeout=600, stdin=subprocess.DEVNULL, env={**os.environ, **_NO_PROMPTS},
+    )
+    if current == target:
+        return f"agentsync now follows releases, on {newest}"
+    return f"updated agentsync from {__version__} to {newest[1:]}"
+
+
 def maybe_auto_update(now: float | None = None) -> bool:
-    """At most once a day, upgrade agentsync in the background with uv.
+    """At most once a day, run `agentsync update` in the background.
     Turn off with AGENTSYNC_AUTO_UPDATE=0."""
     if os.environ.get("AGENTSYNC_AUTO_UPDATE", "1") == "0":
         return False
-    uv = shutil.which("uv")
-    if not uv:
+    if install_source() is None or not shutil.which("uv"):
         return False
     stamp = cache_dir() / "last-update-check"
     now = time.time() if now is None else now
@@ -507,8 +576,10 @@ def maybe_auto_update(now: float | None = None) -> bool:
     stamp.touch()
     os.utime(stamp, (now, now))
     log = (cache_dir() / "update.log").open("a", encoding="utf-8")
+    log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} agentsync {__version__}: checking for a new release\n")
+    log.flush()
     subprocess.Popen(
-        [uv, "tool", "upgrade", "agentsync"],
+        [sys.executable, "-m", "agentsync", "update"],
         stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True,
     )
     return True
@@ -520,9 +591,10 @@ COMMANDS = {
     "install": "set up hooks in this project, sync, and start the watcher",
     "sync": "copy agents/ into every tool folder once",
     "check": "exit 1 if any copy is out of date; changes nothing",
-    "start": "start the watcher in the background (and check for an update once a day)",
+    "start": "start the watcher in the background (and check for a new release once a day)",
     "stop": "stop the watcher",
     "watch": "watch agents/ in the foreground",
+    "update": "install the newest release now, if it is newer",
     "precommit": "used by the git pre-commit hook",
 }
 
@@ -558,11 +630,17 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "watch":
             print(f"agentsync {__version__}: watching {SOURCE_DIR}/ for changes. Press Ctrl+C to stop.", flush=True)
             project.watch()
+        elif args.command == "update":
+            print(update())
         elif args.command == "precommit":
             return project.precommit()
     except KeyboardInterrupt:
         return 130
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except subprocess.CalledProcessError as error:
+        detail = (error.stderr or "").strip() if isinstance(error.stderr, str) else ""
+        print(f"agentsync: {error}{': ' + detail if detail else ''}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"agentsync: {error}", file=sys.stderr)
         return 1
     return 0

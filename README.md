@@ -6,21 +6,25 @@ agentsync is installed once per machine, like `ruff` or `pre-commit`. Projects d
 
 ## Install
 
-Once per machine, with [uv](https://docs.astral.sh/uv/):
+Once per machine, with [uv](https://docs.astral.sh/uv/). This installs the newest release:
 
 ```bash
-uv tool install git+ssh://git@github.com/stevethetechguy/agentsync.git
+uv tool install git+ssh://git@github.com/stevethetechguy/agentsync.git@v0.3.0
 ```
+
+For another version, put its tag after the `@`. Every version is on the [Releases](https://github.com/stevethetechguy/agentsync/releases) page, and [CHANGELOG.md](CHANGELOG.md) says what changed in each.
 
 ## Updates
 
-agentsync updates itself. When a coding tool starts a session in a project, its hook runs `agentsync start`. At most once a day, that also runs `uv tool upgrade agentsync` in the background. When a new version is installed, the next `agentsync start` restarts the watcher on the new code.
+agentsync follows releases. When a coding tool starts a session in a project, its hook runs `agentsync start`. At most once a day, that also checks the repo for a newer release tag and, if there is one, installs it in the background. The next `agentsync start` restarts the watcher on the new version.
 
-- Update right now: `uv tool upgrade agentsync`
-- Turn off automatic updates: set `AGENTSYNC_AUTO_UPDATE=0`
+It never installs unreleased code from `main`, and never moves to an older version.
+
+- Update now: `agentsync update`
+- Stay on the version you have: set `AGENTSYNC_AUTO_UPDATE=0`
 - Update log: `~/.cache/agentsync/update.log`
 
-When you change agentsync's code, bump `version` in `pyproject.toml` and `src/agentsync/__init__.py`. The watcher restarts only when the version changes.
+Only copies installed from git with `uv tool install` update themselves. A development checkout doesn't.
 
 ## Set up a project
 
@@ -64,9 +68,10 @@ You answer questions about this project. You do not edit files.
 agentsync install    # set up a project
 agentsync sync       # copy once
 agentsync check      # exit 1 if any copy is out of date; changes nothing (good for CI)
-agentsync start      # start the watcher in the background, and check for an update once a day
+agentsync start      # start the watcher in the background, and check for a new release once a day
 agentsync stop       # stop the watcher
 agentsync watch      # watch in the foreground
+agentsync update     # install the newest release now
 agentsync --version
 ```
 
@@ -94,3 +99,21 @@ Each hook does nothing if agentsync isn't installed.
 uv sync
 uv run pytest
 ```
+
+Work on a branch and merge to `main` through a pull request once the tests pass. Merging doesn't release anything; machines only get a version when it's tagged.
+
+## Releasing
+
+1. On the branch, set the new `version` in `pyproject.toml`, add a section for it at the top of `CHANGELOG.md`, and update the install line in this README. The tests fail if any of the three disagree.
+2. Merge the pull request.
+3. Tag `main` and push the tag:
+
+   ```bash
+   git checkout main && git pull
+   git tag v0.3.0
+   git push origin v0.3.0
+   ```
+
+The release workflow checks that the tag matches the version and is on `main`, runs the tests, builds the package, and publishes the GitHub Release with that version's changelog section. Every machine running agentsync picks it up within a day.
+
+Pick the number with [Semantic Versioning](https://semver.org): patch (0.3.0 → 0.3.1) for a bug fix, minor (0.3 → 0.4) for a new feature, major (0.x → 1.0) for a change that breaks something.

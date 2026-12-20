@@ -1,9 +1,11 @@
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -344,31 +346,137 @@ def test_precommit_allows_unrelated_commits(tmp_path):
     assert project.precommit() == 0
 
 
-# Auto-update.
+# Updates follow releases.
+
+REPO = "ssh://git@github.com/owner/agentsync.git"
+RECEIPT = '[tool]\nrequirements = [{{ name = "agentsync", {source} }}]\nentrypoints = []\n'
+
+
+@pytest.mark.parametrize("git, expected", [
+    (REPO, (REPO, None)),
+    (f"{REPO}?rev=v0.2.0", (REPO, "v0.2.0")),
+    ("https://github.com/owner/agentsync.git?tag=v1.0.0#subdirectory=x", ("https://github.com/owner/agentsync.git", "v1.0.0")),
+])
+def test_install_source_reads_uvs_receipt(tmp_path, git, expected):
+    (tmp_path / "uv-receipt.toml").write_text(RECEIPT.format(source=f'git = "{git}"'))
+    assert cli.install_source(tmp_path) == expected
+
+
+def test_no_install_source_outside_a_git_uv_tool_install(tmp_path):
+    assert cli.install_source(tmp_path) is None
+    (tmp_path / "uv-receipt.toml").write_text(RECEIPT.format(source='directory = "/src/agentsync"'))
+    assert cli.install_source(tmp_path) is None
+
+
+def test_release_tags_reads_a_real_repo(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    run_git(repo, "init", "-q", "-b", "main")
+    run_git(repo, "commit", "-q", "--allow-empty", "-m", "one")
+    for tag in ("v0.2.0", "v0.10.0", "v0.4.0-rc1", "latest"):
+        run_git(repo, "tag", tag)
+    run_git(repo, "tag", "-a", "v0.3.0", "-m", "an annotated tag")
+    assert sorted(cli.release_tags(repo.as_uri())) == ["v0.10.0", "v0.2.0", "v0.3.0"]
+
+
+def test_newest_release_compares_numbers_not_text():
+    assert cli.newest_release(["v0.9.0", "v0.10.0", "v0.2.1"]) == "v0.10.0"
+    assert cli.newest_release([]) is None
+
+
+@pytest.fixture
+def releases(monkeypatch):
+    installs = []
+
+    def setup(installed, ref, tags):
+        monkeypatch.setattr(cli, "__version__", installed)
+        monkeypatch.setattr(cli, "install_source", lambda: (REPO, ref))
+        monkeypatch.setattr(cli, "release_tags", lambda url: tags)
+        monkeypatch.setattr(cli.shutil, "which", lambda name: "/bin/uv")
+        monkeypatch.setattr(cli.subprocess, "run", lambda args, **kw: installs.append(args))
+        return installs
+
+    return setup
+
+
+def test_update_installs_the_newest_release(releases):
+    installs = releases("0.2.0", "v0.2.0", ["v0.2.0", "v0.3.1", "v0.3.0"])
+    assert cli.update() == "updated agentsync from 0.2.0 to 0.3.1"
+    assert installs == [["/bin/uv", "tool", "install", "--force", f"git+{REPO}@v0.3.1"]]
+
+
+def test_update_does_nothing_on_the_newest_release(releases):
+    installs = releases("0.3.0", "v0.3.0", ["v0.2.0", "v0.3.0"])
+    assert "is up to date" in cli.update()
+    assert installs == []
+
+
+def test_update_never_moves_to_an_older_version(releases):
+    installs = releases("0.4.0", None, ["v0.3.0"])
+    assert "is up to date" in cli.update()
+    assert installs == []
+
+
+def test_update_moves_an_install_from_main_onto_releases(releases):
+    installs = releases("0.3.0", None, ["v0.3.0"])
+    assert cli.update() == "agentsync now follows releases, on v0.3.0"
+    assert installs[0][-1] == f"git+{REPO}@v0.3.0"
+
+
+def test_update_with_no_releases_or_no_git_install(releases, monkeypatch):
+    releases("0.3.0", None, [])
+    assert cli.update().startswith("no releases found")
+    monkeypatch.setattr(cli, "install_source", lambda: None)
+    assert "doesn't update itself" in cli.update()
 
 
 def test_auto_update_runs_at_most_once_a_day(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     monkeypatch.delenv("AGENTSYNC_AUTO_UPDATE", raising=False)
-    monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/local/bin/uv")
+    monkeypatch.setattr(cli, "install_source", lambda: (REPO, "v0.2.0"))
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "/bin/uv")
     monkeypatch.setattr(cli.subprocess, "Popen", lambda args, **kw: calls.append(args))
 
     now = time.time()
     assert cli.maybe_auto_update(now) is True
     assert cli.maybe_auto_update(now + 60) is False
     assert cli.maybe_auto_update(now + 25 * 3600) is True
-    assert calls == [["/usr/local/bin/uv", "tool", "upgrade", "agentsync"]] * 2
+    assert calls == [[sys.executable, "-m", "agentsync", "update"]] * 2
 
 
-def test_auto_update_can_be_turned_off_and_needs_uv(tmp_path, monkeypatch):
+def test_auto_update_is_off_by_choice_and_for_development_copies(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     monkeypatch.setattr(cli.subprocess, "Popen", lambda *a, **k: pytest.fail("should not run"))
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "/bin/uv")
+    monkeypatch.setattr(cli, "install_source", lambda: (REPO, None))
     monkeypatch.setenv("AGENTSYNC_AUTO_UPDATE", "0")
     assert cli.maybe_auto_update() is False
     monkeypatch.delenv("AGENTSYNC_AUTO_UPDATE")
-    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    monkeypatch.setattr(cli, "install_source", lambda: None)
     assert cli.maybe_auto_update() is False
+
+
+# Release files agree on the version.
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def project_version():
+    return tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())["project"]["version"]
+
+
+def test_the_version_comes_from_pyproject():
+    assert cli.__version__ == project_version()
+
+
+def test_changelog_has_an_entry_for_this_version():
+    assert f"\n## [{project_version()}]" in (REPO_ROOT / "CHANGELOG.md").read_text()
+
+
+def test_readme_installs_this_version():
+    pinned = re.findall(r"agentsync\.git@v(\d+\.\d+\.\d+)", (REPO_ROOT / "README.md").read_text())
+    assert pinned and set(pinned) == {project_version()}
 
 
 # Command line.
