@@ -1,4 +1,7 @@
-# asink
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/stevethetechguy/asink-cli/main/assets/asink-logo-dark.png">
+  <img alt="asink" src="https://raw.githubusercontent.com/stevethetechguy/asink-cli/main/assets/asink-logo.png" width="360">
+</picture>
 
 [![PyPI](https://img.shields.io/pypi/v/asink-cli?label=pypi)](https://pypi.org/project/asink-cli/)
 [![tests](https://github.com/stevethetechguy/asink-cli/actions/workflows/test.yml/badge.svg)](https://github.com/stevethetechguy/asink-cli/actions/workflows/test.yml)
