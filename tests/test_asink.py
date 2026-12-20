@@ -651,6 +651,71 @@ def test_install_explains_a_broken_settings_file(tmp_path):
         install(root)
 
 
+# Agents for every project, in your home folder.
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))  # Path.home() on macOS and Linux
+    monkeypatch.setenv("USERPROFILE", str(home))  # and on Windows
+    return home
+
+
+def test_global_agents_go_to_the_tool_folders_in_your_home(home, tmp_path, monkeypatch):
+    project = make_project(tmp_path / "project", QA)
+    monkeypatch.chdir(project)
+    assert cli.main(["install", "--global", "--tools", "claude-code,codex"]) == 0
+    assert "then run asink sync --global:" in (home / ".asink/agents.toml").read_text()
+    assert "Run asink install --global to change them" in (home / ".asink/config.toml").read_text()
+    write(home / ".asink/agents.toml", BUILDER)
+    assert cli.main(["sync", "--global"]) == 0
+    assert (home / ".claude/agents/demo-builder.md").exists()
+    assert (home / ".codex/agents/demo-builder.toml").exists()
+    assert not (home / ".gemini").exists()
+    assert not (project / ".claude/agents/demo-builder.md").exists()  # the project keeps its own agents
+    assert cli.main(["check", "--global"]) == 0
+
+
+def test_global_hooks_sync_your_home_from_any_project(home):
+    install(home, list(cli.TOOLS))
+    commands = hook_commands(home)
+    assert commands[".claude/settings.json SessionStart"] == ["asink sync --global --hook SessionStart"]
+    assert all(command.startswith("asink sync --global --hook ") for found in commands.values() for command in found)
+    install(home, list(cli.TOOLS))
+    assert hook_commands(home) == commands
+
+
+def test_your_home_has_no_local_agents_or_gitignore(home):
+    write(home / ".asink/agents.local.toml", BUILDER)
+    install(home, ["claude-code"])
+    assert sync(home) == []
+    assert not (home / ".gitignore").exists()
+    assert not (home / ".claude/agents/demo-builder.local.md").exists()
+
+
+def test_global_errors_name_the_global_command(home, capsys):
+    (home / "agents").mkdir()  # a folder of your own, not one an earlier asink made
+    assert cli.main(["sync", "--global"]) == 1
+    assert capsys.readouterr().err == f"asink: no ~/.asink/agents.toml in {home}. Run asink install --global first.\n"
+    write(home / ".asink/agents.toml", "")
+    assert cli.main(["check", "--global"]) == 1
+    assert "Run asink install --global to choose your tools." in capsys.readouterr().out
+
+
+def test_global_paths_start_at_your_home(home, tmp_path, monkeypatch, capsys):
+    # So a hook's message in a project points the AI at ~/.asink/agents.toml, not the project's.
+    monkeypatch.chdir(make_project(tmp_path / "project"))
+    assert cli.main(["install", "--global", "--tools", "claude-code"]) == 0
+    assert "wrote ~/.claude/settings.json\n" in capsys.readouterr().out
+    write(home / ".asink/agents.toml", QA.replace("readonly", "readOnly"))
+    assert cli.main(["sync", "--global", "--hook", "SessionStart"]) == 0
+    assert json.loads(capsys.readouterr().out)["systemMessage"].startswith("asink: ~/.asink/agents.toml: [agents.demo-qa]: unknown field 'readOnly'.")
+    assert cli.main(["check", "--global"]) == 1
+    assert capsys.readouterr().out.startswith("error  ~/.asink/agents.toml: [agents.demo-qa]")
+
+
 # Command line.
 
 
