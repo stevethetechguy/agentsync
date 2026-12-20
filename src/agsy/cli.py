@@ -337,6 +337,7 @@ def ask_tools(current: list[str]) -> list[str]:
         choices=choices,
         instruction="(space to check, enter to confirm)",
         validate=lambda chosen: bool(chosen) or "Choose at least one tool.",
+        style=questionary.Style([("selected", "noreverse"), ("highlighted", "noreverse")]),  # only the mark changes
     ).ask()
     if chosen is None:  # Ctrl+C
         raise KeyboardInterrupt
