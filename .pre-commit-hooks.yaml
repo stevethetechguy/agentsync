@@ -1,7 +1,7 @@
 - id: agsy-check
   name: agsy check
-  description: Fail when the copies of agents.toml in each tool's folder are out of date.
+  description: Fail when the copies of .agsy/agents.toml in each tool's folder are out of date.
   entry: agsy check
   language: python
   pass_filenames: false
-  files: ^(agents\.toml$|\.(claude|codex|cursor|gemini|grok)/agents/)
+  files: ^(\.agsy/agents\.toml$|\.(claude|codex|cursor|gemini|grok)/agents/)
