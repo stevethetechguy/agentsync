@@ -1,6 +1,20 @@
 # Changelog
 
-Every release of agentsync, newest first. Versions follow [Semantic Versioning](https://semver.org): a patch release fixes bugs, a minor release adds features without breaking anything, and a major release breaks something.
+Every release of agsy, newest first. Versions follow [Semantic Versioning](https://semver.org): a patch release fixes bugs, a minor release adds features without breaking anything, and a major release breaks something.
+
+## [0.5.0] - 2026-12-20
+
+### Changed
+
+- Renamed from agentsync to agsy: the package, the command and the repo. The old name was taken on PyPI and by many other projects.
+- Installs from PyPI: `uv tool install agsy`, updated with `uv tool upgrade agsy`.
+- Runs on Windows as well as macOS and Linux. The tests run on all three.
+- The hook command is plain `agsy sync`, so it runs the same in sh, bash, cmd and PowerShell. Teammates who use the hooks need agsy installed.
+- The pre-commit hook is now `agsy-check`.
+
+### Upgrading from agentsync
+
+Install agsy and uninstall agentsync (`uv tool install agsy`, `uv tool uninstall agentsync`). Delete the agentsync hook entries from `.claude/settings.json`, `.codex/hooks.json`, `.gemini/settings.json` and `.cursor/hooks.json`, then run `agsy install`.
 
 ## [0.4.0] - 2026-12-19
 

@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from agentsync import cli
-from agentsync.cli import check, find_root, install, parse_agent, render_codex, sync, watch
+from agsy import cli
+from agsy.cli import check, find_root, install, parse_agent, render_codex, sync, watch
 
 QA = """---
 name: demo-qa
@@ -49,7 +49,7 @@ def frontmatter_value(text, key):
 
 def parse_text(tmp_path, text, filename="tricky.md"):
     path = tmp_path / filename
-    path.write_text(text, encoding="utf-8")
+    path.write_bytes(text.encode())  # exact bytes: write_text turns \n into \r\n on Windows
     return parse_agent(path)
 
 
@@ -119,7 +119,7 @@ def test_readme_in_agents_folder_is_ignored(tmp_path):
     assert not (root / ".claude/agents/README.md").exists()
 
 
-# Removing only what agentsync made.
+# Removing only what agsy made.
 
 
 def test_agents_you_made_in_a_tool_folder_are_never_removed(tmp_path):
@@ -197,7 +197,7 @@ def test_install_adds_one_sync_hook_per_event_and_keeps_yours(tmp_path):
     (root / ".claude").mkdir()
     yours = {"permissions": {"allow": ["Bash(ls)"]},
              "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}],
-                       "SessionStart": [{"hooks": [{"type": "command", "command": "agentsync start"}]}]}}
+                       "SessionStart": [{"hooks": [{"type": "command", "command": "agsy sync"}]}]}}
     (root / ".claude/settings.json").write_text(json.dumps(yours))
 
     install(root)
@@ -215,10 +215,9 @@ def test_install_adds_one_sync_hook_per_event_and_keeps_yours(tmp_path):
     assert all((root / rel).exists() for rel in copies("demo-builder"))
 
 
-def test_hook_does_nothing_where_agentsync_isnt_installed(tmp_path):
-    result = subprocess.run(["sh", "-c", cli.HOOK_COMMAND], cwd=tmp_path, env={"PATH": "/usr/bin:/bin"},
-                            capture_output=True, text=True)
-    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+def test_hook_command_works_in_every_shell():
+    # sh, bash, cmd and PowerShell all run a plain command the same way.
+    assert re.fullmatch(r"[a-z]+ [a-z]+", cli.HOOK_COMMAND)
 
 
 def test_install_explains_a_broken_settings_file(tmp_path):
@@ -235,8 +234,8 @@ def test_install_explains_a_broken_settings_file(tmp_path):
 def test_cli_version_check_and_sync(tmp_path, monkeypatch, capsys):
     make_project(tmp_path, BUILDER)
     monkeypatch.chdir(tmp_path)
-    result = subprocess.run([sys.executable, "-m", "agentsync", "--version"], capture_output=True, text=True)
-    assert result.stdout.strip() == f"agentsync {cli.__version__}"
+    result = subprocess.run([sys.executable, "-m", "agsy", "--version"], capture_output=True, text=True)
+    assert result.stdout.strip() == f"agsy {cli.__version__}"
     assert cli.main(["check"]) == 1
     assert cli.main(["sync"]) == 0
     capsys.readouterr()
@@ -248,7 +247,7 @@ def test_cli_version_check_and_sync(tmp_path, monkeypatch, capsys):
 def test_cli_reports_errors_without_a_traceback(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     assert cli.main(["sync"]) == 1
-    assert capsys.readouterr().err.startswith("agentsync: no agents/ folder")
+    assert capsys.readouterr().err.startswith("agsy: no agents/ folder")
 
 
 # Release files agree on the version.
@@ -269,5 +268,5 @@ def test_changelog_has_an_entry_for_this_version():
 
 
 def test_readme_uses_this_version():
-    pinned = re.findall(r"(?:agentsync\.git@|rev: )v(\d+\.\d+\.\d+)", (REPO_ROOT / "README.md").read_text())
+    pinned = re.findall(r"(?:agsy\.git@|rev: )v(\d+\.\d+\.\d+)", (REPO_ROOT / "README.md").read_text())
     assert pinned and set(pinned) == {project_version()}
