@@ -1,327 +1,568 @@
-"""agentsync command line."""
+"""agentsync: keep one agents/ folder copied into each coding tool's agent folder."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
+import shutil
+import signal
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
-ROOT = Path.cwd()
-PID_FILE = ROOT / ".agents-watch.pid"
-LOG_FILE = ROOT / ".agents-watch.log"
-SOURCE_DIR = ROOT / "agents"
-CLI = "agentsync"
+from . import __version__
 
-MARKDOWN_TARGETS = {
-    "claude": ROOT / ".claude" / "agents",
-    "cursor": ROOT / ".cursor" / "agents",
-    "grok": ROOT / ".grok" / "agents",
-    "gemini": ROOT / ".gemini" / "agents",
+SOURCE_DIR = "agents"
+MANIFEST = ".agentsync.json"
+PID_FILE = ".agents-watch.pid"
+LOG_FILE = ".agents-watch.log"
+GITHOOKS_DIR = ".githooks"
+
+MARKDOWN_FOLDERS = {
+    "claude": ".claude/agents",
+    "cursor": ".cursor/agents",
+    "grok": ".grok/agents",
+    "gemini": ".gemini/agents",
 }
-CODEX_DIR = ROOT / ".codex" / "agents"
+CODEX_FOLDER = ".codex/agents"
+
+# Hook commands from the old copy-into-the-project version, removed on install.
+LEGACY_COMMAND = "agentsync/agentsync.py"
+GIT_HOOK_MARKER = "# managed by agentsync"
+UPDATE_INTERVAL_SECONDS = 24 * 60 * 60
+
+NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+_TOML_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
-def parse_agent(path: Path) -> tuple[dict[str, str], str]:
-    text = path.read_text(encoding="utf-8")
+# Agent files.
+
+
+@dataclass(frozen=True)
+class Agent:
+    name: str
+    description: str
+    readonly: bool
+    body: str
+
+
+def _unquote(value: str) -> str:
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        if value[0] == '"':
+            try:
+                return json.loads(value)
+            except ValueError:
+                return value[1:-1]
+        return value[1:-1].replace("''", "'")
+    return value
+
+
+def parse_agent(path: Path) -> Agent:
+    text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
     if not text.startswith("---\n"):
-        raise ValueError(f"{path} must start with YAML frontmatter")
-
-    end = text.find("\n---\n", 4)
+        raise ValueError(f"{path.name}: must start with a --- frontmatter block")
+    if text.endswith("\n---"):
+        text += "\n"
+    end = text.find("\n---\n", 3)
     if end == -1:
-        raise ValueError(f"{path} is missing the closing frontmatter marker")
+        raise ValueError(f"{path.name}: missing the closing --- of the frontmatter")
 
     meta: dict[str, str] = {}
     for line in text[4:end].splitlines():
-        if not line.strip():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
             continue
         if ":" not in line:
-            raise ValueError(f"{path} has a frontmatter line without ':' : {line}")
+            raise ValueError(f"{path.name}: frontmatter line has no ':': {line}")
         key, value = line.split(":", 1)
-        meta[key.strip()] = value.strip()
+        meta[key.strip()] = _unquote(value.strip())
 
-    if "name" not in meta or "description" not in meta:
-        raise ValueError(f"{path} needs name and description")
+    for key in ("name", "description"):
+        if not meta.get(key):
+            raise ValueError(f"{path.name}: frontmatter needs {key}")
+    name = meta["name"]
+    if not NAME_PATTERN.match(name):
+        raise ValueError(f"{path.name}: name must be lowercase letters, digits and hyphens: {name}")
+    if name != path.stem:
+        raise ValueError(f"{path.name}: name '{name}' must match the filename")
 
     body = text[end + 5 :].lstrip("\n")
     if not body.endswith("\n"):
         body += "\n"
-    return meta, body
+    readonly = meta.get("readonly", "false").lower() in {"true", "yes", "1"}
+    return Agent(name, meta["description"], readonly, body)
 
 
-def is_readonly(meta: dict[str, str]) -> bool:
-    return meta.get("readonly", "false").lower() in {"true", "yes", "1"}
+# Rendering for each tool.
 
 
-def markdown_frontmatter(tool: str, meta: dict[str, str]) -> str:
-    lines = [
-        "---",
-        f"name: {meta['name']}",
-        f"description: {meta['description']}",
-    ]
-    readonly = is_readonly(meta)
+def _yaml_string(value: str) -> str:
+    # A JSON string is a valid YAML double-quoted string, so ':' and quotes are safe.
+    return json.dumps(value, ensure_ascii=False)
 
+
+def render_markdown(tool: str, agent: Agent) -> str:
+    lines = ["---", f"name: {agent.name}", f"description: {_yaml_string(agent.description)}"]
     if tool == "claude":
-        if readonly:
+        if agent.readonly:
             lines.append("tools: Read, Grep, Glob")
         lines.append("model: inherit")
     elif tool in {"cursor", "grok"}:
-        if readonly:
+        if agent.readonly:
             lines.append("readonly: true")
         lines.append("model: inherit")
     elif tool == "gemini":
         lines.append("kind: local")
-        if readonly:
+        if agent.readonly:
             lines.extend(["tools:", "  - read_file", "  - grep_search"])
         lines.append("model: inherit")
     else:
-        raise ValueError(f"unknown markdown tool: {tool}")
-
+        raise ValueError(f"unknown tool: {tool}")
     lines.append("---")
-    return "\n".join(lines) + "\n\n"
+    return "\n".join(lines) + "\n\n" + agent.body
 
 
-def toml_escape(value: str) -> str:
-    return value.replace("\\", "\\\\").replace('"""', '\\"""')
+def _toml_string(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
-def codex_toml(meta: dict[str, str], body: str) -> str:
-    instructions = body.replace("`", "")
+def _toml_multiline(value: str) -> str:
+    value = value.replace("\\", "\\\\").replace('"""', '""\\"')
+    value = _TOML_CONTROL.sub(lambda m: f"\\u{ord(m.group()):04x}", value)
+    return '"""\n' + value + '"""'
+
+
+def render_codex(agent: Agent) -> str:
     return (
-        f'name = "{meta["name"]}"\n'
-        f'description = "{meta["description"]}"\n'
-        f'developer_instructions = """\n{toml_escape(instructions)}"""\n'
+        f"# Generated by agentsync from agents/{agent.name}.md. Edit that file instead.\n"
+        f"name = {_toml_string(agent.name)}\n"
+        f"description = {_toml_string(agent.description)}\n"
+        f"developer_instructions = {_toml_multiline(agent.body)}\n"
     )
 
 
-def write_if_changed(path: Path, content: str) -> bool:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def copy_paths(name: str) -> list[str]:
+    return [f"{folder}/{name}.md" for folder in MARKDOWN_FOLDERS.values()] + [f"{CODEX_FOLDER}/{name}.toml"]
+
+
+# Project.
+
+
+def find_root(start: Path) -> Path:
+    start = start.resolve()
+    for folder in (start, *start.parents):
+        if (folder / ".git").exists():
+            return folder
+    return start
+
+
+def cache_dir() -> Path:
+    base = os.environ.get("XDG_CACHE_HOME")
+    return (Path(base) if base else Path.home() / ".cache") / "agentsync"
+
+
+def _write_if_changed(path: Path, content: str) -> bool:
     if path.exists() and path.read_text(encoding="utf-8") == content:
         return False
-    path.write_text(content, encoding="utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.agentsync-tmp")
+    tmp.write_text(content, encoding="utf-8")
+    os.replace(tmp, path)
     return True
 
 
-def source_agents() -> list[Path]:
-    if not SOURCE_DIR.is_dir():
-        raise FileNotFoundError(f"missing source folder: {SOURCE_DIR}")
-    return sorted(SOURCE_DIR.glob("*.md"))
+class Project:
+    def __init__(self, root: Path):
+        self.root = root
 
+    # Sync.
 
-def sync_once() -> list[str]:
-    changed: list[str] = []
-    sources = source_agents()
-    wanted = {path.stem for path in sources}
+    def agents(self) -> list[Agent]:
+        source = self.root / SOURCE_DIR
+        if not source.is_dir():
+            raise FileNotFoundError(f"no {SOURCE_DIR}/ folder in {self.root}; run agentsync install")
+        return [
+            parse_agent(path)
+            for path in sorted(source.glob("*.md"))
+            if path.name.lower() != "readme.md"
+        ]
 
-    for source in sources:
-        meta, body = parse_agent(source)
-        if meta["name"] != source.stem:
-            raise ValueError(f"{source} name must match the filename")
+    def desired(self) -> dict[str, str]:
+        files: dict[str, str] = {}
+        for agent in self.agents():
+            for tool, folder in MARKDOWN_FOLDERS.items():
+                files[f"{folder}/{agent.name}.md"] = render_markdown(tool, agent)
+            files[f"{CODEX_FOLDER}/{agent.name}.toml"] = render_codex(agent)
+        return files
 
-        for tool, folder in MARKDOWN_TARGETS.items():
-            target = folder / f"{source.stem}.md"
-            content = markdown_frontmatter(tool, meta) + body
-            if write_if_changed(target, content):
-                changed.append(str(target.relative_to(ROOT)))
+    def managed(self) -> set[str] | None:
+        path = self.root / MANIFEST
+        if not path.exists():
+            return None
+        return set(json.loads(path.read_text(encoding="utf-8")).get("files", []))
 
-        codex_target = CODEX_DIR / f"{source.stem}.toml"
-        if write_if_changed(codex_target, codex_toml(meta, body)):
-            changed.append(str(codex_target.relative_to(ROOT)))
+    def _manifest_text(self, files: list[str]) -> str:
+        return json.dumps({"generated_by": "agentsync", "files": sorted(files)}, indent=2) + "\n"
 
-    for folder in [*MARKDOWN_TARGETS.values(), CODEX_DIR]:
-        if not folder.is_dir():
-            continue
-        for existing in folder.iterdir():
-            if existing.suffix not in {".md", ".toml"}:
+    def plan(self) -> tuple[dict[str, str], dict[str, str], list[str]]:
+        """What to write and what to remove. Only files agentsync wrote before are
+        ever removed; agents made directly in a tool's folder are left alone."""
+        desired = self.desired()
+        writes = {}
+        for rel, content in desired.items():
+            path = self.root / rel
+            if not path.exists() or path.read_text(encoding="utf-8") != content:
+                writes[rel] = content
+        managed = self.managed() or set()
+        stale = sorted(rel for rel in managed if rel not in desired and (self.root / rel).exists())
+        return desired, writes, stale
+
+    def sync(self) -> list[str]:
+        desired, writes, stale = self.plan()
+        changes = []
+        for rel, content in writes.items():
+            _write_if_changed(self.root / rel, content)
+            changes.append(f"wrote {rel}")
+        for rel in stale:
+            (self.root / rel).unlink()
+            changes.append(f"removed {rel}")
+        if _write_if_changed(self.root / MANIFEST, self._manifest_text(list(desired))):
+            changes.append(f"wrote {MANIFEST}")
+        return changes
+
+    def check(self) -> list[str]:
+        desired, writes, stale = self.plan()
+        problems = [f"out of date: {rel}" for rel in writes] + [f"should be removed: {rel}" for rel in stale]
+        manifest = self.root / MANIFEST
+        if not manifest.exists() or manifest.read_text(encoding="utf-8") != self._manifest_text(list(desired)):
+            problems.append(f"out of date: {MANIFEST}")
+        return problems
+
+    # Git.
+
+    def _git(self, *args: str) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=self.root, check=True, capture_output=True, text=True
+        ).stdout
+
+    def precommit(self) -> int:
+        """Block a commit only when it changes an agent but not its copies."""
+        if self.check():
+            self.sync()
+        staged = self._git("diff", "--cached", "--name-only", "--no-renames").splitlines()
+        touched = sorted({
+            Path(p).stem for p in staged
+            if p.startswith(f"{SOURCE_DIR}/") and p.endswith(".md") and Path(p).name.lower() != "readme.md"
+        })
+        if not touched:
+            return 0
+        paths = [MANIFEST] + [p for name in touched for p in copy_paths(name)]
+        status = self._git("status", "--porcelain", "--untracked-files=all", "--", *paths)
+        pending = [line[3:] for line in status.splitlines() if line.startswith("??") or line[1] != " "]
+        if pending:
+            print(
+                "agentsync: this commit changes agents but not their copies. Stage these and commit again:\n  "
+                + "\n  ".join(pending),
+                file=sys.stderr,
+            )
+            return 1
+        return 0
+
+    # Watcher.
+
+    def snapshot(self) -> dict[str, tuple[int, int]]:
+        source = self.root / SOURCE_DIR
+        if not source.is_dir():
+            return {}
+        return {p.name: (p.stat().st_mtime_ns, p.stat().st_size) for p in source.glob("*.md")}
+
+    def sync_and_report(self) -> None:
+        try:
+            changes = self.sync()
+        except Exception as error:  # keep watching; the next save retries
+            print(f"{time.strftime('%H:%M:%S')} agentsync: sync failed, will retry on the next save: {error}",
+                  file=sys.stderr, flush=True)
+            return
+        for change in changes:
+            print(f"{time.strftime('%H:%M:%S')} {change}", flush=True)
+
+    def watch(self, interval: float = 0.5, should_stop: Callable[[], bool] | None = None) -> None:
+        pid_path = self.root / PID_FILE
+        pid_path.write_text(json.dumps({"pid": os.getpid(), "version": __version__}), encoding="utf-8")
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        last = None
+        try:
+            while not (should_stop and should_stop()):
+                current = self.snapshot()
+                if current != last:
+                    self.sync_and_report()
+                    last = current
+                time.sleep(interval)
+        finally:
+            status = self._read_pid()
+            if status and status[0] == os.getpid():
+                pid_path.unlink(missing_ok=True)
+
+    def _read_pid(self) -> tuple[int, str | None] | None:
+        path = self.root / PID_FILE
+        if not path.exists():
+            return None
+        text = path.read_text(encoding="utf-8").strip()
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return None
+        if isinstance(data, int):  # old plain-number pid file
+            return data, None
+        if isinstance(data, dict) and isinstance(data.get("pid"), int):
+            return data["pid"], data.get("version")
+        return None
+
+    def watcher(self) -> tuple[int, str | None] | None:
+        """The running watcher's pid and version, if it is really an agentsync process."""
+        status = self._read_pid()
+        if not status or not _is_agentsync_process(status[0]):
+            return None
+        return status
+
+    def start(self) -> str:
+        if not (self.root / SOURCE_DIR).is_dir():
+            return f"no {SOURCE_DIR}/ folder here, so nothing to watch"
+        running = self.watcher()
+        if running and running[1] == __version__:
+            return f"watcher already running (pid {running[0]})"
+        if running:
+            self.stop()
+        log = (self.root / LOG_FILE).open("a", encoding="utf-8")
+        process = subprocess.Popen(
+            [sys.executable, "-m", "agentsync", "watch"],
+            cwd=self.root, stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True,
+        )
+        (self.root / PID_FILE).write_text(json.dumps({"pid": process.pid, "version": __version__}), encoding="utf-8")
+        return f"watcher started (pid {process.pid}, version {__version__})"
+
+    def stop(self) -> str:
+        running = self.watcher()
+        if not running:
+            (self.root / PID_FILE).unlink(missing_ok=True)
+            return "no watcher running"
+        os.kill(running[0], signal.SIGTERM)
+        for _ in range(40):
+            if not _is_agentsync_process(running[0]):
+                break
+            time.sleep(0.05)
+        (self.root / PID_FILE).unlink(missing_ok=True)
+        return f"watcher stopped (pid {running[0]})"
+
+    # Install.
+
+    def install(self) -> list[str]:
+        notes = []
+        (self.root / SOURCE_DIR).mkdir(exist_ok=True)
+        self._install_tool_hooks()
+        notes += self._install_git_hooks()
+        self._ensure_gitignore()
+        notes += self.sync()
+        notes.append(self.start())
+        return notes
+
+    def _install_tool_hooks(self) -> None:
+        claude = _load_json(self.root / ".claude/settings.json")
+        hooks = claude.setdefault("hooks", {})
+        _ensure_hook(hooks.setdefault("SessionStart", []), "agentsync start", nested=True)
+        _ensure_hook(hooks.setdefault("PostToolUse", []), "agentsync sync", nested=True, matcher="Write|Edit")
+        _save_json(self.root / ".claude/settings.json", claude)
+
+        cursor = _load_json(self.root / ".cursor/hooks.json")
+        cursor["version"] = 1
+        hooks = cursor.setdefault("hooks", {})
+        _ensure_hook(hooks.setdefault("sessionStart", []), "agentsync start", nested=False)
+        _ensure_hook(hooks.setdefault("afterFileEdit", []), "agentsync sync", nested=False)
+        _save_json(self.root / ".cursor/hooks.json", cursor)
+
+        gemini = _load_json(self.root / ".gemini/settings.json")
+        hooks = gemini.setdefault("hooks", {})
+        _ensure_hook(
+            hooks.setdefault("AfterTool", []), "agentsync sync", nested=True, matcher="write_file|replace",
+            extra={"name": "agentsync", "timeout": 10000},
+        )
+        _save_json(self.root / ".gemini/settings.json", gemini)
+
+        codex = _load_json(self.root / ".codex/hooks.json")
+        hooks = codex.setdefault("hooks", {})
+        _ensure_hook(hooks.setdefault("SessionStart", []), "agentsync start", nested=True)
+        _ensure_hook(hooks.setdefault("PostToolUse", []), "agentsync sync", nested=True, matcher="apply_patch|Edit|Write")
+        _save_json(self.root / ".codex/hooks.json", codex)
+
+    def _install_git_hooks(self) -> list[str]:
+        if not (self.root / ".git").exists():
+            return ["not a git repository, so no git hooks"]
+        notes = []
+        scripts = {
+            "pre-commit": "agentsync precommit",
+            "post-checkout": "agentsync sync >/dev/null || true",
+            "post-merge": "agentsync sync >/dev/null || true",
+        }
+        for name, command in scripts.items():
+            path = self.root / GITHOOKS_DIR / name
+            if path.exists() and "agentsync" not in path.read_text(encoding="utf-8"):
+                notes.append(f"left your own {GITHOOKS_DIR}/{name} alone; add '{command}' to it yourself")
                 continue
-            if existing.stem not in wanted:
-                existing.unlink()
-                changed.append(f"removed {existing.relative_to(ROOT)}")
+            _write_if_changed(path, (
+                "#!/bin/sh\n"
+                f"{GIT_HOOK_MARKER}\n"
+                "command -v agentsync >/dev/null 2>&1 || exit 0\n"
+                f"{'exec ' if name == 'pre-commit' else ''}{command}\n"
+            ))
+            path.chmod(0o755)
+        current = subprocess.run(
+            ["git", "config", "--get", "core.hooksPath"], cwd=self.root, capture_output=True, text=True
+        ).stdout.strip()
+        if not current:
+            self._git("config", "core.hooksPath", GITHOOKS_DIR)
+            notes.append(f"set git core.hooksPath to {GITHOOKS_DIR}")
+        elif current != GITHOOKS_DIR:
+            notes.append(f"git core.hooksPath is {current}, so the {GITHOOKS_DIR} hooks won't run; left it alone")
+        return notes
 
-    return changed
-
-
-def snapshot() -> dict[str, float]:
-    return {str(path): path.stat().st_mtime for path in source_agents()}
-
-
-def watch() -> None:
-    PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
-    print("agentsync: watching agents/ for changes. Press Ctrl+C to stop.")
-    last = snapshot()
-    sync_once()
-    try:
-        while True:
-            time.sleep(0.5)
-            current = snapshot()
-            if current != last:
-                changed = sync_once()
-                if changed:
-                    print("Synced:")
-                    for item in changed:
-                        print(f"  {item}")
-                last = snapshot()
-    finally:
-        if PID_FILE.exists() and PID_FILE.read_text(encoding="utf-8").strip() == str(os.getpid()):
-            PID_FILE.unlink()
+    def _ensure_gitignore(self) -> None:
+        path = self.root / ".gitignore"
+        existing = path.read_text(encoding="utf-8") if path.exists() else ""
+        missing = [line for line in (PID_FILE, LOG_FILE) if line not in existing.splitlines()]
+        if missing:
+            prefix = "" if not existing or existing.endswith("\n") else "\n"
+            path.write_text(existing + prefix + "\n".join(missing) + "\n", encoding="utf-8")
 
 
-def watcher_running() -> bool:
-    if not PID_FILE.exists():
-        return False
-    try:
-        pid = int(PID_FILE.read_text(encoding="utf-8").strip())
-    except ValueError:
-        return False
+# Helpers.
+
+
+def _is_agentsync_process(pid: int) -> bool:
     try:
         os.kill(pid, 0)
     except OSError:
         return False
-    return True
+    try:
+        command = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout
+    except OSError:
+        return False
+    # The watcher runs as "<python> -m agentsync watch" (or the old ".../agentsync.py watch").
+    return "agentsync" in command and command.strip().endswith(" watch")
 
 
-def start_watch() -> None:
-    if watcher_running():
-        return
-    log = LOG_FILE.open("a", encoding="utf-8")
-    process = subprocess.Popen(
-        [sys.executable, "-m", "agentsync", "watch"],
-        cwd=ROOT,
-        stdout=log,
-        stderr=log,
-        start_new_session=True,
-    )
-    PID_FILE.write_text(str(process.pid), encoding="utf-8")
+def _load_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
-def load_json(path: Path) -> dict:
-    if not path.exists():
-        return {}
-    return json.loads(path.read_text(encoding="utf-8"))
+def _save_json(path: Path, data: dict) -> None:
+    _write_if_changed(path, json.dumps(data, indent=2) + "\n")
 
 
-def save_json(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-
-
-def ensure_command(entries: list, command: str, nested: bool, matcher: str | None = None) -> None:
+def _ensure_hook(entries: list, command: str, *, nested: bool, matcher: str | None = None, extra: dict | None = None) -> None:
+    """Add a hook command once, and drop commands from the old in-project copy."""
+    kept = []
     for entry in entries:
         if nested:
-            for hook in entry.get("hooks", []):
-                if hook.get("command") == command:
-                    return
-        elif entry.get("command") == command:
-            return
+            entry["hooks"] = [h for h in entry.get("hooks", []) if LEGACY_COMMAND not in h.get("command", "")]
+            if entry["hooks"]:
+                kept.append(entry)
+        elif LEGACY_COMMAND not in entry.get("command", ""):
+            kept.append(entry)
+    entries[:] = kept
 
+    for entry in entries:
+        commands = [h.get("command") for h in entry.get("hooks", [])] if nested else [entry.get("command")]
+        if command in commands:
+            return
     if nested:
-        item: dict = {"hooks": [{"type": "command", "command": command}]}
+        item: dict = {}
         if matcher:
             item["matcher"] = matcher
+        item["hooks"] = [{**({"name": extra["name"]} if extra and "name" in extra else {}),
+                          "type": "command", "command": command,
+                          **({"timeout": extra["timeout"]} if extra and "timeout" in extra else {})}]
         entries.append(item)
     else:
         entries.append({"command": command})
 
 
-def install() -> None:
-    SOURCE_DIR.mkdir(exist_ok=True)
-
-    claude = load_json(ROOT / ".claude" / "settings.json")
-    claude_hooks = claude.setdefault("hooks", {})
-    ensure_command(claude_hooks.setdefault("SessionStart", []), f"{CLI} start", nested=True)
-    ensure_command(
-        claude_hooks.setdefault("PostToolUse", []),
-        f"{CLI} sync",
-        nested=True,
-        matcher="Write|Edit",
+def maybe_auto_update(now: float | None = None) -> bool:
+    """At most once a day, upgrade agentsync in the background with uv.
+    Turn off with AGENTSYNC_AUTO_UPDATE=0."""
+    if os.environ.get("AGENTSYNC_AUTO_UPDATE", "1") == "0":
+        return False
+    uv = shutil.which("uv")
+    if not uv:
+        return False
+    stamp = cache_dir() / "last-update-check"
+    now = time.time() if now is None else now
+    if stamp.exists() and now - stamp.stat().st_mtime < UPDATE_INTERVAL_SECONDS:
+        return False
+    stamp.parent.mkdir(parents=True, exist_ok=True)
+    stamp.touch()
+    os.utime(stamp, (now, now))
+    log = (cache_dir() / "update.log").open("a", encoding="utf-8")
+    subprocess.Popen(
+        [uv, "tool", "upgrade", "agentsync"],
+        stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True,
     )
-    save_json(ROOT / ".claude" / "settings.json", claude)
-
-    cursor = load_json(ROOT / ".cursor" / "hooks.json")
-    cursor["version"] = 1
-    cursor_hooks = cursor.setdefault("hooks", {})
-    ensure_command(cursor_hooks.setdefault("sessionStart", []), f"{CLI} start", nested=False)
-    ensure_command(cursor_hooks.setdefault("afterFileEdit", []), f"{CLI} sync", nested=False)
-    save_json(ROOT / ".cursor" / "hooks.json", cursor)
-
-    gemini = load_json(ROOT / ".gemini" / "settings.json")
-    gemini_hooks = gemini.setdefault("hooks", {})
-    after_tool = gemini_hooks.setdefault("AfterTool", [])
-    gemini_command = f"{CLI} sync"
-    found = False
-    for entry in after_tool:
-        for hook in entry.get("hooks", []):
-            if hook.get("command") == gemini_command:
-                found = True
-    if not found:
-        after_tool.append(
-            {
-                "matcher": "write_file|replace",
-                "hooks": [
-                    {
-                        "name": "agentsync",
-                        "type": "command",
-                        "command": gemini_command,
-                        "timeout": 10000,
-                    }
-                ],
-            }
-        )
-    save_json(ROOT / ".gemini" / "settings.json", gemini)
-
-    codex = load_json(ROOT / ".codex" / "hooks.json")
-    codex_hooks = codex.setdefault("hooks", {})
-    ensure_command(codex_hooks.setdefault("SessionStart", []), f"{CLI} start", nested=True)
-    ensure_command(
-        codex_hooks.setdefault("PostToolUse", []),
-        f"{CLI} sync",
-        nested=True,
-        matcher="apply_patch|Edit|Write",
-    )
-    save_json(ROOT / ".codex" / "hooks.json", codex)
-
-    gitignore = ROOT / ".gitignore"
-    needed = [".agents-watch.pid", ".agents-watch.log"]
-    existing = gitignore.read_text(encoding="utf-8") if gitignore.exists() else ""
-    missing = [line for line in needed if line not in existing.splitlines()]
-    if missing:
-        prefix = "" if not existing or existing.endswith("\n") else "\n"
-        gitignore.write_text(existing + prefix + "\n".join(missing) + "\n", encoding="utf-8")
+    return True
 
 
-def print_changed(changed: list[str]) -> None:
-    if changed:
-        print("Synced:")
-        for item in changed:
-            print(f"  {item}")
-    else:
-        print("Already in sync.")
+# Command line.
+
+COMMANDS = {
+    "install": "set up hooks in this project, sync, and start the watcher",
+    "sync": "copy agents/ into every tool folder once",
+    "check": "exit 1 if any copy is out of date; changes nothing",
+    "start": "start the watcher in the background (and check for an update once a day)",
+    "stop": "stop the watcher",
+    "watch": "watch agents/ in the foreground",
+    "precommit": "used by the git pre-commit hook",
+}
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Sync agents/ to each tool folder")
-    parser.add_argument("command", choices=["install", "sync", "watch", "start"])
-    args = parser.parse_args()
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="agentsync", description="Keep agents/ copied into each coding tool's folder.")
+    parser.add_argument("--version", action="version", version=f"agentsync {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True, metavar="command")
+    for name, help_text in COMMANDS.items():
+        sub.add_parser(name, help=help_text)
+    args = parser.parse_args(argv)
 
+    project = Project(find_root(Path.cwd()))
     try:
         if args.command == "install":
-            install()
-            if SOURCE_DIR.is_dir() and any(SOURCE_DIR.glob("*.md")):
-                print_changed(sync_once())
-            start_watch()
+            for note in project.install():
+                print(note)
             print("agentsync installed.")
-            return 0
-        if args.command == "sync":
-            print_changed(sync_once())
-            return 0
-        if args.command == "watch":
-            watch()
-            return 0
-        start_watch()
-        return 0
-    except (OSError, ValueError, json.JSONDecodeError) as error:
-        print(f"agentsync failed: {error}", file=sys.stderr)
+        elif args.command == "sync":
+            changes = project.sync()
+            print("\n".join(changes) if changes else "Already in sync.")
+        elif args.command == "check":
+            problems = project.check()
+            if problems:
+                print("\n".join(problems))
+                return 1
+            print("In sync.")
+        elif args.command == "start":
+            print(project.start())
+            maybe_auto_update()
+        elif args.command == "stop":
+            print(project.stop())
+        elif args.command == "watch":
+            print(f"agentsync {__version__}: watching {SOURCE_DIR}/ for changes. Press Ctrl+C to stop.", flush=True)
+            project.watch()
+        elif args.command == "precommit":
+            return project.precommit()
+    except KeyboardInterrupt:
+        return 130
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"agentsync: {error}", file=sys.stderr)
         return 1
+    return 0

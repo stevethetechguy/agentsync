@@ -7,3 +7,4 @@ build/
 .agents-watch.pid
 .agents-watch.log
 .DS_Store
+.pytest_cache/
