@@ -2,6 +2,12 @@
 
 Every release of agsy, newest first. Versions follow [Semantic Versioning](https://semver.org): a patch release fixes bugs, a minor release adds features without breaking anything, and a major release breaks something.
 
+## [0.5.2] - 2026-12-20
+
+### Fixed
+
+- An agent file with merge conflict markers is now an error for `sync`, `check` and `watch`. Before, agsy copied the `<<<<<<<` and `>>>>>>>` lines into every tool, and `agsy check` passed.
+
 ## [0.5.1] - 2026-12-20
 
 ### Fixed

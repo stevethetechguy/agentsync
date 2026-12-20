@@ -45,6 +45,8 @@ HOOK_COMMAND = "agsy sync"
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 TOML_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+# Git's <<<<<<< and >>>>>>> lines. "=======" alone is left out: Markdown uses it under headings.
+CONFLICT_MARKER = re.compile(r"^(<{7}|>{7})( |$)", re.MULTILINE)
 
 
 # Reading agents/.
@@ -60,6 +62,8 @@ class Agent:
 
 def parse_agent(path: Path) -> Agent:
     text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if CONFLICT_MARKER.search(text):
+        raise ValueError(f"{path.name}: has merge conflict markers. Resolve the conflict, then run agsy sync.")
     if not text.startswith("---\n"):
         raise ValueError(f"{path.name}: must start with a --- frontmatter block")
     if text.endswith("\n---"):

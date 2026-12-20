@@ -110,7 +110,7 @@ With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`
 ```yaml
 repos:
   - repo: https://github.com/stevethetechguy/agsy
-    rev: v0.5.1
+    rev: v0.5.2
     hooks:
       - id: agsy-check
 ```

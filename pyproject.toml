@@ -1,6 +1,6 @@
 [project]
 name = "agsy"
-version = "0.5.1"
+version = "0.5.2"
 description = "Write your AI coding agents once. Use them in Claude Code, Codex, Gemini CLI and Grok Build."
 readme = "README.md"
 requires-python = ">=3.12"

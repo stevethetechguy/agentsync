@@ -102,10 +102,26 @@ def test_crlf_and_quoted_values_parse(tmp_path):
     ("---\nname: tricky\n---\nbody\n", "needs description"),
     ("---\nname: other\ndescription: d\n---\nbody\n", "must match the filename"),
     ("---\nname: tricky\ndescription: d\n- a list item\n---\nbody\n", "has no ':'"),
+    ("---\nname: tricky\ndescription: d\n---\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> main\n", "merge conflict markers"),
+    ("---\nname: tricky\n<<<<<<< HEAD\ndescription: mine\n=======\ndescription: theirs\n>>>>>>> main\n---\nb\n", "merge conflict markers"),
 ])
 def test_bad_agent_files_explain_the_problem(tmp_path, text, message):
     with pytest.raises(ValueError, match=message):
         parse_text(tmp_path, text)
+
+
+def test_a_markdown_heading_is_not_a_conflict_marker(tmp_path):
+    agent = parse_text(tmp_path, "---\nname: tricky\ndescription: d\n---\nSteps\n=======\n\nFirst, read.\n")
+    assert agent.body == "Steps\n=======\n\nFirst, read.\n"
+
+
+def test_a_conflicted_agent_fails_sync_and_check(tmp_path, monkeypatch, capsys):
+    root = make_project(tmp_path, BUILDER.replace("You build things.", "<<<<<<< HEAD\nA\n=======\nB\n>>>>>>> main"))
+    monkeypatch.chdir(root)
+    assert cli.main(["sync"]) == 1
+    assert cli.main(["check"]) == 1
+    assert "demo-builder.md: has merge conflict markers" in capsys.readouterr().err
+    assert not (root / ".claude").exists()
 
 
 def test_names_must_be_lowercase_and_hyphens(tmp_path):
