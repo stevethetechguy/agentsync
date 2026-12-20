@@ -3,13 +3,13 @@
 ## Development
 
 ```sh
-git clone https://github.com/stevethetechguy/agsy.git
-cd agsy
+git clone https://github.com/stevethetechguy/asink-cli.git
+cd asink-cli
 uv sync
 uv run pytest
 ```
 
-All the code is in `src/agsy/cli.py`. It uses only the Python standard library; please keep it that way.
+All the code is in `src/asink/cli.py`. It uses only the Python standard library; please keep it that way.
 
 Work on a branch, and open a pull request against `main`. The tests run on every pull request.
 

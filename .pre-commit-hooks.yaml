@@ -1,8 +1,8 @@
-- id: agsy-check
-  name: agsy check
-  description: Fail when one of agsy's files is missing or broken, or a copy in a tool's folder is out of date.
-  entry: agsy check
+- id: asink-check
+  name: asink check
+  description: Fail when one of asink's files is missing or broken, or a copy in a tool's folder is out of date.
+  entry: asink check
   language: python
   pass_filenames: false
-  # Every commit, so one that deletes .agsy/agents.toml is caught too. agsy check is fast.
+  # Every commit, so one that deletes .asink/agents.toml is caught too. asink check is fast.
   always_run: true

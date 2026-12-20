@@ -1,16 +1,16 @@
-# agsy
+# asink
 
-[![PyPI](https://img.shields.io/pypi/v/agsy?label=pypi)](https://pypi.org/project/agsy/)
-[![tests](https://github.com/stevethetechguy/agsy/actions/workflows/test.yml/badge.svg)](https://github.com/stevethetechguy/agsy/actions/workflows/test.yml)
-[![python](https://img.shields.io/pypi/pyversions/agsy?label=python)](https://pypi.org/project/agsy/)
+[![PyPI](https://img.shields.io/pypi/v/asink-cli?label=pypi)](https://pypi.org/project/asink-cli/)
+[![tests](https://github.com/stevethetechguy/asink-cli/actions/workflows/test.yml/badge.svg)](https://github.com/stevethetechguy/asink-cli/actions/workflows/test.yml)
+[![python](https://img.shields.io/pypi/pyversions/asink-cli?label=python)](https://pypi.org/project/asink-cli/)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 Write your AI coding agents once. Use them in Claude Code, Codex, Gemini CLI and Grok Build.
 
-Each coding tool reads its agents from its own folder, in its own format. agsy keeps all your agents in one file, `.agsy/agents.toml`, and writes the copy each tool expects.
+Each coding tool reads its agents from its own folder, in its own format. asink keeps all your agents in one file, `.asink/agents.toml`, and writes the copy each tool expects.
 
 ```console
-$ agsy sync
+$ asink sync
 wrote .claude/agents/reviewer.md
 wrote .cursor/agents/reviewer.md
 wrote .grok/agents/reviewer.md
@@ -18,10 +18,10 @@ wrote .gemini/agents/reviewer.md
 wrote .codex/agents/reviewer.toml
 ```
 
-- **One file for all your agents.** Add a section to `.agsy/agents.toml` for each one. Each tool gets its own format: Markdown with frontmatter, or TOML for Codex.
-- **Stays in sync on its own.** Hooks run a sync when a session starts and after the AI edits a file. If something's wrong, such as a typo in `.agsy/agents.toml`, the hook tells the AI so it can fix it, and shows you the message. It never blocks the tool.
+- **One file for all your agents.** Add a section to `.asink/agents.toml` for each one. Each tool gets its own format: Markdown with frontmatter, or TOML for Codex.
+- **Stays in sync on its own.** Hooks run a sync when a session starts and after the AI edits a file. If something's wrong, such as a typo in `.asink/agents.toml`, the hook tells the AI so it can fix it, and shows you the message. It never blocks the tool.
 - **Leaves your files alone.** It only removes or overwrites files it generated, never an agent you made in a tool's folder, and it won't overwrite a copy someone edited by hand.
-- **Small.** About 350 lines of Python code, with no background process and no network access. Its one dependency, [questionary](https://github.com/tmbo/questionary), draws the checkboxes in `agsy install`.
+- **Small.** About 350 lines of Python code, with no background process and no network access. Its one dependency, [questionary](https://github.com/tmbo/questionary), draws the checkboxes in `asink install`.
 - **Works on a fresh clone.** Commit the copies, and every tool has every agent.
 
 ## Installation
@@ -29,26 +29,28 @@ wrote .codex/agents/reviewer.toml
 With [uv](https://docs.astral.sh/uv/):
 
 ```sh
-uv tool install agsy
+uv tool install asink-cli
 ```
 
 Or with [pipx](https://pipx.pypa.io):
 
 ```sh
-pipx install agsy
+pipx install asink-cli
 ```
 
-agsy runs on macOS, Linux and Windows, with Python 3.12 or later. uv downloads a suitable Python for you if you don't have one.
+The package is `asink-cli`, since PyPI doesn't allow the name `asink`. The command it installs is `asink`.
+
+asink runs on macOS, Linux and Windows, with Python 3.12 or later. uv downloads a suitable Python for you if you don't have one.
 
 ## Quick start
 
 In your project:
 
 ```sh
-agsy install
+asink install
 ```
 
-It asks which tools you use, adds the sync hooks to their settings and creates `.agsy/agents.toml`. Add an agent to it:
+It asks which tools you use, adds the sync hooks to their settings and creates `.asink/agents.toml`. Add an agent to it:
 
 ```toml
 [agents.reviewer]
@@ -60,9 +62,9 @@ Report what you find. Don't edit files.
 '''
 ```
 
-It reaches every tool the next time a session starts or the AI edits a file. To sync right away, run `agsy sync`. Commit `.agsy/agents.toml` and the copies.
+It reaches every tool the next time a session starts or the AI edits a file. To sync right away, run `asink sync`. Commit `.asink/agents.toml` and the copies.
 
-## .agsy/agents.toml
+## .asink/agents.toml
 
 Each agent is an `[agents.<name>]` section. The name is lowercase letters, digits and hyphens.
 
@@ -70,26 +72,26 @@ Each agent is an `[agents.<name>]` section. The name is lowercase letters, digit
 |---|---|---|
 | `description` | required | When to use the agent. The tools show it, and use it to decide when to delegate. |
 | `readonly` | optional | `true` limits the agent to reading files, in each tool's own way. |
-| `tools` | optional | The tools that get the agent, such as `["gemini-cli"]`. Without it, the agent goes to every tool in `.agsy/config.toml`. |
+| `tools` | optional | The tools that get the agent, such as `["gemini-cli"]`. Without it, the agent goes to every tool in `.asink/config.toml`. |
 | `instructions` | required | What the agent does, usually Markdown. Text between `'''` and `'''` is used exactly as written, with nothing to escape. |
 
 An unknown field or section is an error, so a typo such as `readOnly` doesn't go unnoticed.
 
 ### Local agents
 
-Put agents you want to keep on your machine in `.agsy/agents.local.toml`, in the same format. agsy syncs them like any other agent, with `.local` in each copy's name, such as `.claude/agents/<name>.local.md`. It also adds lines to the project's `.gitignore` that ignore `.agsy/agents.local.toml` and those copies, so local agents are never committed. `agsy install` adds the lines too, so they're in place before anyone makes a local agent.
+Put agents you want to keep on your machine in `.asink/agents.local.toml`, in the same format. asink syncs them like any other agent, with `.local` in each copy's name, such as `.claude/agents/<name>.local.md`. It also adds lines to the project's `.gitignore` that ignore `.asink/agents.local.toml` and those copies, so local agents are never committed. `asink install` adds the lines too, so they're in place before anyone makes a local agent.
 
-A local agent can't share its name with a project agent, and `.agsy/agents.toml` is still needed, even with no agents in it.
+A local agent can't share its name with a project agent, and `.asink/agents.toml` is still needed, even with no agents in it.
 
 ## Choosing tools
 
-`agsy install` asks which tools you use, with checkboxes, and saves the answer in `.agsy/config.toml`:
+`asink install` asks which tools you use, with checkboxes, and saves the answer in `.asink/config.toml`:
 
 ```toml
 tools = ["claude-code", "codex"]
 ```
 
-agsy writes copies and hooks only for those tools. To change them, run `agsy install` again, or edit the list and run `agsy sync`. The copies agsy made for a tool you drop are removed, and `agsy install` also takes out its hook. If `config.toml` is missing, `sync` and `check` stop with an error rather than guess. In scripts and CI, `agsy install --tools claude-code,codex` skips the checkboxes.
+asink writes copies and hooks only for those tools. To change them, run `asink install` again, or edit the list and run `asink sync`. The copies asink made for a tool you drop are removed, and `asink install` also takes out its hook. If `config.toml` is missing, `sync` and `check` stop with an error rather than guess. In scripts and CI, `asink install --tools claude-code,codex` skips the checkboxes.
 
 To give an agent to only some of those tools, list them in its `tools` field:
 
@@ -111,20 +113,20 @@ A tool in an agent's list that isn't in `config.toml` is skipped. So taking a to
 | Claude Code | `claude-code` | `.claude/agents/<name>.md` | `.claude/settings.json` |
 | Codex | `codex` | `.codex/agents/<name>.toml` | `.codex/hooks.json` |
 | Gemini CLI | `gemini-cli` | `.gemini/agents/<name>.md` | `.gemini/settings.json` |
-| Grok Build | `grok-build` | `.cursor/agents/<name>.md` and `.grok/agents/<name>.md` | `.grok/hooks/agsy.json` |
+| Grok Build | `grok-build` | `.cursor/agents/<name>.md` and `.grok/agents/<name>.md` | `.grok/hooks/asink.json` |
 
 `readonly: true` becomes `tools: Read, Grep, Glob` for Claude Code, `readonly: true` for Grok Build, and only `read_file` and `grep_search` for Gemini CLI. Codex has no equivalent, so it isn't mapped.
 
-Each copy starts with a comment, `Generated by agsy from .agsy/agents.toml`, which ends with a fingerprint of the copy. agsy only ever removes or overwrites files with that comment. If a file without it is where a copy belongs, such as your own agent with the same name, `agsy sync` and `agsy check` stop with an error that names it. If someone edits a copy by hand, `agsy sync` and `agsy check` stop with an error that names it, instead of overwriting the change.
+Each copy starts with a comment, `Generated by asink from .asink/agents.toml`, which ends with a fingerprint of the copy. asink only ever removes or overwrites files with that comment. If a file without it is where a copy belongs, such as your own agent with the same name, `asink sync` and `asink check` stop with an error that names it. If someone edits a copy by hand, `asink sync` and `asink check` stop with an error that names it, instead of overwriting the change.
 
-`agsy install` adds hook entries that run `agsy sync --hook <event>` to each settings file, and leaves everything else in it as it was. Running it again changes nothing. Since the hooks run agsy, everyone who works in the project with these tools should install it, as with pre-commit. Without agsy, the copies still work, but each tool reports a failed hook.
+`asink install` adds hook entries that run `asink sync --hook <event>` to each settings file, and leaves everything else in it as it was. Running it again changes nothing. Since the hooks run asink, everyone who works in the project with these tools should install it, as with pre-commit. Without asink, the copies still work, but each tool reports a failed hook.
 
 ## When something's wrong
 
-If agsy can't sync, for example after a typo in `.agsy/agents.toml` or a hand edit to a copy, the hook doesn't fail. It replies with the problem, which goes to the AI, so it can fix it, and to you:
+If asink can't sync, for example after a typo in `.asink/agents.toml` or a hand edit to a copy, the hook doesn't fail. It replies with the problem, which goes to the AI, so it can fix it, and to you:
 
 ```text
-agsy: .agsy/agents.toml: [agents.reviewer]: unknown field 'readOnly'. The fields are description, readonly, tools, instructions.
+asink: .asink/agents.toml: [agents.reviewer]: unknown field 'readOnly'. The fields are description, readonly, tools, instructions.
 ```
 
 Nothing is blocked, and each tool keeps the last good copies until the problem is fixed. Who sees the problem depends on what each tool lets a hook do:
@@ -136,28 +138,28 @@ Nothing is blocked, and each tool keeps the last good copies until the problem i
 | Gemini CLI | The AI and you | The AI and you |
 | Grok Build | You | The AI and you |
 
-`codex exec` runs no session-start hooks, and Codex runs a project's hooks only after you trust them in `/hooks`. To stop a broken file before it reaches anyone else, run `agsy check` in CI.
+`codex exec` runs no session-start hooks, and Codex runs a project's hooks only after you trust them in `/hooks`. To stop a broken file before it reaches anyone else, run `asink check` in CI.
 
 ## Commands
 
 ```text
-agsy install   choose your tools, add sync hooks to their settings, then sync
-agsy sync      copy the agents in .agsy/agents.toml into each tool's folder
-agsy check     report on agsy's files and the copies, and exit 1 if anything is wrong
-agsy watch     sync on every change to .agsy/agents.toml until Ctrl+C
+asink install   choose your tools, add sync hooks to their settings, then sync
+asink sync      copy the agents in .asink/agents.toml into each tool's folder
+asink check     report on asink's files and the copies, and exit 1 if anything is wrong
+asink watch     sync on every change to .asink/agents.toml until Ctrl+C
 ```
 
-`agsy help`, `agsy --help` or `-h` lists the commands, and `agsy --version` or `-V` shows the version. Run the commands anywhere in the project. agsy works from the root of the git repository. `sync` prints nothing when everything is already in sync.
+`asink help`, `asink --help` or `-h` lists the commands, and `asink --version` or `-V` shows the version. Run the commands anywhere in the project. asink works from the root of the git repository. `sync` prints nothing when everything is already in sync.
 
 ## CI and pre-commit
 
-`agsy check` changes nothing. It reports on each of agsy's files, then the copies, and shows every broken file at once:
+`asink check` changes nothing. It reports on each of asink's files, then the copies, and shows every broken file at once:
 
 ```console
-$ agsy check
-error  .agsy/agents.toml: [agents.reviewer]: unknown field 'readOnly'. The fields are description, readonly, tools, instructions.
-ok     .agsy/agents.local.toml: 1 local agent
-error  no .agsy/config.toml in /path/to/project. Run agsy install to choose your tools.
+$ asink check
+error  .asink/agents.toml: [agents.reviewer]: unknown field 'readOnly'. The fields are description, readonly, tools, instructions.
+ok     .asink/agents.local.toml: 1 local agent
+error  no .asink/config.toml in /path/to/project. Run asink install to choose your tools.
        The copies are checked once the errors above are fixed.
 ```
 
@@ -167,20 +169,20 @@ With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`
 
 ```yaml
 repos:
-  - repo: https://github.com/stevethetechguy/agsy
+  - repo: https://github.com/stevethetechguy/asink-cli
     rev: v0.12.0
     hooks:
-      - id: agsy-check
+      - id: asink-check
 ```
 
 ## Updating and uninstalling
 
 ```sh
-uv tool upgrade agsy      # or: pipx upgrade agsy
-uv tool uninstall agsy    # or: pipx uninstall agsy
+uv tool upgrade asink-cli      # or: pipx upgrade asink-cli
+uv tool uninstall asink-cli    # or: pipx uninstall asink-cli
 ```
 
-[CHANGELOG.md](CHANGELOG.md) lists what changed in each release. Before uninstalling, remove the `agsy sync` hook entries from the four settings files. The copies are ordinary files, so every tool keeps its agents.
+[CHANGELOG.md](CHANGELOG.md) lists what changed in each release. asink was called agsy before 0.12.0: to switch, run `uv tool uninstall agsy`, then `uv tool install asink-cli`, then `asink install` in each project, which moves `.agsy/` to `.asink/` and replaces agsy's hooks and copies. Before uninstalling, remove the `asink sync` hook entries from the four settings files. The copies are ordinary files, so every tool keeps its agents.
 
 ## Contributing
 

@@ -19,7 +19,7 @@ jobs:
       id-token: write  # lets PyPI trust this workflow, so no token is stored anywhere
     environment:
       name: pypi
-      url: https://pypi.org/project/agsy/
+      url: https://pypi.org/project/asink-cli/
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,7 +55,7 @@ jobs:
             echo "Install this version:"
             echo
             echo '```bash'
-            echo "uv tool install agsy==${GITHUB_REF_NAME#v}"
+            echo "uv tool install asink-cli==${GITHUB_REF_NAME#v}"
             echo '```'
             cat changes.md
           } > notes.md
@@ -66,4 +66,4 @@ jobs:
       - name: Publish the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "agsy ${GITHUB_REF_NAME#v}" --notes-file notes.md --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "asink ${GITHUB_REF_NAME#v}" --notes-file notes.md --verify-tag
