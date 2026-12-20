@@ -6,7 +6,11 @@ Every release of asink, called agsy before 0.12.0, newest first. Versions follow
 
 ### Added
 
-- `--global`, for agents you want in every project. `asink install --global` sets asink up in your home folder: the agents go in `~/.asink/agents.toml`, and each tool gets its copies in its folder there, such as `~/.claude/agents/`, which it reads in every project. Its hooks run `asink sync --global`, so they keep those copies up to date from any project. `sync`, `check` and `watch` take `--global` too.
+- `--global`, for agents you want in every project. `asink init --global` sets asink up in your home folder: the agents go in `~/.asink/agents.toml`, and each tool gets its copies in its folder there, such as `~/.claude/agents/`, which it reads in every project. Its hooks run `asink sync --global`, so they keep those copies up to date from any project. `sync`, `check` and `watch` take `--global` too.
+
+### Changed
+
+- `asink install` is now `asink init`. It sets asink up in a project, or with `--global` in your home folder, and "install" is left for installing asink itself. Projects set up before need nothing: their hooks run `asink sync`, which hasn't changed.
 
 ## [0.12.0] - 2026-12-20
 
