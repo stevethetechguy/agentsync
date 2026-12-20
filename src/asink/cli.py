@@ -7,9 +7,12 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
+import subprocess
 import sys
 import time
 import tomllib
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -523,6 +526,39 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
+# Upgrading asink itself, with the tool that installed it, as uv self update does.
+PYPI = "https://pypi.org/pypi/asink-cli/json"
+
+
+def upgrade(version: str | None = None) -> None:
+    """Install the newest asink, or the version named. A version PyPI doesn't have is an
+    error, and nothing changes."""
+    try:
+        with urllib.request.urlopen(PYPI, timeout=30) as response:
+            pypi = json.load(response)
+    except OSError as error:
+        raise OSError(f"couldn't reach PyPI for asink's versions: {getattr(error, 'reason', error)}") from None
+    newest = pypi["info"]["version"]
+    target = version.removeprefix("v") if version else newest
+    if target not in pypi["releases"]:
+        raise ValueError(f"version {target} doesn't exist, so nothing changed. The newest is {newest}.")
+    release = lambda name: tuple(int(number) for number in re.findall(r"\d+", name))
+    if target == __version__ or (not version and release(newest) < release(__version__)):
+        print(f"asink {__version__} is already installed.")  # plain upgrade never goes back
+        return
+    # uv and pipx each leave a file in the environment they install a tool into. The newest
+    # goes in as @latest, which also drops a pin an earlier install left in uv's records.
+    if (Path(sys.prefix) / "uv-receipt.toml").exists():
+        command = ["uv", "tool", "install", f"asink-cli=={target}" if version else "asink-cli@latest"]
+    elif (Path(sys.prefix) / "pipx_metadata.json").exists():
+        command = ["pipx", "install", "--force", f"asink-cli=={target}"]
+    else:
+        raise ValueError(f"asink upgrades itself only when uv or pipx installed it. Run: pip install asink-cli=={target}")
+    print(f"asink {__version__} -> {target}: {' '.join(command)}", flush=True)
+    if not shutil.which(command[0]) or subprocess.run(command).returncode:
+        raise ValueError(f"the upgrade didn't finish. Run it yourself: {' '.join(command)}")
+
+
 # Command line.
 
 
@@ -541,13 +577,15 @@ def main(argv: list[str] | None = None) -> int:
     sync_command.add_argument("--hook", metavar="EVENT", help="for the tools' hooks: print nothing, or a problem as JSON for the AI and you, and exit 0")
     commands.add_parser("check", parents=[home], help="report on asink's files and the copies, and exit 1 if anything is wrong")
     commands.add_parser("watch", parents=[home], help="sync on every change to .asink/agents.toml until Ctrl+C")
+    upgrade_command = commands.add_parser("upgrade", help="upgrade asink to the newest version, or to VERSION")
+    upgrade_command.add_argument("version", nargs="?", metavar="VERSION", help="such as 0.12.0")
     commands.add_parser("help", help="show this help")
     args = parser.parse_args(argv)
     if args.command in (None, "help"):  # plain asink shows the help too, as uv and ruff do
         parser.print_help()
         return 0 if args.command else 2
 
-    root = Path.home() if args.home else find_root(Path.cwd())
+    root = Path.home() if getattr(args, "home", False) else find_root(Path.cwd())
     try:
         if args.command == "check":
             lines, ok = report(root)
@@ -557,6 +595,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "watch":
             print(shown(f"Watching {SOURCE}. Press Ctrl+C to stop.", root), flush=True)
             watch(root)
+        elif args.command == "upgrade":
+            upgrade(args.version)
         elif args.command == "init":
             if args.tools is not None:
                 tools = [tool.strip() for tool in args.tools.split(",") if tool.strip()]

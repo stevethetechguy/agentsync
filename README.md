@@ -24,7 +24,7 @@ wrote .codex/agents/reviewer.toml
 - **One file for all your agents.** Add a section to `.asink/agents.toml` for each one. Each tool gets its own format: Markdown with frontmatter, or TOML for Codex.
 - **Stays in sync on its own.** Hooks run a sync when a session starts and after the AI edits a file. If something's wrong, such as a typo in `.asink/agents.toml`, the hook tells the AI so it can fix it, and shows you the message. It never blocks the tool.
 - **Leaves your files alone.** It only removes or overwrites files it generated, never an agent you made in a tool's folder, and it won't overwrite a copy someone edited by hand.
-- **Small.** About 350 lines of Python code, with no background process and no network access. Its one dependency, [questionary](https://github.com/tmbo/questionary), draws the checkboxes in `asink init`.
+- **Small.** About 350 lines of Python code, with no background process, and no network access except in `asink upgrade`. Its one dependency, [questionary](https://github.com/tmbo/questionary), draws the checkboxes in `asink init`.
 - **Works on a fresh clone.** Commit the copies, and every tool has every agent.
 
 ## Installation
@@ -162,9 +162,10 @@ asink init      choose your tools, add sync hooks to their settings, then sync
 asink sync      copy the agents in .asink/agents.toml into each tool's folder
 asink check     report on asink's files and the copies, and exit 1 if anything is wrong
 asink watch     sync on every change to .asink/agents.toml until Ctrl+C
+asink upgrade   upgrade asink to the newest version, or to VERSION
 ```
 
-Add `--global` to any of them for the agents in your home folder. `asink help`, `asink --help` or `-h` lists the commands, and `asink --version` or `-V` shows the version. Run the commands anywhere in the project. asink works from the root of the git repository. `sync` prints nothing when everything is already in sync.
+Add `--global` to `init`, `sync`, `check` or `watch` for the agents in your home folder. `asink help`, `asink --help` or `-h` lists the commands, and `asink --version` or `-V` shows the version. Run the commands anywhere in the project. asink works from the root of the git repository. `sync` prints nothing when everything is already in sync.
 
 ## CI and pre-commit
 
@@ -190,12 +191,15 @@ repos:
       - id: asink-check
 ```
 
-## Updating and uninstalling
+## Upgrading and uninstalling
 
 ```sh
-uv tool upgrade asink-cli      # or: pipx upgrade asink-cli
+asink upgrade                  # the newest version
+asink upgrade 0.13.0           # the version you name
 uv tool uninstall asink-cli    # or: pipx uninstall asink-cli
 ```
+
+`asink upgrade` uses the tool that installed asink, uv or pipx. A version that doesn't exist is an error, and asink stays as it is. Plain `asink upgrade` never moves to an older version. Versions before 0.13.0 don't have it: from those, run `uv tool install asink-cli@latest`, or `pipx upgrade asink-cli`.
 
 [CHANGELOG.md](CHANGELOG.md) lists what changed in each release. asink was called agsy before 0.12.0: to switch, run `uv tool uninstall agsy`, then `uv tool install asink-cli`, then `asink init` in each project, which moves `.agsy/` to `.asink/` and replaces agsy's hooks and copies. Before uninstalling, remove the `asink sync` hook entries from the four settings files. The copies are ordinary files, so every tool keeps its agents.
 

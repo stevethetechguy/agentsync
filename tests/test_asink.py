@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import re
@@ -835,3 +836,70 @@ def test_changelog_has_an_entry_for_this_version():
 def test_readme_uses_this_version():
     pinned = re.findall(r"(?:asink\.git@|rev: )v(\d+\.\d+\.\d+)", (REPO_ROOT / "README.md").read_text())
     assert pinned and set(pinned) == {project_version()}
+
+
+@pytest.fixture
+def pypi(tmp_path, monkeypatch):
+    """asink 0.12.0 installed with uv, and PyPI with 0.12.0 and 0.13.0. The commands upgrade
+    runs are collected instead of run."""
+    releases = {"info": {"version": "0.13.0"}, "releases": {"0.12.0": [], "0.13.0": []}}
+    monkeypatch.setattr(cli.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(json.dumps(releases).encode()))
+    ran = []
+    monkeypatch.setattr(cli.subprocess, "run", lambda command: ran.append(command) or subprocess.CompletedProcess(command, 0))
+    monkeypatch.setattr(cli.shutil, "which", lambda name: name)
+    monkeypatch.setattr(cli, "__version__", "0.12.0")
+    monkeypatch.setattr(cli.sys, "prefix", str(tmp_path))
+    (tmp_path / "uv-receipt.toml").write_text("")
+    return ran
+
+
+def test_upgrade_installs_the_newest_with_uv(pypi, capsys):
+    assert cli.main(["upgrade"]) == 0
+    assert pypi == [["uv", "tool", "install", "asink-cli@latest"]]  # @latest also drops an old pin
+    assert capsys.readouterr().out.startswith("asink 0.12.0 -> 0.13.0: uv tool install")
+
+
+@pytest.mark.parametrize("version", ["0.13.0", "v0.13.0"])
+def test_upgrade_to_a_version_installs_that_one(pypi, version):
+    assert cli.main(["upgrade", version]) == 0
+    assert pypi == [["uv", "tool", "install", "asink-cli==0.13.0"]]
+
+
+def test_upgrade_to_a_version_that_doesnt_exist_is_an_error_and_changes_nothing(pypi, capsys):
+    assert cli.main(["upgrade", "9.9.9"]) == 1
+    assert capsys.readouterr().err == "asink: version 9.9.9 doesn't exist, so nothing changed. The newest is 0.13.0.\n"
+    assert pypi == []
+
+
+def test_upgrade_does_nothing_on_the_newest(pypi, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "__version__", "0.13.0")
+    assert cli.main(["upgrade"]) == 0
+    assert capsys.readouterr().out == "asink 0.13.0 is already installed.\n"
+    assert pypi == []
+
+
+def test_upgrade_never_goes_back_unless_you_name_the_version(pypi, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "__version__", "0.14.0")  # newer than PyPI says, as right after a release
+    assert cli.main(["upgrade"]) == 0
+    assert capsys.readouterr().out == "asink 0.14.0 is already installed.\n"
+    assert pypi == []
+    assert cli.main(["upgrade", "0.12.0"]) == 0
+    assert pypi == [["uv", "tool", "install", "asink-cli==0.12.0"]]
+
+
+def test_upgrade_uses_pipx_when_pipx_installed_asink(pypi, tmp_path):
+    (tmp_path / "uv-receipt.toml").unlink()
+    (tmp_path / "pipx_metadata.json").write_text("{}")
+    assert cli.main(["upgrade"]) == 0
+    assert pypi == [["pipx", "install", "--force", "asink-cli==0.13.0"]]
+
+
+def test_upgrade_says_what_to_run_when_it_cant(pypi, tmp_path, monkeypatch, capsys):
+    (tmp_path / "uv-receipt.toml").unlink()  # installed with pip, or run from source
+    assert cli.main(["upgrade"]) == 1
+    assert "Run: pip install asink-cli==0.13.0" in capsys.readouterr().err
+    assert pypi == []
+    (tmp_path / "uv-receipt.toml").write_text("")
+    monkeypatch.setattr(cli.subprocess, "run", lambda command: subprocess.CompletedProcess(command, 1))  # uv failed
+    assert cli.main(["upgrade"]) == 1
+    assert "Run it yourself: uv tool install asink-cli@latest" in capsys.readouterr().err

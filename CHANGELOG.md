@@ -7,6 +7,7 @@ Every release of asink, called agsy before 0.12.0, newest first. Versions follow
 ### Added
 
 - `--global`, for agents you want in every project. `asink init --global` sets asink up in your home folder: the agents go in `~/.asink/agents.toml`, and each tool gets its copies in its folder there, such as `~/.claude/agents/`, which it reads in every project. Its hooks run `asink sync --global`, so they keep those copies up to date from any project. `sync`, `check` and `watch` take `--global` too.
+- `asink upgrade` upgrades asink to the newest version, and `asink upgrade 0.13.0` to the version you name, with the tool that installed it, uv or pipx. A version that doesn't exist is an error, and nothing changes. Plain `asink upgrade` never moves to an older version. To get 0.13.0 from 0.12.0, run `uv tool install asink-cli@latest` once, which also drops a pin like `==0.12.0` from uv's records.
 
 ### Changed
 
