@@ -2,6 +2,26 @@
 
 Every release of agentsync, newest first. Versions follow [Semantic Versioning](https://semver.org): a patch release fixes bugs, a minor release adds features without breaking anything, and a major release breaks something.
 
+## [0.4.0] - 2026-12-19
+
+agentsync is now much smaller: about 220 lines of code, down from 530.
+
+### Removed
+
+- The background watcher. Hooks sync when a session starts and after the AI edits a file, and `agentsync watch` syncs in the foreground. The `start` and `stop` commands are gone.
+- Self-update and the `update` command. To update, install the newer version.
+- Git hooks. Setting `core.hooksPath` turned off hooks in `.git/hooks` and stopped the pre-commit framework from installing. Use `agentsync check` in CI or pre-commit instead.
+- `.agentsync.json`. Each generated copy now starts with a comment, and only files with that comment are ever removed.
+
+### Added
+
+- A pre-commit hook, `agentsync-check`.
+- The sync hook does nothing on a machine without agentsync, so teammates who don't install it see no errors.
+
+### Upgrading from 0.3
+
+Run `agentsync install` again; it replaces the old `agentsync start` hooks. Then delete `.githooks/`, `.agentsync.json`, `.agents-watch.pid` and `.agents-watch.log`, take the last two out of `.gitignore`, and run `git config --unset core.hooksPath`.
+
 ## [0.3.0] - 2026-12-19
 
 ### Changed

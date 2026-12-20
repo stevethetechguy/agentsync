@@ -1,0 +1,7 @@
+- id: agentsync-check
+  name: agentsync check
+  description: Fail when the copies of agents/ in each tool's folder are out of date.
+  entry: agentsync check
+  language: python
+  pass_filenames: false
+  files: ^(agents/|\.(claude|codex|cursor|gemini|grok)/agents/)

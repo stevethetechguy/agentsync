@@ -1,119 +1,130 @@
 # agentsync
 
-Keep one `agents/` folder as the source of truth in each project, and copy those agents into the folders Claude Code, Grok Build, Gemini CLI and Codex each read.
+[![tests](https://github.com/stevethetechguy/agentsync/actions/workflows/test.yml/badge.svg)](https://github.com/stevethetechguy/agentsync/actions/workflows/test.yml)
+[![release](https://img.shields.io/github/v/release/stevethetechguy/agentsync)](https://github.com/stevethetechguy/agentsync/releases)
+[![python](https://img.shields.io/badge/python-3.12%2B-blue)](https://www.python.org)
+[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-agentsync is installed once per machine, like `ruff` or `pre-commit`. Projects don't contain a copy of it. They contain their `agents/` folder, the generated copies, and small hook files that call `agentsync`.
+Write your AI coding agents once. Use them in Claude Code, Codex, Gemini CLI and Grok Build.
 
-## Install
+Each coding tool reads its agents from its own folder, in its own format. agentsync keeps one `agents/` folder as the source of truth and writes the copy each tool expects.
 
-Once per machine, with [uv](https://docs.astral.sh/uv/). This installs the newest release:
-
-```bash
-uv tool install git+ssh://git@github.com/stevethetechguy/agentsync.git@v0.3.0
+```console
+$ agentsync sync
+wrote .claude/agents/reviewer.md
+wrote .cursor/agents/reviewer.md
+wrote .grok/agents/reviewer.md
+wrote .gemini/agents/reviewer.md
+wrote .codex/agents/reviewer.toml
 ```
 
-For another version, put its tag after the `@`. Every version is on the [Releases](https://github.com/stevethetechguy/agentsync/releases) page, and [CHANGELOG.md](CHANGELOG.md) says what changed in each.
+- **One file per agent.** Write `agents/reviewer.md` once. Each tool gets its own format: Markdown frontmatter, or TOML for Codex.
+- **Stays in sync on its own.** Hooks run a sync when a session starts and after the AI edits a file.
+- **Leaves your files alone.** It only removes files it generated, never an agent you made in a tool's folder.
+- **Small.** About 220 lines of Python code, with no dependencies, no background process and no network access.
+- **Nothing for teammates to install.** Commit the copies, and every tool has every agent on a fresh clone.
 
-## Updates
+## Installation
 
-agentsync follows releases. When a coding tool starts a session in a project, its hook runs `agentsync start`. At most once a day, that also checks the repo for a newer release tag and, if there is one, installs it in the background. The next `agentsync start` restarts the watcher on the new version.
+With [uv](https://docs.astral.sh/uv/):
 
-It never installs unreleased code from `main`, and never moves to an older version.
+```sh
+uv tool install git+https://github.com/stevethetechguy/agentsync.git@v0.4.0
+```
 
-- Update now: `agentsync update`
-- Stay on the version you have: set `AGENTSYNC_AUTO_UPDATE=0`
-- Update log: `~/.cache/agentsync/update.log`
+Or with [pipx](https://pipx.pypa.io):
 
-Only copies installed from git with `uv tool install` update themselves. A development checkout doesn't.
+```sh
+pipx install git+https://github.com/stevethetechguy/agentsync.git@v0.4.0
+```
 
-## Set up a project
+agentsync needs Python 3.12 or later, on macOS or Linux.
 
-From anywhere inside the project:
+## Quick start
 
-```bash
+In your project:
+
+```sh
 agentsync install
 ```
 
-That:
-
-- creates `agents/` if needed,
-- adds hooks so Claude Code, Grok Build, Gemini CLI and Codex run `agentsync start` when a session starts and `agentsync sync` after they edit files,
-- adds git hooks in `.githooks/` and points `core.hooksPath` at them (unless the repo already uses another hooks path),
-- adds the watcher's pid and log files to `.gitignore`,
-- syncs every agent, and starts the watcher.
-
-Run it again any time; it doesn't duplicate anything. It also replaces hook commands left by the older copy-into-the-project version (`python3 agentsync/agentsync.py ...`).
-
-The generated copies are committed, so a fresh clone works in every tool without agentsync installed. You only need agentsync to edit `agents/`.
-
-## Agent files
-
-One Markdown file per agent in `agents/`. The filename must match `name`, using lowercase letters, digits and hyphens. A `README.md` in `agents/` is ignored.
+That adds the sync hooks and creates an `agents/` folder. Add an agent to it, `agents/reviewer.md`:
 
 ```markdown
 ---
-name: example-qa
-description: Answers questions about this project. Use when you want answers, not edits.
+name: reviewer
+description: Reviews code changes for bugs. Use after making edits.
 readonly: true
 ---
 
-You answer questions about this project. You do not edit files.
+You review the current changes for bugs, missing tests and unclear names.
+Report what you find. Don't edit files.
 ```
 
-`readonly: true` becomes each tool's restriction: Claude Code gets `tools: Read, Grep, Glob`, Grok Build gets `readonly: true`, and Gemini CLI gets only `read_file` and `grep_search`. agentsync doesn't map `readonly` for Codex.
+It reaches every tool the next time a session starts or the AI edits a file. To sync right away, run `agentsync sync`. Commit `agents/` and the copies.
 
-## Commands
+## Agent files
 
-```bash
-agentsync install    # set up a project
-agentsync sync       # copy once
-agentsync check      # exit 1 if any copy is out of date; changes nothing (good for CI)
-agentsync start      # start the watcher in the background, and check for a new release once a day
-agentsync stop       # stop the watcher
-agentsync watch      # watch in the foreground
-agentsync update     # install the newest release now
-agentsync --version
-```
+One Markdown file per agent, with frontmatter and then the agent's instructions.
+
+| Field | | |
+|---|---|---|
+| `name` | required | Lowercase letters, digits and hyphens. Must match the filename. |
+| `description` | required | When to use the agent. The tools show it, and use it to decide when to delegate. |
+| `readonly` | optional | `true` limits the agent to reading files, in each tool's own way. |
+
+A `README.md` in `agents/` is ignored.
 
 ## What it writes
 
-| Tool | Folder |
-|---|---|
-| Claude Code | `.claude/agents/` |
-| Grok Build | `.cursor/agents/` and `.grok/agents/` |
-| Gemini CLI | `.gemini/agents/` |
-| Codex | `.codex/agents/` (TOML) |
+| Tool | Agents | Hooks |
+|---|---|---|
+| Claude Code | `.claude/agents/<name>.md` | `.claude/settings.json` |
+| Codex | `.codex/agents/<name>.toml` | `.codex/hooks.json` |
+| Gemini CLI | `.gemini/agents/<name>.md` | `.gemini/settings.json` |
+| Grok Build | `.cursor/agents/<name>.md` and `.grok/agents/<name>.md` | `.cursor/hooks.json` |
 
-It also writes `.agentsync.json`, the list of files it generated. **agentsync only ever deletes files on that list.** An agent you make directly in a tool's folder, for example with Claude Code's `/agents` command, is left alone.
+`readonly: true` becomes `tools: Read, Grep, Glob` for Claude Code, `readonly: true` for Grok Build, and only `read_file` and `grep_search` for Gemini CLI. Codex has no equivalent, so it isn't mapped.
 
-## Git hooks
+Each copy starts with a comment, `Generated by agentsync from agents/reviewer.md`. agentsync only ever removes files with that comment.
 
-- **pre-commit** blocks a commit only when it changes a file in `agents/` without the matching copies, and lists what to stage. Other commits go through.
-- **post-checkout** and **post-merge** sync after you switch branches or pull.
+`agentsync install` adds one hook entry to each settings file and leaves everything else in it as it was. Running it again changes nothing. The hook does nothing on a machine without agentsync, so teammates who don't install it see no errors.
 
-Each hook does nothing if agentsync isn't installed.
+## Commands
 
-## Development
-
-```bash
-uv sync
-uv run pytest
+```text
+agentsync install   add sync hooks to each tool's settings, then sync
+agentsync sync      copy agents/ into each tool's folder
+agentsync check     exit 1 if any copy is out of date, without changing anything
+agentsync watch     sync on every change to agents/ until Ctrl+C
 ```
 
-Work on a branch and merge to `main` through a pull request once the tests pass. Merging doesn't release anything; machines only get a version when it's tagged.
+Run them anywhere in the project. agentsync works from the root of the git repository. `sync` prints nothing when everything is already in sync.
 
-## Releasing
+## CI and pre-commit
 
-1. On the branch, set the new `version` in `pyproject.toml`, add a section for it at the top of `CHANGELOG.md`, and update the install line in this README. The tests fail if any of the three disagree.
-2. Merge the pull request.
-3. Tag `main` and push the tag:
+`agentsync check` exits with 1 when a copy is out of date, so it can fail a CI job.
 
-   ```bash
-   git checkout main && git pull
-   git tag v0.3.0
-   git push origin v0.3.0
-   ```
+With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`:
 
-The release workflow checks that the tag matches the version and is on `main`, runs the tests, builds the package, and publishes the GitHub Release with that version's changelog section. Every machine running agentsync picks it up within a day.
+```yaml
+repos:
+  - repo: https://github.com/stevethetechguy/agentsync
+    rev: v0.4.0
+    hooks:
+      - id: agentsync-check
+```
 
-Pick the number with [Semantic Versioning](https://semver.org): patch (0.3.0 → 0.3.1) for a bug fix, minor (0.3 → 0.4) for a new feature, major (0.x → 1.0) for a change that breaks something.
+## Updating and uninstalling
+
+To update, run the install command again with the newer version and `--force`. [CHANGELOG.md](CHANGELOG.md) lists what changed in each release.
+
+To uninstall, remove the `agentsync sync` hook entries from the four settings files, then run `uv tool uninstall agentsync`. The copies are ordinary files, so every tool keeps its agents.
+
+## Contributing
+
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers running the tests and making a release.
+
+## License
+
+[MIT](LICENSE)
