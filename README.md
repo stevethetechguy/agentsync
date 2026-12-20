@@ -71,6 +71,7 @@ Each agent is an `[agents.<name>]` section. The name is lowercase letters, digit
 | `description` | required | When to use the agent. The tools show it, and use it to decide when to delegate. |
 | `instructions` | required | What the agent does, usually Markdown. Text between `'''` and `'''` is used exactly as written, with nothing to escape. |
 | `readonly` | optional | `true` limits the agent to reading files, in each tool's own way. |
+| `tools` | optional | The tools that get the agent, such as `["gemini-cli"]`. Without it, the agent goes to every tool in `.agsy/config.toml`. |
 
 An unknown field or section is an error, so a typo such as `readOnly` doesn't go unnoticed.
 
@@ -89,6 +90,19 @@ tools = ["claude-code", "codex"]
 ```
 
 agsy writes copies and hooks only for those tools. To change them, run `agsy install` again, or edit the list and run `agsy sync`. The copies agsy made for a tool you drop are removed, and `agsy install` also takes out its hook. Without a `config.toml`, agsy writes for every tool. In scripts and CI, `agsy install --tools claude-code,codex` skips the checkboxes.
+
+To give an agent to only some of those tools, list them in its `tools` field:
+
+```toml
+[agents.researcher]
+description = "Researches a question across the codebase."
+tools = ["gemini-cli"]
+instructions = '''
+...
+'''
+```
+
+A tool in an agent's list that isn't in `config.toml` is skipped. So taking a tool off an agent's list, or dropping it from `config.toml`, removes that agent's copy from the tool's folder on the next sync.
 
 ## What it writes
 
@@ -144,7 +158,7 @@ With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`
 ```yaml
 repos:
   - repo: https://github.com/stevethetechguy/agsy
-    rev: v0.10.0
+    rev: v0.11.0
     hooks:
       - id: agsy-check
 ```

@@ -2,6 +2,16 @@
 
 Every release of agsy, newest first. Versions follow [Semantic Versioning](https://semver.org): a patch release fixes bugs, a minor release adds features without breaking anything, and a major release breaks something.
 
+## [0.11.0] - 2026-12-20
+
+### Added
+
+- An agent's `tools` field, such as `tools = ["gemini-cli"]`, gives it to only those tools. Without it, an agent goes to every tool in `.agsy/config.toml`, as before. Taking a tool off an agent's list, or dropping it from `config.toml`, removes that agent's copy from the tool's folder on the next sync.
+
+### Fixed
+
+- `agsy install` says "wrote" for a settings file it creates, instead of "updated".
+
 ## [0.10.0] - 2026-12-20
 
 ### Added

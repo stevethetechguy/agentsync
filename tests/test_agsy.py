@@ -111,6 +111,9 @@ def test_instructions_get_a_final_newline():
     ("[agents.x]\ndescription = 'd'\ninstructions = 'i'\nreadOnly = true\n", "unknown field 'readOnly'"),
     ("[agents.x]\ndescription = 'd'\ninstructions = 'i'\nreadonly = 'yes'\n", "readonly must be true or false"),
     ("[agents.x]\ndescription = 3\ninstructions = 'i'\n", "description must be text"),
+    ("[agents.x]\ndescription = 'd'\ninstructions = 'i'\ntools = 'codex'\n", r"\[agents\.x\]: tools must be a list of names"),
+    ("[agents.x]\ndescription = 'd'\ninstructions = 'i'\ntools = ['cursor']\n", "unknown tool 'cursor'"),
+    ("[agents.x]\ndescription = 'd'\ninstructions = 'i'\ntools = []\n", "choose at least one tool"),
     ("[agent.x]\ndescription = 'd'\n", "unknown section 'agent'"),
     ("agents = 'x'\n", r"agents must be \[agents\.<name>\] sections"),
     ("[agents]\nx = 'd'\n", "must be a section"),
@@ -341,6 +344,36 @@ def test_dropping_a_tool_removes_its_copies(tmp_path):
     assert (root / ".claude/agents/demo-builder.md").exists()
 
 
+def with_tools(agent, *tools):
+    header = agent.strip().splitlines()[0]
+    return agent.replace(header, f"{header}\ntools = {json.dumps(list(tools))}")
+
+
+def test_an_agent_goes_only_to_its_tools(tmp_path):
+    root = make_project(tmp_path, BUILDER, with_tools(QA, "gemini-cli"))
+    sync(root)
+    assert all((root / rel).exists() for rel in copies("demo-builder"))
+    assert [rel for rel in copies("demo-qa") if (root / rel).exists()] == [".gemini/agents/demo-qa.md"]
+
+
+def test_taking_a_tool_off_an_agent_removes_its_copy(tmp_path):
+    root = make_project(tmp_path, with_tools(BUILDER, "claude-code", "gemini-cli"))
+    sync(root)
+    write(root / ".agsy/agents.toml", with_tools(BUILDER, "claude-code"))
+    assert sync(root) == ["removed .gemini/agents/demo-builder.md"]
+    assert (root / ".claude/agents/demo-builder.md").exists()
+
+
+def test_dropping_a_tool_removes_it_from_agents_that_list_it(tmp_path):
+    root = make_project(tmp_path, with_tools(QA, "claude-code", "gemini-cli"))
+    sync(root)
+    set_tools(root, "claude-code", "codex")
+    assert sync(root) == ["removed .gemini/agents/demo-qa.md"]
+    set_tools(root, "codex")
+    assert sync(root) == ["removed .claude/agents/demo-qa.md"]  # in none of your tools now, which is fine
+    assert check(root) == []
+
+
 @pytest.mark.parametrize("text, message", [
     ("tools = 'claude-code'\n", "tools must be a list of names"),
     ("tools = ['claude-code', 'vscode']\n", "unknown tool 'vscode'. The tools are claude-code, codex, gemini-cli, grok-build."),
@@ -357,7 +390,7 @@ def test_a_bad_config_explains_the_problem(tmp_path, text, message):
 
 def test_install_saves_the_tools_and_hooks_only_those(tmp_path):
     root = make_project(tmp_path, BUILDER)
-    assert install(root, ["claude-code"])[0] == "wrote .agsy/config.toml"
+    assert install(root, ["claude-code"])[:2] == ["wrote .agsy/config.toml", "wrote .claude/settings.json"]
     assert tomllib.loads((root / ".agsy/config.toml").read_text()) == {"tools": ["claude-code"]}
     assert (root / ".claude/settings.json").exists()
     assert not any((root / folder).exists() for folder in (".codex", ".cursor", ".grok", ".gemini"))
