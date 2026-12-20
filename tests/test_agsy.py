@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from agsy import cli
-from agsy.cli import check, find_root, install, parse_agents, render_codex, sync, watch
+from agsy.cli import ask_tools, check, find_root, install, parse_agents, render_codex, sync, watch
 
 QA = """
 [agents.demo-qa]
@@ -317,6 +317,150 @@ def test_sync_leaves_gitignore_alone_without_local_agents(tmp_path):
     root = make_project(tmp_path, BUILDER)
     sync(root)
     assert not (root / ".gitignore").exists()
+
+
+# Choosing tools.
+
+
+def set_tools(root, *tools):
+    write(root / ".agsy/config.toml", f"tools = {json.dumps(list(tools))}\n")
+
+
+def test_only_the_chosen_tools_get_copies(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    set_tools(root, "claude-code", "codex")
+    assert sync(root) == ["wrote .claude/agents/demo-builder.md", "wrote .codex/agents/demo-builder.toml"]
+    assert not any((root / folder).exists() for folder in (".cursor", ".grok", ".gemini"))
+
+
+def test_dropping_a_tool_removes_its_copies(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    sync(root)
+    set_tools(root, "claude-code")
+    assert sorted(sync(root)) == sorted(f"removed {rel}" for rel in copies("demo-builder")[1:])
+    assert (root / ".claude/agents/demo-builder.md").exists()
+
+
+@pytest.mark.parametrize("text, message", [
+    ("tools = 'claude-code'\n", "tools must be a list of names"),
+    ("tools = ['claude-code', 'vscode']\n", "unknown tool 'vscode'. The tools are claude-code, codex, gemini-cli, grok-build."),
+    ("tools = []\n", "choose at least one tool"),
+    ("colour = 'blue'\n", "unknown setting 'colour'"),
+    ("tools = [\n", r"^\.agsy/config\.toml: "),
+])
+def test_a_bad_config_explains_the_problem(tmp_path, text, message):
+    root = make_project(tmp_path, BUILDER)
+    write(root / ".agsy/config.toml", text)
+    with pytest.raises(ValueError, match=message):
+        sync(root)
+
+
+def test_install_saves_the_tools_and_hooks_only_those(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    assert install(root, ["claude-code"])[0] == "wrote .agsy/config.toml"
+    assert tomllib.loads((root / ".agsy/config.toml").read_text()) == {"tools": ["claude-code"]}
+    assert (root / ".claude/settings.json").exists()
+    assert not any((root / folder).exists() for folder in (".codex", ".cursor", ".grok", ".gemini"))
+
+
+def test_install_with_fewer_tools_takes_out_only_agsys_hooks(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    install(root)
+    codex = json.loads((root / ".codex/hooks.json").read_text())
+    codex["hooks"]["Stop"] = [{"hooks": [{"type": "command", "command": "say done"}]}]
+    (root / ".codex/hooks.json").write_text(json.dumps(codex))
+    (root / ".gemini/settings.json").write_text('{"theme": "dark", "hooks": {}}')  # no agsy hook left
+
+    install(root, ["claude-code"])
+    assert json.loads((root / ".codex/hooks.json").read_text())["hooks"] == {"Stop": codex["hooks"]["Stop"]}
+    assert (root / ".gemini/settings.json").read_text() == '{"theme": "dark", "hooks": {}}'
+    assert not (root / ".codex/agents/demo-builder.toml").exists()
+
+
+def test_cli_install_takes_tools_without_checkboxes(tmp_path, monkeypatch, capsys):
+    make_project(tmp_path, BUILDER)
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["install", "--tools", "codex, gemini-cli"]) == 0
+    assert tomllib.loads((tmp_path / ".agsy/config.toml").read_text()) == {"tools": ["codex", "gemini-cli"]}
+    assert cli.main(["install", "--tools", "vscode"]) == 1
+    assert "agsy: --tools: unknown tool 'vscode'" in capsys.readouterr().err
+
+
+def test_checkboxes_start_with_the_current_tools(monkeypatch):
+    import questionary
+
+    seen = {}
+
+    class Answer:
+        def __init__(self, value):
+            self.value = value
+
+        def ask(self):
+            return self.value
+
+    def checkbox(message, choices, **options):
+        seen.update({choice.value: choice.checked for choice in choices})
+        return Answer(seen.pop("answer", ["codex"]))
+
+    monkeypatch.setattr(questionary, "checkbox", checkbox)
+    assert ask_tools(["claude-code", "grok-build"]) == ["codex"]
+    assert seen == {"claude-code": True, "codex": False, "gemini-cli": False, "grok-build": True}
+
+    monkeypatch.setattr(questionary, "checkbox", lambda *args, **options: Answer(None))  # Ctrl+C
+    with pytest.raises(KeyboardInterrupt):
+        ask_tools(["codex"])
+
+
+def test_sync_does_not_load_the_checkbox_library(tmp_path):
+    make_project(tmp_path, BUILDER)
+    code = "import sys; from agsy import cli; cli.main(['sync']); print('questionary' in sys.modules)"
+    result = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True, check=True)
+    assert result.stdout.strip().endswith("False")
+
+
+# Copies edited by hand.
+
+
+def test_a_hand_edited_copy_stops_sync_and_check(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    sync(root)
+    copy = root / ".claude/agents/demo-builder.md"
+    copy.write_text(copy.read_text() + "Also deploy to production.\n")
+    make_project(tmp_path, BUILDER.replace("You build things.", "You build more."))
+
+    for command in (sync, check):
+        with pytest.raises(ValueError, match=r"^\.claude/agents/demo-builder\.md was edited by hand, so agsy won't overwrite it\."):
+            command(root)
+    assert "deploy to production" in copy.read_text()
+
+    copy.unlink()
+    sync(root)
+    assert "You build more." in copy.read_text()
+
+
+def test_several_hand_edited_copies_are_named_together(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    sync(root)
+    for rel in copies("demo-builder")[:2]:
+        (root / rel).write_text((root / rel).read_text() + "edit\n")
+    make_project(tmp_path, BUILDER.replace("You build things.", "You build more."))
+    with pytest.raises(ValueError, match="were edited by hand, so agsy won't overwrite them.*delete those copies"):
+        sync(root)
+
+
+def test_these_copies_are_rewritten_without_an_error(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    sync(root)
+    copy = root / ".claude/agents/demo-builder.md"
+    fresh = copy.read_text()
+
+    copy.write_bytes(fresh.replace("\n", "\r\n").encode())  # checked out with Windows line endings
+    assert check(root) == []
+    copy.write_text(fresh.replace("You build things.", "<<<<<<< HEAD\nA\n=======\nB\n>>>>>>> main"))  # a merge conflict
+    assert sync(root) == ["wrote .claude/agents/demo-builder.md"]
+    copy.write_text("---\n# Generated by agsy from agents/demo-builder.md. Edit that file instead.\nold\n")  # agsy 0.6
+    assert sync(root) == ["wrote .claude/agents/demo-builder.md"]
+    assert copy.read_text() == fresh
 
 
 # Installing hooks.

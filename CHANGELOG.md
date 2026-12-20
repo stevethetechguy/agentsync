@@ -2,6 +2,17 @@
 
 Every release of agsy, newest first. Versions follow [Semantic Versioning](https://semver.org): a patch release fixes bugs, a minor release adds features without breaking anything, and a major release breaks something.
 
+## [0.9.0] - 2026-12-20
+
+### Added
+
+- `agsy install` asks which tools you use, with checkboxes, and saves the answer in `.agsy/config.toml`. agsy writes copies and hooks only for those tools, and removes the copies it made for a tool you drop. `agsy install --tools claude-code,codex` skips the checkboxes. Without a `config.toml`, agsy writes for every tool, as before.
+- A copy edited by hand is an error for `sync` and `check`, which name it, instead of being overwritten. Each copy's first line ends with a fingerprint to spot this. A copy with merge conflict markers is still rewritten.
+
+### Changed
+
+- agsy has one dependency, [questionary](https://github.com/tmbo/questionary), for the checkboxes. It's loaded only by `agsy install`, so `sync` and the hooks are as fast as before.
+
 ## [0.8.0] - 2026-12-20
 
 ### Changed
