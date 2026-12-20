@@ -1,5 +1,5 @@
 [project]
-name = "agsy"
+name = "asink"
 version = "0.12.0"
 description = "Write your AI coding agents once. Use them in Claude Code, Codex, Gemini CLI and Grok Build."
 readme = "README.md"
@@ -22,12 +22,12 @@ classifiers = [
 dependencies = ["questionary>=2.0"]
 
 [project.urls]
-Homepage = "https://github.com/stevethetechguy/agsy"
-Changelog = "https://github.com/stevethetechguy/agsy/blob/main/CHANGELOG.md"
-Issues = "https://github.com/stevethetechguy/agsy/issues"
+Homepage = "https://github.com/stevethetechguy/asink"
+Changelog = "https://github.com/stevethetechguy/asink/blob/main/CHANGELOG.md"
+Issues = "https://github.com/stevethetechguy/asink/issues"
 
 [project.scripts]
-agsy = "agsy.cli:main"
+asink = "asink.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]

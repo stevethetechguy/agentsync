@@ -3,7 +3,7 @@ revision = 3
 requires-python = ">=3.12"
 
 [[package]]
-name = "agsy"
+name = "asink"
 version = "0.12.0"
 source = { editable = "." }
 dependencies = [
