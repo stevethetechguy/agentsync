@@ -235,37 +235,38 @@ def visible_to_git(root):
     return git(root, "status", "--porcelain", "--untracked-files=all")
 
 
+def local_copies(name):
+    return [rel.replace(f"/{name}.", f"/{name}.local.") for rel in copies(name)]
+
+
 def test_a_local_agent_is_synced_but_never_committed(tmp_path):
     root = make_project(tmp_path, BUILDER)
     (root / "agents/my-notes.local.md").write_text(NOTES)
     git(root, "init", "-q")
 
-    assert sync(root)[0] == "updated .git/info/exclude"
-    for rel in copies("my-notes"):
-        assert "from agents/my-notes.local.md." in (root / rel).read_text()
+    assert sync(root)[0] == "wrote .gitignore"
+    for rel in local_copies("my-notes"):
+        text = (root / rel).read_text()
+        assert "from agents/my-notes.local.md." in text
+        assert re.search(r'^name ?[:=] ?"?my-notes"?$', text, re.MULTILINE)
     assert "demo-builder" in visible_to_git(root)
     assert "my-notes" not in visible_to_git(root)
     assert sync(root) == []
 
     (root / "agents/my-notes.local.md").unlink()
-    assert sync(root)[0] == "updated .git/info/exclude"
-    assert not (root / ".claude/agents/my-notes.md").exists()
-    assert "agsy" not in (root / ".git/info/exclude").read_text()
+    sync(root)
+    assert not any((root / rel).exists() for rel in local_copies("my-notes"))
 
 
-def test_a_local_agent_stays_out_of_git_in_a_worktree(tmp_path):
-    main = tmp_path / "main"
-    main.mkdir()
-    git(main, "init", "-q")
-    git(main, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "start")
-    git(main, "worktree", "add", "-q", str(tmp_path / "worktree"))
-    worktree = tmp_path / "worktree"
-    (worktree / "agents").mkdir()
-    (worktree / "agents/my-notes.local.md").write_text(NOTES)
-
-    sync(worktree)
-    assert (worktree / ".claude/agents/my-notes.md").exists()
-    assert visible_to_git(worktree) == ""
+def test_the_gitignore_lines_are_added_once_and_keep_yours(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    (root / ".gitignore").write_text("node_modules/")
+    install(root)
+    install(root)
+    text = (root / ".gitignore").read_text()
+    assert text.startswith("node_modules/\n\n# agsy: local agents")
+    assert text.count("# agsy") == 1
+    assert "/.codex/agents/*.local.toml\n" in text
 
 
 def test_a_local_agent_cannot_share_a_name_with_a_shared_one(tmp_path):
@@ -275,13 +276,10 @@ def test_a_local_agent_cannot_share_a_name_with_a_shared_one(tmp_path):
         sync(root)
 
 
-def test_a_project_without_local_agents_leaves_git_alone(tmp_path):
+def test_sync_leaves_gitignore_alone_without_local_agents(tmp_path):
     root = make_project(tmp_path, BUILDER)
-    git(root, "init", "-q")
-    exclude = root / ".git/info/exclude"
-    exclude.write_text("# mine, with no final newline")
     sync(root)
-    assert exclude.read_text() == "# mine, with no final newline"
+    assert not (root / ".gitignore").exists()
 
 
 # Installing hooks.

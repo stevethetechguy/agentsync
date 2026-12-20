@@ -77,7 +77,7 @@ A `README.md` in `agents/` is ignored.
 
 ### Local agents
 
-Name a file `<name>.local.md` to keep that agent on your machine. agsy syncs it like any other agent, and lists it and its copies in `.git/info/exclude`, git's ignore list for your clone only. So it's never committed, and the project's `.gitignore` stays as it is. Delete the file, and the next sync removes its copies and those lines.
+Name a file `<name>.local.md` to keep that agent on your machine. agsy syncs it like any other agent, with `.local` in each copy's name too, such as `.claude/agents/<name>.local.md`. It also adds lines to the project's `.gitignore` that ignore `agents/*.local.md` and those copies, so local agents are never committed. `agsy install` adds the lines too, so they're in place before anyone makes a local agent.
 
 A local agent can't share its name with a project agent.
 

@@ -6,7 +6,7 @@ Every release of agsy, newest first. Versions follow [Semantic Versioning](https
 
 ### Added
 
-- Local agents: an agent file named `<name>.local.md` is synced like any other, but kept out of git. agsy lists it and its copies in `.git/info/exclude`, the ignore list of your clone only, and removes those lines when the file is deleted. It works in worktrees and submodules too.
+- Local agents: an agent file named `<name>.local.md` is synced like any other, with `.local` in each copy's name, and kept out of git. agsy adds lines to `.gitignore` that ignore `agents/*.local.md` and those copies, once, during `agsy install` or the first sync that finds a local agent.
 
 ## [0.5.2] - 2026-12-20
 
