@@ -114,7 +114,7 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
-        raise ValueError(f"{filename}: {error}") from None
+        raise ValueError(f"{filename}: {_one_line(error)}") from None
     for key in data:
         if key != "agents":
             raise ValueError(f"{filename}: unknown section '{key}'. Agents go in [agents.<name>] sections.")
@@ -206,15 +206,23 @@ def find_root(start: Path) -> Path:
     return next((folder for folder in (start, *start.parents) if (folder / ".git").exists()), start)
 
 
-def load_agents(root: Path) -> list[Agent]:
-    files = [(name, local) for name, local in ((SOURCE, False), (LOCAL_SOURCE, True)) if (root / name).is_file()]
-    if not files:
+def read_agents(root: Path, local: bool = False) -> list[Agent]:
+    """The agents in agents.toml, or with local, in agents.local.toml, which can be left out."""
+    rel = LOCAL_SOURCE if local else SOURCE
+    text = _read(root / rel)
+    if text is None and local:
+        return []
+    if text is None:
         old = next((name for name in OLD_SOURCES if (root / name).exists()), None)
         if old:
             raise FileNotFoundError(f"no {SOURCE} in {root}. agsy reads {SOURCE} instead of {old} since 0.8.0: "
                                     "see https://github.com/stevethetechguy/agsy/blob/main/CHANGELOG.md")
         raise FileNotFoundError(f"no {SOURCE} in {root}. Run agsy install first.")
-    agents = [agent for name, local in files for agent in parse_agents(_read(root / name), name, local)]
+    return parse_agents(text, rel, local)
+
+
+def load_agents(root: Path) -> list[Agent]:
+    agents = read_agents(root) + read_agents(root, local=True)
     shared = {agent.name for agent in agents if not agent.local}
     for agent in agents:
         if agent.local and agent.name in shared:
@@ -222,19 +230,24 @@ def load_agents(root: Path) -> list[Agent]:
     return agents
 
 
-def load_config(root: Path) -> list[str]:
-    """The tools in .agsy/config.toml. Without the file, every tool."""
+def load_config(root: Path, missing_ok: bool = False) -> list[str]:
+    """The tools in .agsy/config.toml. Without the file, an error, or with missing_ok, as for
+    a first agsy install, every tool."""
     text = _read(root / CONFIG)
     if text is None:
-        return list(TOOLS)
+        if missing_ok:
+            return list(TOOLS)
+        raise ValueError(f"no {CONFIG} in {root}. Run agsy install to choose your tools.")
     try:
         settings = tomllib.loads(text.replace("\r\n", "\n"))
     except tomllib.TOMLDecodeError as error:
-        raise ValueError(f"{CONFIG}: {error}") from None
+        raise ValueError(f"{CONFIG}: {_one_line(error)}") from None
     for key in settings:
         if key != "tools":
             raise ValueError(f"{CONFIG}: unknown setting '{key}'. The only setting is tools.")
-    return check_tools(settings.get("tools", list(TOOLS)), CONFIG)
+    if "tools" not in settings:
+        raise ValueError(f'{CONFIG}: needs tools, such as tools = ["claude-code", "codex"]')
+    return check_tools(settings["tools"], CONFIG)
 
 
 def check_tools(tools: object, where: str) -> list[str]:
@@ -253,9 +266,10 @@ def plan(root: Path) -> tuple[dict[str, str], list[str]]:
     longer in config.toml or in an agent's tools. Only files agsy generated are ever removed or
     overwritten, so agents you make in a tool's folder are left alone. A copy edited by hand is
     an error, never overwritten."""
+    agents = load_agents(root)  # first, so a project without agsy's files hears about agents.toml
     tools = load_config(root)
     wanted = {}
-    for agent in load_agents(root):
+    for agent in agents:
         # An agent's tools that aren't in config.toml are skipped, so dropping a tool removes all its copies.
         for fmt in [fmt for tool in tools if not agent.tools or tool in agent.tools for fmt in TOOLS[tool][1]]:
             if fmt == "codex":
@@ -300,6 +314,33 @@ def sync(root: Path) -> list[str]:
 def check(root: Path) -> list[str]:
     writes, stale = plan(root)
     return [f"out of date: {rel}" for rel in writes] + [f"should be removed: {rel}" for rel in stale]
+
+
+def report(root: Path) -> tuple[list[str], bool]:
+    """What agsy check prints: a line for each of agsy's files, then the copies, and whether
+    all is well. Each file is checked on its own, so you see every problem at once."""
+    def status(describe: Callable[[], str]) -> str:
+        try:
+            return f"ok     {describe()}"
+        except (OSError, ValueError) as error:
+            return f"error  {error}"
+
+    def count(agents: list[Agent], kind: str = "") -> str:
+        return f"{len(agents)} {kind}agent{'' if len(agents) == 1 else 's'}"
+
+    lines = [status(lambda: f"{SOURCE}: {count(read_agents(root))}")]
+    if (root / LOCAL_SOURCE).is_file():
+        lines.append(status(lambda: f"{LOCAL_SOURCE}: {count(read_agents(root, local=True), 'local ')}"))
+    lines.append(status(lambda: f"{CONFIG}: {', '.join(load_config(root))}"))
+    if any(line.startswith("error") for line in lines):
+        return lines + ["       The copies are checked once the errors above are fixed."], False
+    try:
+        problems = check(root)
+    except (OSError, ValueError) as error:
+        return lines + [f"error  {error}"], False
+    if problems:
+        return lines + [f"error  {problem}" for problem in problems] + ["       Run agsy sync to update them."], False
+    return lines + ["ok     The copies in each tool's folder are up to date."], True
 
 
 def watch(root: Path, interval: float = 0.5, should_stop: Callable[[], bool] = lambda: False) -> None:
@@ -359,7 +400,7 @@ def ask_tools(current: list[str]) -> list[str]:
 def install(root: Path, tools: list[str] | None = None) -> list[str]:
     """Save the tools in config.toml, and add a sync hook to each one's settings, keeping
     everything else in them. A tool that was dropped loses agsy's hook."""
-    tools = check_tools(tools, "--tools") if tools is not None else load_config(root)
+    tools = check_tools(tools, "--tools") if tools is not None else load_config(root, missing_ok=True)
     config = CONFIG_HEADER + f"tools = [{', '.join(json.dumps(tool) for tool in tools)}]\n"
     changes = []
     if _read(root / CONFIG) != config:
@@ -422,6 +463,11 @@ def hook_reply(event: str, error: Exception) -> str:
     })
 
 
+def _one_line(error: Exception) -> str:
+    """The TOML reader's message, which can quote a newline as it is, on one line."""
+    return str(error).replace("\n", "\\n")
+
+
 def _read(path: Path) -> str | None:
     return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
 
@@ -445,16 +491,16 @@ def main(argv: list[str] | None = None) -> int:
     install_command.add_argument("--tools", metavar="NAMES", help=f"comma-separated, instead of checkboxes: {','.join(TOOLS)}")
     sync_command = commands.add_parser("sync", help="copy the agents in .agsy/agents.toml into each tool's folder")
     sync_command.add_argument("--hook", metavar="EVENT", help="for the tools' hooks: print nothing, or a problem as JSON for the AI and you, and exit 0")
-    commands.add_parser("check", help="exit 1 if any copy is out of date, without changing anything")
+    commands.add_parser("check", help="report on agsy's files and the copies, and exit 1 if anything is wrong")
     commands.add_parser("watch", help="sync on every change to .agsy/agents.toml until Ctrl+C")
     args = parser.parse_args(argv)
 
     root = find_root(Path.cwd())
     try:
         if args.command == "check":
-            problems = check(root)
-            if problems:
-                print("\n".join(problems) + "\nRun agsy sync to update them.")
+            lines, ok = report(root)
+            print("\n".join(lines))
+            if not ok:
                 return 1
         elif args.command == "watch":
             print(f"Watching {SOURCE}. Press Ctrl+C to stop.", flush=True)
@@ -463,7 +509,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.tools is not None:
                 tools = [tool.strip() for tool in args.tools.split(",") if tool.strip()]
             elif sys.stdin.isatty() and sys.stdout.isatty():
-                tools = ask_tools(load_config(root))
+                tools = ask_tools(load_config(root, missing_ok=True))
             else:
                 tools = None  # not in a terminal, as in CI: keep config.toml as it is
             for change in install(root, tools):

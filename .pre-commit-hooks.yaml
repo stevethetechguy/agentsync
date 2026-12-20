@@ -1,7 +1,8 @@
 - id: agsy-check
   name: agsy check
-  description: Fail when the copies of .agsy/agents.toml in each tool's folder are out of date.
+  description: Fail when one of agsy's files is missing or broken, or a copy in a tool's folder is out of date.
   entry: agsy check
   language: python
   pass_filenames: false
-  files: ^(\.agsy/agents\.toml$|\.(claude|codex|cursor|gemini|grok)/agents/)
+  # Every commit, so one that deletes .agsy/agents.toml is caught too. agsy check is fast.
+  always_run: true

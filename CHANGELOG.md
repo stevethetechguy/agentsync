@@ -8,9 +8,17 @@ Every release of agsy, newest first. Versions follow [Semantic Versioning](https
 
 - An agent's `tools` field, such as `tools = ["gemini-cli"]`, gives it to only those tools. Without it, an agent goes to every tool in `.agsy/config.toml`, as before. Taking a tool off an agent's list, or dropping it from `config.toml`, removes that agent's copy from the tool's folder on the next sync.
 
+### Changed
+
+- `.agsy/config.toml` and its `tools` setting are required. Without them, `sync` and `check` stop with an error, instead of writing for every tool. `agsy install` creates the file, so run it once in a project that has none.
+- `.agsy/agents.toml` is required even when `.agsy/agents.local.toml` exists. Before, deleting it removed the copies of every project agent.
+- `agsy check` prints a report: a line for each of agsy's files, then the copies. It shows every broken file at once, instead of stopping at the first.
+- The `agsy-check` pre-commit hook runs on every commit, so a commit that deletes one of agsy's files is caught too.
+
 ### Fixed
 
 - `agsy install` says "wrote" for a settings file it creates, instead of "updated".
+- A TOML error that quotes a newline, as for a quote left open, stays on one line.
 - agsy no longer overwrites a file without its header, such as your own agent with the same name as one in `.agsy/agents.toml`, or a copy whose header was lost. `sync` and `check` stop with an error that names it.
 
 ## [0.10.0] - 2026-12-20

@@ -79,7 +79,7 @@ An unknown field or section is an error, so a typo such as `readOnly` doesn't go
 
 Put agents you want to keep on your machine in `.agsy/agents.local.toml`, in the same format. agsy syncs them like any other agent, with `.local` in each copy's name, such as `.claude/agents/<name>.local.md`. It also adds lines to the project's `.gitignore` that ignore `.agsy/agents.local.toml` and those copies, so local agents are never committed. `agsy install` adds the lines too, so they're in place before anyone makes a local agent.
 
-A local agent can't share its name with a project agent.
+A local agent can't share its name with a project agent, and `.agsy/agents.toml` is still needed, even with no agents in it.
 
 ## Choosing tools
 
@@ -89,7 +89,7 @@ A local agent can't share its name with a project agent.
 tools = ["claude-code", "codex"]
 ```
 
-agsy writes copies and hooks only for those tools. To change them, run `agsy install` again, or edit the list and run `agsy sync`. The copies agsy made for a tool you drop are removed, and `agsy install` also takes out its hook. Without a `config.toml`, agsy writes for every tool. In scripts and CI, `agsy install --tools claude-code,codex` skips the checkboxes.
+agsy writes copies and hooks only for those tools. To change them, run `agsy install` again, or edit the list and run `agsy sync`. The copies agsy made for a tool you drop are removed, and `agsy install` also takes out its hook. If `config.toml` is missing, `sync` and `check` stop with an error rather than guess. In scripts and CI, `agsy install --tools claude-code,codex` skips the checkboxes.
 
 To give an agent to only some of those tools, list them in its `tools` field:
 
@@ -143,7 +143,7 @@ Nothing is blocked, and each tool keeps the last good copies until the problem i
 ```text
 agsy install   choose your tools, add sync hooks to their settings, then sync
 agsy sync      copy the agents in .agsy/agents.toml into each tool's folder
-agsy check     exit 1 if any copy is out of date, without changing anything
+agsy check     report on agsy's files and the copies, and exit 1 if anything is wrong
 agsy watch     sync on every change to .agsy/agents.toml until Ctrl+C
 ```
 
@@ -151,7 +151,17 @@ Run them anywhere in the project. agsy works from the root of the git repository
 
 ## CI and pre-commit
 
-`agsy check` exits with 1 when a copy is out of date, so it can fail a CI job.
+`agsy check` changes nothing. It reports on each of agsy's files, then the copies, and shows every broken file at once:
+
+```console
+$ agsy check
+error  .agsy/agents.toml: [agents.reviewer]: unknown field 'readOnly'. The fields are description, instructions, readonly, tools.
+ok     .agsy/agents.local.toml: 1 local agent
+error  no .agsy/config.toml in /path/to/project. Run agsy install to choose your tools.
+       The copies are checked once the errors above are fixed.
+```
+
+It exits with 1 when anything is wrong, so it can fail a CI job.
 
 With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`:
 

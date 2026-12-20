@@ -31,6 +31,7 @@ You build things.
 
 def make_project(tmp_path, *agents):
     write(tmp_path / ".agsy/agents.toml", "".join(agents))
+    set_tools(tmp_path, *cli.TOOLS)
     return tmp_path
 
 
@@ -310,10 +311,21 @@ def test_a_local_agent_cannot_share_a_name_with_a_project_one(tmp_path):
         sync(root)
 
 
-def test_local_agents_work_without_a_project_file(tmp_path):
-    write(tmp_path / ".agsy/agents.local.toml", NOTES)
-    sync(tmp_path)
-    assert (tmp_path / ".claude/agents/my-notes.local.md").exists()
+def test_a_missing_agents_toml_is_an_error_even_with_local_agents(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    write(root / ".agsy/agents.local.toml", NOTES)
+    sync(root)
+    (root / ".agsy/agents.toml").unlink()
+    with pytest.raises(FileNotFoundError, match=r"no \.agsy/agents\.toml"):
+        sync(root)
+    assert all((root / rel).exists() for rel in copies("demo-builder"))  # nothing removed
+
+
+def test_toml_errors_stay_on_one_line(tmp_path):
+    root = make_project(tmp_path, "[agents.x]\ndescription = 'an open quote\ninstructions = 'i'\n")
+    with pytest.raises(ValueError) as error:
+        sync(root)
+    assert "\n" not in str(error.value) and "\\n" in str(error.value)
 
 
 def test_sync_leaves_gitignore_alone_without_local_agents(tmp_path):
@@ -387,7 +399,19 @@ def test_dropping_a_tool_removes_it_from_agents_that_list_it(tmp_path):
     assert check(root) == []
 
 
+def test_a_missing_config_is_an_error_until_install_writes_it(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    (root / ".agsy/config.toml").unlink()
+    for run in (sync, check):
+        with pytest.raises(ValueError, match=r"no \.agsy/config\.toml in .*Run agsy install to choose your tools"):
+            run(root)
+    install(root)  # outside a terminal, every tool
+    assert tomllib.loads((root / ".agsy/config.toml").read_text()) == {"tools": list(cli.TOOLS)}
+    assert check(root) == []
+
+
 @pytest.mark.parametrize("text, message", [
+    ("# no tools here\n", r"\.agsy/config\.toml: needs tools"),
     ("tools = 'claude-code'\n", "tools must be a list of names"),
     ("tools = ['claude-code', 'vscode']\n", "unknown tool 'vscode'. The tools are claude-code, codex, gemini-cli, grok-build."),
     ("tools = []\n", "choose at least one tool"),
@@ -403,6 +427,7 @@ def test_a_bad_config_explains_the_problem(tmp_path, text, message):
 
 def test_install_saves_the_tools_and_hooks_only_those(tmp_path):
     root = make_project(tmp_path, BUILDER)
+    (root / ".agsy/config.toml").unlink()
     assert install(root, ["claude-code"])[:2] == ["wrote .agsy/config.toml", "wrote .claude/settings.json"]
     assert tomllib.loads((root / ".agsy/config.toml").read_text()) == {"tools": ["claude-code"]}
     assert (root / ".claude/settings.json").exists()
@@ -640,7 +665,34 @@ def test_cli_version_check_and_sync(tmp_path, monkeypatch, capsys):
     capsys.readouterr()
     assert cli.main(["sync"]) == 0
     assert cli.main(["check"]) == 0
-    assert capsys.readouterr().out == ""
+    assert capsys.readouterr().out == (
+        "ok     .agsy/agents.toml: 1 agent\n"
+        "ok     .agsy/config.toml: claude-code, codex, gemini-cli, grok-build\n"
+        "ok     The copies in each tool's folder are up to date.\n"
+    )
+
+
+def test_check_reports_every_broken_file_at_once(tmp_path, monkeypatch, capsys):
+    root = make_project(tmp_path, QA.replace("readonly", "readOnly"))
+    write(root / ".agsy/agents.local.toml", NOTES)
+    (root / ".agsy/config.toml").unlink()
+    monkeypatch.chdir(root)
+    assert cli.main(["check"]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("error  .agsy/agents.toml: [agents.demo-qa]: unknown field 'readOnly'")
+    assert lines[1] == "ok     .agsy/agents.local.toml: 1 local agent"
+    assert lines[2].startswith("error  no .agsy/config.toml")
+    assert lines[3].strip() == "The copies are checked once the errors above are fixed."
+
+
+def test_check_reports_out_of_date_copies(tmp_path, monkeypatch, capsys):
+    root = make_project(tmp_path, BUILDER)
+    monkeypatch.chdir(root)
+    assert cli.main(["check"]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:2] == ["ok     .agsy/agents.toml: 1 agent", "ok     .agsy/config.toml: claude-code, codex, gemini-cli, grok-build"]
+    assert "error  out of date: .claude/agents/demo-builder.md" in lines
+    assert lines[-1].strip() == "Run agsy sync to update them."
 
 
 def test_cli_reports_errors_without_a_traceback(tmp_path, monkeypatch, capsys):
