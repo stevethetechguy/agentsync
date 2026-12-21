@@ -1081,6 +1081,7 @@ def home(tmp_path, monkeypatch):
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))  # Path.home() on macOS and Linux
     monkeypatch.setenv("USERPROFILE", str(home))  # and on Windows
+    monkeypatch.chdir(tmp_path)  # out of asink's repository, so init --global doesn't take its .venv, the tests' Python, for the project's
     return home
 
 
@@ -1149,7 +1150,8 @@ def test_on_windows_a_path_with_a_space_is_quoted_for_cmd_and_asink_is_named_for
     # PowerShell runs a name in quotes only after &, which cmd.exe and Git Bash read as something else. It and
     # Git Bash never look in the current folder, so those tools run asink by name, as before.
     monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
-    monkeypatch.setattr(cli.sys, "executable", r"C:\Users\Sam Lee\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe")
+    monkeypatch.setattr(cli, "_python", lambda: r"C:\Users\Sam Lee\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe")
+    monkeypatch.setattr(cli, "_check_python", lambda: None)  # which would run that Python
     init(home, list(cli.TOOLS))
     commands = hook_commands(home)
     python = r'"C:\Users\Sam Lee\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe"'
@@ -1192,12 +1194,63 @@ def test_init_global_replaces_the_hooks_an_earlier_asink_added(home, monkeypatch
 
     # asink reinstalled on another Python: its hooks are replaced, not added to.
     monkeypatch.setattr(cli.sys, "executable", "/opt/python 3.14/bin/python3")
+    monkeypatch.setattr(cli, "_check_python", lambda: None)  # which would run that Python
     capsys.readouterr()
     assert cli.main(["check", "--global"]) == 1
     init(home, list(cli.TOOLS))
     moved = asinks()
     assert moved.keys() == upgraded.keys() and all(len(found) == 1 and found != upgraded[key] for key, found in moved.items())
     assert init(home, list(cli.TOOLS)) == []
+
+
+def test_init_global_names_asinks_python_with_no_dot_dot(home, monkeypatch):
+    python = cli._shell_word(os.path.normpath(sys.executable), ".codex/hooks.json")
+    folder, name = os.path.split(sys.executable)
+    monkeypatch.setattr(cli.sys, "executable", os.path.join(folder, "..", os.path.basename(folder), name))
+    init(home, list(cli.TOOLS))
+    assert hook_commands(home)[".codex/hooks.json SessionStart"] == [f"{python} -E -P -m asink sync --global --hook SessionStart"]
+    assert cli.main(["check", "--global"]) == 0
+
+
+INSTALL = "Install asink with uv tool install asink-cli or pipx install asink-cli, then run asink init --global"
+
+
+@pytest.mark.parametrize("where", ["uv's cache", "the project's .venv"])
+def test_init_global_refuses_a_python_your_hooks_cant_count_on(home, tmp_path, monkeypatch, where):
+    project = make_project(tmp_path / "project")
+    (project / ".git").mkdir()
+    monkeypatch.chdir(project / ".asink")  # a subfolder of the project
+    prefix = tmp_path / ".cache/uv/archive-v0/x1Yz" if where == "uv's cache" else project / ".venv"
+    monkeypatch.setattr(cli.sys, "prefix", str(prefix))
+    with pytest.raises(ValueError) as raised:
+        init(home, ["codex"])
+    assert list(home.iterdir()) == []  # before it changes any file
+    if where == "uv's cache":
+        assert str(raised.value) == (
+            "asink is running from uv's cache, as uvx runs it, and uv deletes it when it cleans the cache, so your global hooks would stop "
+            f"working. {INSTALL}."
+        )
+    else:
+        assert str(raised.value) == (
+            f"asink is running on a Python inside this project, in {cli._named(prefix.resolve().as_posix())}. Your global hooks would run it "
+            f"in every project, and this project's code can change it. {INSTALL} outside this project."
+        )
+        monkeypatch.chdir(tmp_path)  # outside the project, it's a Python like any other
+        assert "wrote .asink/config.toml" in init(home, ["codex"])
+
+
+def test_init_global_refuses_a_python_that_doesnt_run_this_asink(home, tmp_path, monkeypatch):
+    # It runs <python> -E -P -m asink --version once, as the hooks will run asink, before it changes any file.
+    version = cli.__version__
+    monkeypatch.setattr(cli, "__version__", "9.9.9")  # as if the Python ran another asink
+    with pytest.raises(ValueError) as raised:
+        init(home, ["codex"])
+    python = cli._named(cli._from_home(Path(cli._python())))
+    assert str(raised.value) == f'your global hooks would run {python} -E -P -m asink, and that gave "asink {version}", not asink 9.9.9. {INSTALL}.'
+    monkeypatch.setattr(cli.sys, "executable", str(tmp_path / "gone/bin/python"))
+    with pytest.raises(ValueError, match=rf"^your global hooks would run .*gone.bin.python.? -E -P -m asink, and that gave .+, not asink 9\.9\.9\. {INSTALL}\.$"):
+        init(home, ["codex"])
+    assert list(home.iterdir()) == []
 
 
 @pytest.fixture(params=["the tests' Python", "a Python in a folder named with a space, a quote and an accent"])
@@ -1209,6 +1262,7 @@ def interpreter(request, tmp_path_factory):
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
     site = sysconfig.get_path("purelib", vars={"base": str(venv), "platbase": str(venv)})
     Path(site, "asink.pth").write_text(f"{Path(cli.__file__).parent.parent}\n")  # a .pth in site-packages, which -E -P still reads
+    write(Path(site, "asink_cli.dist-info/METADATA"), f"Metadata-Version: 2.1\nName: asink-cli\nVersion: {cli.__version__}\n")  # for asink --version
     return str(venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
 
 

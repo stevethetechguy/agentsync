@@ -132,6 +132,8 @@ On Windows, cmd.exe, which Codex and Antigravity run hooks through, looks for `a
 
 The path is quoted where each tool's shell needs it. On Windows, Claude Code, Gemini CLI and Grok Build run hooks through PowerShell or Git Bash, which read quotes differently, so if the path has a space or another character that needs quotes, their hooks run `asink sync --global` by name instead. Neither shell looks in the current folder. `asink check --global` reports hooks that still run asink by name, as before 0.15.1, or that run a Python asink has moved from, and `asink init --global` updates them. Codex then asks you to trust them again in `/hooks`, since their command changed.
 
+So run `asink init --global` with asink installed by uv or pipx, as in [Installation](#installation), or with `pip install --user`. Before it changes any file, it stops with an error if asink is running from uv's cache, as `uvx` runs it, since uv deletes that when it cleans its cache, or on a Python inside the project you're in, such as the project's `.venv`, since that project's code would then run in every project. It also runs the command once, as `<python> -E -P -m asink --version`, and stops if that doesn't print its own version.
+
 ## What it writes
 
 | Tool | In `config.toml` | Agents | Hooks |

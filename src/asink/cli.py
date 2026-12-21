@@ -264,9 +264,14 @@ def find_root(start: Path) -> Path:
     for folder in (start, *start.parents):
         if folder == home:
             return start
-        if _yours(folder / ".git") or ((folder / ".asink").is_dir() and _yours(folder / ".asink")):
+        if _is_project(folder):
             return folder
     return start
+
+
+def _is_project(folder: Path) -> bool:
+    """Whether folder holds a .git, or an .asink/, of yours."""
+    return _yours(folder / ".git") or ((folder / ".asink").is_dir() and _yours(folder / ".asink"))
 
 
 def _yours(path: Path) -> bool:
@@ -559,6 +564,8 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
     everything else in them. A tool that was dropped loses asink's hook. Every file is worked out
     and checked before any is changed, so a broken one stops init with nothing half done."""
     tools = check_tools(tools, "--tools") if tools is not None else load_config(root, missing_ok=True)
+    if is_home(root):
+        _check_python()
     files: dict[str, str | None] = {}  # each file init changes, and its new text, or None to remove it
     config = CONFIG_HEADER.format(init=_command(root, "init")) + f"tools = [{', '.join(json.dumps(tool) for tool in tools)}]\n"
     if _read(root / CONFIG) != config:
@@ -661,13 +668,49 @@ def _hook_command(root: Path, setting: str, event: str) -> str:
     module in the current folder. Not -I, which adds -s, and so leaves out pip install --user's asink."""
     if not is_home(root):
         return f"{HOOK_COMMAND} --hook {event}"
-    python = _shell_word(sys.executable, setting)
+    python = _shell_word(_python(), setting)
     if python is None:  # PowerShell and Git Bash, which read it differently in quotes, never look in the current folder
         return f"{HOOK_COMMAND} --global --hook {event}"
     # Neither flag stops PYTHONEXECUTABLE, or on macOS __PYVENV_LAUNCHER__, from pointing Python at another
     # virtualenv's asink. They'd come from the tool's own environment, which no project sets, so it's trusted,
     # as its PATH is: whoever sets it could set DYLD_INSERT_LIBRARIES or LD_PRELOAD as well.
     return f"{python} -E -P -m asink sync --global --hook {event}"
+
+
+def _python() -> str:
+    """The Python asink runs on, by its full path, with no .. in it. Its symlinks are kept, since
+    resolving a virtualenv's python would name the Python the virtualenv was made from."""
+    return os.path.normpath(os.path.abspath(sys.executable))
+
+
+def _check_python() -> None:
+    """An error, before init --global changes any file, if your global hooks can't count on the Python
+    asink runs on: one in uv's cache, as uvx runs asink, which uv deletes when it cleans the cache, or
+    one inside the project you're in, such as its .venv, which would run that project's code in every
+    project, or one that doesn't run this asink when the hooks run it."""
+    python, prefix = _python(), Path(sys.prefix).resolve()
+    install = f"Install asink with uv tool install asink-cli or pipx install asink-cli, then run {_command(Path.home(), 'init')}"
+    if prefix.parent.name == "archive-v0":
+        raise ValueError(f"asink is running from uv's cache, as uvx runs it, and uv deletes it when it cleans the cache, so your global hooks would stop working. {install}.")
+    project = find_root(Path.cwd())
+    if not is_home(project) and _is_project(project) and prefix.is_relative_to(project):
+        raise ValueError(
+            f"asink is running on a Python inside this project, in {_named(_from_home(prefix))}. Your global hooks would run it "
+            f"in every project, and this project's code can change it. {install} outside this project."
+        )
+    command = [python, "-E", "-P", "-m", "asink", "--version"]  # as the hooks run it
+    try:
+        ran = subprocess.run(command, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=60)
+        said = ran.stdout.strip() or (ran.stderr.strip().splitlines() or [f"nothing, and exit code {ran.returncode}"])[-1]
+    except subprocess.TimeoutExpired:
+        said = "nothing for 60 seconds"
+    except OSError as error:  # such as a Python that isn't there
+        said = _message(error)
+    if said != f"asink {__version__}":
+        raise ValueError(
+            f"your global hooks would run {_named(_from_home(Path(python)))} -E -P -m asink, and that gave {_named(said)}, "
+            f"not asink {__version__}. {install}."
+        )
 
 
 def _shell_word(path: str, setting: str, windows: bool = os.name == "nt") -> str | None:
