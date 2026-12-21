@@ -22,7 +22,8 @@ package "src/asink/cli.py" {
   [Hook entries\n_settings, in plan()\n(Hooks)] as entries #DDEEFF
   [Hook fingerprint\nhook_fingerprint\n(Hooks)] as fingerprint #DDEEFF
   [Hook table\nevents, matchers, input keys,\nanswers per tool (Hooks)] as table #DDEEFF
-  [Hook runner\nrun_hooks: asink hook\n(Hooks)] as runner #DDEEFF
+  [Hook runner\nrun_hooks: asink hook,\nto a deadline, one writer\n(Hooks)] as runner #DDEEFF
+  [Program resolver\nfind_program: absolute\nPATH entries only (Hooks)] as resolver #DDEEFF
 }
 
 main --> root
@@ -57,6 +58,7 @@ runner ..> reader : the [hooks] sections only
 runner ..> fingerprint : checked before\nany script runs
 runner ..> table : read the tool's input,\nwrite its answer
 runner ..> reply : report a failure where\nnothing can be blocked
+runner ..> resolver : run[0]
 fingerprint ..> guard : .asink/hooks/
 
 note bottom of limits

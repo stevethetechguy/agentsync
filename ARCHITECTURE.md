@@ -3,11 +3,11 @@
 How asink is put together, and why. This document governs the structure: change it when the structure changes, and record any gap between it and the code under [Drift](#drift).
 
 It describes:
-- 0.15.0, as built (`src/asink/cli.py` at `bf899ec`, with the release's later fixes listed under [Drift](#drift)).
+- 0.15.0, as built (`src/asink/cli.py` at `bf899ec`). It's merged on main at `df419a8`, with later changes listed under [Drift](#drift), and isn't tagged yet.
 - The per-agent fields `can`, `mcp` and `model`, approved for 0.16.0 but **not built yet**. Everything that doesn't exist yet for them is marked **0.16.0**.
-- Hooks you write once for every tool, designed but **not approved or built**. Their parts are marked **Hooks**. Seven decisions (hooks D1 to D7) and seven tests in the real tools (T9 to T15) are open: see [Open questions](#open-questions).
+- Hooks you write once for every tool, designed but **not approved or built**. Their parts are marked **Hooks**. This is the design's second revision, after a security review. Seven decisions (hooks D1 to D7) and seven tests in the real tools (T9 to T15) are open: see [Open questions](#open-questions).
 
-**Release order, decided by the owner:** 0.16.0 first, then hooks, then packages (sharing agents between projects, with a lock file). The hooks design assumes 0.16.0's `can` words and its strict rule are already in the code.
+**Release order, decided by the owner:** 0.16.0 first, then hooks, then packages (sharing agents between projects, with a lock file). The hooks design assumes 0.16.0's `can` words and its strict rule are already in the code. Packages bring no hooks in their first release.
 
 The diagrams are in [`diagrams/`](diagrams), in PlantUML. Render them with `plantuml diagrams/*.puml`.
 
@@ -43,18 +43,19 @@ It also adds one rule: if a tool can't enforce a limit an agent sets, the sync s
   - Before a shell command, an edit or an MCP call. A hook can block it.
   - After one. A hook can tell the AI something.
   - A turn ends. A hook can keep the AI working.
+- asink never approves a call, and fails closed for as long as it runs, to a deadline that ends before the tool's timeout.
 - The [Hook map](#hook-map) places every other moment in phase 2 (a workaround is needed) or later (some tool can't do it at all).
 
 ## Requirements and assumptions
 
 | Dimension | Pinned |
 |---|---|
-| Functional | **F1** Read `.asink/agents.toml` (and, in a project, `.asink/agents.local.toml`). Reject anything outside the schema, with a message that names the file and the section. **F2** For each agent, write a copy for each tool in `.asink/config.toml`, or in the agent's `tools`, in that tool's format. **F3** Remove copies asink wrote that are no longer wanted. Never overwrite or remove a file asink didn't write, or a copy edited by hand. **F4** Add and remove asink's sync hooks in each tool's settings, keeping everything else in them. **F5** Do the same with `--global`, for `~/.asink/` and the tools' folders in your home folder. **F6** `asink check` exits 1 when anything is wrong or out of date, for CI. **F7** `asink watch` and `asink upgrade`. **F8 (0.16.0)** `can`, `mcp` and `model`, each becoming a setting the tool enforces, never an instruction. **F9 (Hooks)** Hooks written once run in every tool in `config.toml`, with one input and one answer for your script. A crash, a timeout or a bad answer blocks, wherever asink is running. A hook a tool can't honour is an error, never dropped. |
-| Actors | You. The AI in each tool, which gets asink's errors through the hooks. The five coding tools. CI. A hostile cloned repository. PyPI, plus uv or pipx (`upgrade` only). **Hooks:** your hook scripts, which asink runs with your permissions. |
+| Functional | **F1** Read `.asink/agents.toml` (and, in a project, `.asink/agents.local.toml`). Reject anything outside the schema, with a message that names the file and the section. **F2** For each agent, write a copy for each tool in `.asink/config.toml`, or in the agent's `tools`, in that tool's format. **F3** Remove copies asink wrote that are no longer wanted. Never overwrite or remove a file asink didn't write, or a copy edited by hand. **F4** Add and remove asink's sync hooks in each tool's settings, keeping everything else in them. **F5** Do the same with `--global`, for `~/.asink/` and the tools' folders in your home folder. **F6** `asink check` exits 1 when anything is wrong or out of date, for CI. **F7** `asink watch` and `asink upgrade`. **F8 (0.16.0)** `can`, `mcp` and `model`, each becoming a setting the tool enforces, never an instruction. **F9 (Hooks)** Hooks written once run in every tool in `config.toml`, with one input and one answer for your script. A crash, a timeout or a bad answer blocks, wherever asink is running, and asink always answers before the tool's timeout. A hook a tool can't honour is an error, never dropped. The sync hook never installs a hook. |
+| Actors | You. The AI in each tool, which gets asink's errors through the hooks. The five coding tools. CI. A hostile cloned repository. PyPI, plus uv or pipx (`upgrade` only). **Hooks:** your hook scripts, which asink runs with your permissions. Three more attackers: a hostile later commit in a project you trust, the AI against your own guard hooks, and a package author. |
 | Scale | ASSUMED: up to about 50 agents per file, and one project per run. A sync runs at every session start and after every AI edit, in every project with asink's hooks. **Hooks:** ASSUMED up to about 20 hooks per file. A hook before a tool runs on every tool call it matches. |
 | Latency | ASSUMED: a hook sync stays well under 100 ms. questionary is imported only for `init`'s checkboxes. **Hooks:** ASSUMED asink adds at most 100 ms before your script starts. `asink --version` takes 68 ms (median of 15 runs, 0.15.0, Python 3.14, on the owner's Mac), and its imports without `urllib.request` take 48 ms against 23 ms for Python alone. So the budget holds if `asink hook` imports no `urllib` or questionary and reads only `agents.toml` and `.asink/hooks/`. |
-| Durability | The source is `agents.toml`, in git. The copies are derived from it and committed. A failed sync writes nothing. Each file is written whole (a temp file, then a replace). Nothing of yours is ever lost: asink changes only its own copies, its hook entries, its `.gitignore` lines and `config.toml`. **Hooks:** `asink hook` writes no file in the project or your home folder. |
-| Constraints | Python 3.12.11+, not 3.13.0 to 3.13.3 (see [Drift](#drift)). Standard library plus questionary (CONTRIBUTING.md). One module. macOS, Linux and Windows. No network access except `asink upgrade`. Small: 668 non-blank, non-comment lines in 0.15.0 (`df419a8`), about 721 after 0.16.0, and about 895 after hooks phase 1 (range 870 to 930). The README makes no line-count claim. |
+| Durability | The source is `agents.toml`, in git. The copies are derived from it and committed. A failed sync writes nothing. Each file is written whole (a temp file, then a replace). Nothing of yours is ever lost: asink changes only its own copies, its hook entries, its `.gitignore` lines and `config.toml`. **Hooks:** and its `.gitattributes` line. **Hooks:** `asink hook` writes no file in the project or your home folder. |
+| Constraints | Python 3.12.11+, not 3.13.0 to 3.13.3 (see [Drift](#drift)). Standard library plus questionary (CONTRIBUTING.md). One module. macOS, Linux and Windows. No network access except `asink upgrade`. Small: 668 non-blank, non-comment lines in 0.15.0 (`df419a8`), about 721 after 0.16.0, and about 990 after hooks phase 1 (range 955 to 1,035): see [Open questions](#open-questions) on the module's size. The README makes no line-count claim. |
 
 ## Style
 
@@ -70,7 +71,7 @@ The hooks already fire at the right moments, and `asink watch` stays for editing
 Also considered: a plugin or extension per tool. That's five codebases in five plugin systems, for what is one file transformation.
 
 **Hooks keep the same shape.** Each tool starts `asink hook` for an event. It runs your scripts, answers, and exits.
-- **Runner-up: an asink process that stays running,** which the tools' entries would reach in a few milliseconds instead of about 70. It lost for two reasons. It's a background process to install and supervise, and asink has none. And an entry that can't reach it fails open in three tools, which makes one more way for a gate to fail.
+- **Runner-up: an asink process that stays running,** which the tools' entries would reach in a few milliseconds instead of about 60. It lost for two reasons. It's a background process to install and supervise, and asink has none. And an entry that can't reach it fails open in two tools, and a third on Windows, which makes one more way for a gate to fail.
 - **Also considered: your script's command written straight into each tool's settings,** with no asink at run time. It's the fastest. But your script would then face six input formats and six answer formats, and translating them is the reason this feature exists.
 
 ## Components
@@ -79,26 +80,27 @@ All in `src/asink/cli.py`. The 0.16.0 parts are grey in `02-components.puml`, an
 
 | Component | Responsibility (one sentence) | Interface | Depends on | Data it owns | Failure mode |
 |---|---|---|---|---|---|
-| Command line | Runs one command and turns any error into a message, or into JSON in hook mode. | `main(argv) -> exit code` | every component below | none | `asink: <message>` on stderr and exit 1. In hook mode, JSON on stdout and exit 0. **Hooks:** `asink hook` turns any error into the event's failure answer (see [Hooks](#hooks)). |
+| Command line | Runs one command and turns any error into a message, or into JSON in hook mode. | `main(argv) -> exit code` | every component below | none | `asink: <message>` on stderr and exit 1. In hook mode, JSON on stdout and exit 0. **Hooks:** `asink hook` turns any error, `KeyboardInterrupt` and the Python version check included (it catches `BaseException`), and its own deadline, into the event's failure answer (see [Hooks](#hooks)). An argument it doesn't know gives exit 2 with the reason on stderr. |
 | Root finder | Decides which folder is the project, and where each tool reads there. | `find_root`, `is_home`, `_at`, `HOME_PATHS` | none | none | None. With no `.git` or `.asink/` above it, below your home folder, the folder you're in is taken as the project. |
-| Source reader | Reads asink's TOML files from inside the project, and rejects anything outside the schema. | `read_agents`, `load_agents`, `load_config`, `parse_agents`, `check_tools`, `_read_source` | Path guard, `tomllib` | `FIELDS`, `NAME`, `TOOLS`. **Hooks:** `HOOK_FIELDS`, the event and action words. | A `ValueError` naming the file and section. Nothing is written. **Hooks:** a hook run reads only the `[hooks]` sections, so a mistake in an agent never blocks a tool call. |
+| Source reader | Reads asink's TOML files from inside the project, and rejects anything outside the schema. **Hooks:** it refuses an agents file over 1 MiB. | `read_agents`, `load_agents`, `load_config`, `parse_agents`, `check_tools`, `_read_source` | Path guard, `tomllib` | `FIELDS`, `NAME`, `TOOLS`. **Hooks:** `HOOK_FIELDS`, the event and action words. | A `ValueError` naming the file and section. Nothing is written. **Hooks:** a hook run reads only the `[hooks]` sections, so a mistake in an agent never blocks a tool call. |
 | Renderers | Turn an agent into one format's copy text. | `render_markdown(fmt, agent)`, `render_codex(agent)`, `_string`, `_header`, `_fingerprinted` | `READONLY`. 0.16.0: the grant table. | none | None at run time. Values are validated first, then written as JSON strings, which YAML and TOML both read back exactly. |
 | Planner | Works out every change (copies, removals, `.gitignore`, `init`'s files) and checks all of them before any is made. | `plan(root, tools, files) -> {path: text or None}` | Source reader, Renderers, Ownership check, Path guard. 0.16.0: the limits check. **Hooks:** Hook entries. | none | A `ValueError`: not asink's file, edited by hand, or a symlink out of the project. 0.16.0 adds: a tool can't enforce a limit. |
 | Ownership check | Tells asink's copies from your files, and a hand edit from asink's own text. | `generated(text)`, `edited_by_hand(text)`, `_header_in` | `hashlib` | `HEADER`, the fingerprint | A copy whose header was removed counts as yours, so asink refuses to overwrite it. That's safe, and the message says so. |
 | Path guard | Resolves where a path really is, and refuses one that a symlink takes out of the project or into `.git`. | `_inside(root, rel) -> Path`, `_real` | `os.path.realpath` | none | A `ValueError` before any change. A symlink chain it can't follow is refused rather than guessed at. |
 | Writer | Makes the planned changes: removals first, then each file written whole. | `_apply`, `_write`, `_remove` | Path guard | none | An `OSError` partway through (a full disk, a permission). Each file is whole, but not every file may be changed. The next sync converges. |
-| Hook installer | Saves `config.toml`, and adds or removes asink's hook entries in each tool's settings, keeping the rest. | `init(root, tools)`, `ask_tools`, `_without_asink` | Planner, Writer, questionary | `HOOK_FILES`, `HOOK_COMMAND` | Invalid JSON in a settings file is a `ValueError` before any file changes. **Hooks (D2):** the settings code moves into Hook entries, inside `plan()`, so `init` saves `config.toml` and the starter, then plans. |
-| Hook reply | Turns a sync error into the JSON each tool's hook protocol shows the AI and you. | `hook_reply(event, error) -> str` | none | each tool's reply shape | Never fails the hook: exit 0. **Hooks:** it also reports a hook that failed where nothing can be blocked. |
-| Reporter | Lists each of asink's files and the state of the copies, for `asink check`. | `report(root) -> (lines, ok)`, `check(root)` | Source reader, Planner | none | `ok` is false, so the exit code is 1. **Hooks:** it also lists each hook, what it runs, and the fingerprint. |
-| Watcher | Syncs whenever the agents files' contents change, until Ctrl+C. | `watch(root)` | Planner, Writer | none | Prints the error, and retries on the next save. **Hooks:** it watches `.asink/hooks/` too. |
+| Hook installer | Saves `config.toml`, and adds or removes asink's hook entries in each tool's settings, keeping the rest. | `init(root, tools)`, `ask_tools`, `_without_asink` | Planner, Writer, questionary | `HOOK_FILES`, `HOOK_COMMAND` | Invalid JSON in a settings file is a `ValueError` before any file changes. **Hooks (D2):** the settings code moves into Hook entries, inside `plan()`, so `init` saves `config.toml` and the starter, then plans. `init` also adds the `.gitattributes` line for `.asink/hooks/`, beside its `.gitignore` lines. |
+| Hook reply | Turns a sync error into the JSON each tool's hook protocol shows the AI and you. | `hook_reply(event, error) -> str` | none | each tool's reply shape | Never fails the hook: exit 0. **Hooks:** it also reports a hook that failed where nothing can be blocked, and hooks with no entry yet. |
+| Reporter | Lists each of asink's files and the state of the copies, for `asink check`. | `report(root) -> (lines, ok)`, `check(root)` | Source reader, Planner | none | `ok` is false, so the exit code is 1. **Hooks:** it also lists each hook and what it runs (as JSON), a `note` where a gate fails open, and the fingerprint. It walks the project, except `.git`, for a planted `asink.*`. |
+| Watcher | Syncs whenever the agents files' contents change, until Ctrl+C. | `watch(root)` | Planner, Writer | none | Prints the error, and retries on the next save. **Hooks:** it watches `.asink/hooks/` too, and never adds an entry. |
 | Upgrader | Asks PyPI for asink's versions and reinstalls through uv or pipx. | `upgrade(version)`, `_release` | `urllib`, `subprocess` | `PYPI` | An error, and nothing changes. It's the only network access. **Hooks:** `urllib.request` is imported only here, which saves about 11 ms on every hook run (measured). |
 | Message guards | Keep a name or path from a file from adding lines, escape codes, or words that pass for asink's own. | `_named(value)`, `shown(text, root)` | none | none | None. |
 | Grant table (0.16.0) | Holds each format's tool names for reading, for each word, and its MCP pattern. | A constant for `claude` and `gemini`. It replaces `READONLY` for them, and Grok's copies keep `readonly: true`. | none | The tables in [Contracts](#0160-the-new-fields) | A tool renames one of its tools: the copy turns stricter, and the agent quietly loses that tool. |
 | Limits table and check (0.16.0) | Stops the sync before any write when a tool can't enforce an agent's limits. | A constant keyed by tool, checked in `plan()` before rendering | `Agent`, `config.toml` | The limits table | A wrong "can enforce" entry would write a weaker copy everywhere. One test per row guards against it. |
-| Hook table (Hooks) | Holds, for each tool's settings file, its event names, its matcher for each action, where its input keeps each field, its answer of each kind, and its extra entry fields. | Constants | none | The tables in [Hooks](#hooks) | A tool renames a field or a tool: a gate can't tell the action, so it blocks. An after-tool context is lost, and reported as a failure. One test per row. |
-| Hook fingerprint (Hooks) | Fingerprints the hooks and every file in `.asink/hooks/`, so any change gives every entry a new command. | `hook_fingerprint(root, hooks) -> str` | Path guard, `hashlib` | none | A file there that a symlink takes out of the project is a `ValueError`: the sync stops, and a hook run blocks. |
-| Hook entries (Hooks) | Works out asink's entries in each tool's settings: the sync hook's, and one for each event your hooks use there, keeping everything else. | `_settings(root, tools, hooks) -> {path: text}`, called by `plan()` | Hook table, Hook fingerprint, Path guard | `HOOK_FILES`, the hook table | Invalid JSON in a settings file is a `ValueError` before any file changes, as today. |
-| Hook runner (Hooks) | Runs `asink hook`: reads the tool's input, checks the fingerprint, runs the scripts that match, and answers in the tool's format. | `run_hooks(tool, event, fingerprint, is_global) -> exit code`, printing the answer. It finds the root by the fingerprint. | Source reader, Hook fingerprint, Hook table, `subprocess` | none | Any error becomes the event's failure answer, a block before a tool. Not caught: asink unable to start, or killed. Then Claude Code and Grok Build block, and Codex, Gemini CLI and Antigravity let the call through. |
+| Hook table (Hooks) | Holds, for each tool's settings file, its event names, its matcher for each action, where its input keeps each field, its answer of each kind, its extra entry fields, and its maximum timeout. | Constants | none | The tables in [Hooks](#hooks) | A tool renames a field or a tool: a gate can't tell the action, so it blocks. An after-tool context is lost, and reported as a failure. One test per row. |
+| Hook fingerprint (Hooks) | Checks `.asink/hooks/` against its limits and refusals, then fingerprints its raw bytes with the hooks, so any change gives every entry a new command. | `hook_fingerprint(root, hooks) -> str` | Path guard, `hashlib` | The noise list | A symlink, compiled Python, an odd name or an oversized folder is a `ValueError`: the sync stops, and a hook run blocks. |
+| Program resolver (Hooks) | Finds a hook's program through PATH's absolute entries only, never the current folder. | `find_program(name, root) -> Path` | `os` | none | Not found is a `ValueError`, so the call is blocked. |
+| Hook entries (Hooks) | Works out asink's entries in each tool's settings: the sync hook's, and one for each event your hooks use there, keeping everything else. In hook mode and `watch`, it only updates and removes. | `_settings(root, tools, hooks, adding) -> {path: text}`, called by `plan()` | Hook table, Hook fingerprint, Path guard | `HOOK_FILES`, the hook table | Invalid JSON in a settings file, a timeout over a tool's maximum, or an interpreter path a command can't hold is a `ValueError` before any file changes. |
+| Hook runner (Hooks) | Runs `asink hook`: reads the tool's input, finds the source by its fingerprint, runs the scripts that match to a deadline, and answers once in the tool's format. | `run_hooks(tool, event, fingerprint, is_global) -> exit code`, printing the answer | Source reader, Hook fingerprint, Program resolver, Hook table, `subprocess`, `threading` | none | Any error, and the deadline, become the event's failure answer, a block before a tool. Not caught: asink unable to start. Then Claude Code, Grok Build, and Gemini CLI on macOS and Linux block. Codex, Antigravity, and Gemini CLI on Windows let the call through. |
 
 ## Data model
 
@@ -111,7 +113,7 @@ See `03-data-model.puml`.
 | `.asink/agents.toml` | `[agents.<name>]` sections, and nothing else. **Hooks:** `[hooks.<name>]` sections too. | yes |
 | `.asink/agents.local.toml` | The same, for your machine only. Copies get `.local` in their names. Project only. **Hooks:** no hooks, since their entries go in committed settings files. | no: asink adds `.gitignore` lines |
 | `.asink/config.toml` | `tools = [...]`, at least one | yes |
-| `.asink/hooks/` (Hooks) | The scripts your hooks run. asink fingerprints every file in it. | yes |
+| `.asink/hooks/` (Hooks) | The scripts your hooks run. asink fingerprints every file in it, and refuses symlinks and compiled Python there. At most 16 MiB and 1,000 files and folders. | yes, with a `.gitattributes` line (`.asink/hooks/** -text`) so every checkout has the same bytes |
 | `~/.asink/agents.toml`, `~/.asink/config.toml`, `~/.asink/hooks/` | The same, for every project (`--global`) | n/a |
 
 **An agent** (`Agent`, a frozen dataclass):
@@ -135,7 +137,7 @@ See `03-data-model.puml`.
 | `event` | text | required: `session-start`, `before-tool`, `after-tool` or `turn-end` |
 | `actions` | list of `shell`, `edit`, `mcp` | required for `before-tool` and `after-tool`, and an error for the other events. 0.16.0's words, plus `mcp`. `read` and `web` come later ([Hook map](#hook-map)). |
 | `run` | list of text | required: the program, then its arguments. Run without a shell, in the folder that holds `.asink/`. |
-| `timeout` | whole seconds | optional, 1 to 600. Default 30. |
+| `timeout` | whole seconds | optional, 1 to 590. Default 30. |
 | `tools` | list of tool names | optional, as for agents |
 
 **Copies:** at most one per format the agent goes to, so at most six per agent. Paths are in [Contracts](#copies). A copy path is unique ignoring case, because macOS and Windows see `Reviewer.md` and `reviewer.md` as one file.
@@ -144,7 +146,7 @@ See `03-data-model.puml`.
 
 **Consistency:**
 - The copies are a pure function of the agents files, `config.toml`, and whether the root is your home folder.
-- **Hooks:** the hook entries are a pure function of the hooks, the files in `.asink/hooks/`, `config.toml`, and whether the root is your home folder. A hook run only reads.
+- **Hooks:** the hook entries are a pure function of the hooks, the files in `.asink/hooks/`, `config.toml`, whether the root is your home folder, and, for global entries, the path of asink's interpreter. A hook run only reads.
 - Ownership and hand edits are told by the header: its fingerprint is the first 12 hex digits of the copy's SHA-256, taken with the fingerprint slot blank.
 - `plan()` checks every change before `_apply()` makes any.
 - `_apply()` isn't atomic across files, but each file is, and a second sync converges. No transaction is needed beyond that.
@@ -165,10 +167,10 @@ See `03-data-model.puml`.
 | Command | Does | Output | Exit |
 |---|---|---|---|
 | `asink init [--global] [--tools a,b]` | Saves the tools (checkboxes in a terminal; otherwise `--tools`, or the current `config.toml`, or all five on a first run), adds the hooks, writes a starter `agents.toml` if there's none, then syncs | one line per change | 0, or 1 |
-| `asink sync [--global]` | Writes and removes copies. **Hooks (D2):** and keeps asink's entries in each tool's settings up to date. | `wrote`, `updated` or `removed <path>`, one line each. Nothing when everything is in sync. | 0, or 1 |
-| `asink sync [--global] --hook <event>` | The same, run by a tool's hook | nothing, or the reply below | always 0 |
+| `asink sync [--global]` | Writes and removes copies. **Hooks (D2):** and adds, updates and removes asink's entries in each tool's settings. | `wrote`, `updated` or `removed <path>`, one line each. Nothing when everything is in sync. | 0, or 1 |
+| `asink sync [--global] --hook <event>` | The same, run by a tool's hook. **Hooks:** it updates and removes entries, but never adds one (F8). | nothing, or the reply below | always 0 |
 | `asink hook [--global] <tool> <event> <fingerprint>` (Hooks) | Run by a tool's hook entry: runs the hooks that match | the tool's answer, as JSON | 0, or 2 to block where the tool reads exit 2 |
-| `asink check [--global]` | Reports without changing anything | `ok     ...` and `error  ...` lines | 0, or 1 if anything is wrong |
+| `asink check [--global]` | Reports without changing anything | `ok     ...` and `error  ...` lines. **Hooks:** and `note   ...` lines, which don't change the exit code. | 0, or 1 if anything is wrong |
 | `asink watch [--global]` | Syncs on every change to the agents files | timestamped lines | runs until Ctrl+C (130) |
 | `asink upgrade [VERSION]` | Reinstalls through uv or pipx | the command it runs | 0, or 1 |
 | `asink`, `asink help`, `-h`, `-V` | Help, or the version | | `asink` alone: 2. Otherwise 0. |
@@ -219,11 +221,11 @@ Every command finds the project with `find_root`: the nearest folder above with 
 - **Antigravity, after an edit:** `{"overwriteResult": "<the tool's output>\n\n<message>"}`.
 - **Antigravity, otherwise:** `{"injectSteps": [{"systemMessage": {"systemMessage": "<message>"}}]}`.
 
-`init` takes out only hook entries whose command is exactly one it adds, and keeps the rest of each file, including its indentation. **Hooks (D2):** `asink sync` keeps these entries too, so a sync puts back a sync entry that's missing and takes out one for a tool no longer in `config.toml`.
+`init` takes out only hook entries whose command is exactly one it adds, and keeps the rest of each file, including its indentation. **Hooks (D2):** `asink sync`, run by hand, keeps these entries too, so it puts back a sync entry that's missing and takes out one for a tool no longer in `config.toml`. In hook mode it only updates and removes. **Hooks (F1):** global sync entries become `<python> -I -m asink sync --global --hook <event>`, with the absolute path of asink's interpreter, so no tool looks `asink` up from the project's folder.
 
 ### Hooks
 
-Designed, not approved or built. It comes after 0.16.0.
+Designed, not approved or built. It comes after 0.16.0. This is revision 2, after a security review (`hooks-security-review.md` in the design's scratchpad, findings F1 to F9). The full design, with its evidence, is `hooks-design.md`.
 
 **Example:**
 
@@ -231,15 +233,17 @@ Designed, not approved or built. It comes after 0.16.0.
 [hooks.no-force-push]
 event = "before-tool"
 actions = ["shell"]
-run = ["python3", ".asink/hooks/no_force_push.py"]
+run = ["python3", "-B", ".asink/hooks/no_force_push.py"]
 timeout = 5
 
 [hooks.tests-pass]
 event = "turn-end"
-run = ["python3", ".asink/hooks/tests_pass.py"]
+run = ["python3", "-B", ".asink/hooks/tests_pass.py"]
 timeout = 300
 tools = ["claude-code", "codex"]
 ```
+
+`-B` keeps Python from writing `__pycache__` beside the scripts, which asink refuses (see the fingerprint, below).
 
 **Events (phase 1):**
 
@@ -250,7 +254,7 @@ tools = ["claude-code", "codex"]
 | `after-tool` | After one | context: text for the AI |
 | `turn-end` | The AI finishes its reply | block the stop: keep working, with the reason as the AI's next instruction |
 
-**What your script gets on stdin,** the same in every tool:
+**What your script gets on stdin,** the same in every tool, from a temporary file:
 
 ```json
 {
@@ -264,40 +268,78 @@ tools = ["claude-code", "codex"]
 }
 ```
 
-- `action` is there for `before-tool` and `after-tool`, and `command` when the action is `shell`.
+- `action` is there for `before-tool` and `after-tool`.
+- `command` is there when the action is `shell`, always as a non-empty string. If the tool's input has no such string, asink fails before the script runs.
 - `continued` is there for `turn-end`. It's always `false` in phase 1, since a turn already continued runs no turn-end hooks (D5), and it lets phase 2 lift that limit.
 - `cwd` is the folder the tool ran `asink hook` in, which asink takes from its own working folder rather than from each tool's input.
-- The script runs in the folder that holds `.asink/`: the project's root, or your home folder for a global hook. So a path in `run` is from there.
-- `run`'s first item is the program. With a `/` in it, it's a path from that folder. Without one, it's looked up on your PATH, as the shell would, with Windows' extensions too.
+- Every value may be text the AI chose. A script must never hand one to a shell.
 - Phase 2 adds fields, such as an edit's paths. A change that breaks a script raises `version`.
 
+**How your script runs:**
+- **Without a shell,** with exactly `run`'s items as its arguments. Nothing from the tool's input goes into an argument or an environment variable; it goes only on stdin.
+- **In the folder that holds `.asink/`:** the project's root, or your home folder for a global hook. A relative path in `run` is from there, and must stay inside it.
+- **The program, `run`'s first item:**
+  - An absolute path is used as it is.
+  - A path with a `/` is from that folder.
+  - A bare name is looked up in PATH's **absolute** entries only, with `PATHEXT` on Windows. Empty entries, `.`, relative entries such as `node_modules/.bin`, and the current folder are never searched (F1). That's not `shutil.which`, which searches the current folder first on Windows.
+  - The absolute path found is what's started. Nothing found is a failure.
+- **Its environment** is the tool's, plus `PYTHONDONTWRITEBYTECODE=1`.
+- **In its own process group,** with stdin, stdout and stderr through temporary files. At its timeout, or asink's deadline, asink stops the whole group, or the whole process tree on Windows.
+
 **How your script answers:**
-- **Nothing to say:** exit 0, with nothing on stdout, or `{}`.
+- **Nothing to say:** exit 0, with nothing on stdout, or `{}`. The README says a guard should print `{}` only as its last step.
 - **`{"block": "<reason>"}`:** before a tool, the call is blocked, and the reason goes to the AI, and to you where the tool shows it. At turn end, the AI keeps working, with the reason as its next instruction.
 - **`{"context": "<text>"}`:** after a tool, text for the AI.
-- **Exit 2, with the reason on stderr,** means the same as `block` (before a tool, at turn end) or `context` (after a tool), as in Claude Code's own hooks.
-- **Anything else is a failure:** another exit code, output that isn't one JSON object, an unknown key, a key the event can't take (such as `context` at session start), or no answer within `timeout`.
+- **Exit 2, with the reason on a non-empty stderr,** means the same as `block` (before a tool, at turn end) or `context` (after a tool), as in Claude Code's own hooks.
+- **Anything else is a failure (F7):**
+  - another exit code;
+  - stdout that isn't exactly one JSON object, with only whitespace around it (so no byte-order mark, no second object, no array);
+  - an unknown key, or a key the event can't take (such as `context` at session start);
+  - a `block` or `context` that isn't a non-empty string, such as `null`, `false`, `0`, `[]` or `""`;
+  - exit 2 with an empty stderr;
+  - more than 1 MiB of output;
+  - no answer within `timeout`.
 
 **More than one hook for an event:** they run one at a time, in the file's order.
 - Before a tool, the first block wins, and the hooks after it don't run.
 - After a tool, every hook runs, and their contexts are joined, each after its hook's name.
 - At turn end, the first block wins. **A turn that a turn-end hook already continued runs no turn-end hooks (D5).** So a hook keeps the AI working at most once in a row.
 
-**Failures.** asink fails closed wherever it's running:
+**Failures.** asink fails closed for as long as it runs, and it runs to a deadline:
 
 | What fails | `before-tool` | `after-tool`, `session-start` | `turn-end` |
 |---|---|---|---|
-| Your script: a crash, an exit code other than 0 or 2, no answer within `timeout`, or an answer asink can't read | Blocked, with a reason that names the hook and what went wrong | The AI and you are told, as the sync hook tells them a problem | The AI stops, and the AI and you are told |
-| asink at run time: `agents.toml` isn't valid TOML, the fingerprint doesn't match, the tool's input can't be read, a tool name asink can't place, or a bug in asink | The same | The same | The same |
-| asink can't start, or the tool kills it at the entry's timeout | Claude Code (`onFailure`) and Grok Build (`failClosed`) block. Codex, Gemini CLI and Antigravity let the call through, and report a failed hook (D3). | The tool reports a failed hook | The AI stops |
+| Your script: a crash, an exit code other than 0 or 2, no answer within `timeout`, or an answer that breaks the contract | Blocked, with a reason that names the hook and what went wrong | The AI and you are told, as the sync hook tells them a problem | The AI stops, and the AI and you are told |
+| asink at run time: `agents.toml` isn't valid TOML; a `[hooks]` section is invalid; no folder's fingerprint matches; `.asink/hooks/` is over its limits or holds what asink refuses; the tool's input can't be read, or lacks a key the action needs; a tool name asink can't place; a program not found; an argument asink doesn't know; a bug in asink; or asink's deadline | The same | The same | The same |
+| asink can't start, or the tool stops it at the entry's timeout | See the next table | The tool reports a failed hook | The AI stops |
 
-What keeps that last row rare:
-- **One catch-all.** Every error in `asink hook` becomes the event's failure answer, as every error in `asink sync --hook` becomes a reply today.
-- **asink's own timer.** asink stops a script at its `timeout`. Each entry's `timeout` is the sum of its hooks' timeouts plus 5 seconds, so the tool never needs to stop asink.
-- **No waiting on pipes.** A script's output goes to temporary files, so a process the script leaves behind can't keep asink waiting.
-- **A short path.** `asink hook` reads `agents.toml` and `.asink/hooks/` only, and imports neither questionary nor `urllib`. A hook's `tools` says whether it runs for the tool in the command, so `config.toml` isn't needed.
-- **Limits.** asink reads at most 16 MiB of the tool's input, and 1 MiB of a script's output. More is a failure.
-- **Only exits 0 and 2, and never an empty reason.** Codex lets a call through on exit 2 with nothing on stderr.
+What each tool does with a gate when asink can't run (D3), as the security review corrected it:
+
+| Tool | asink can't start (not installed, interpreter gone) | asink crashes before its catch-all, or is killed |
+|---|---|---|
+| Claude Code | blocked (`onFailure: "block"`) | blocked |
+| Grok Build, both forms | blocked (`failClosed: true`) | blocked |
+| Gemini CLI, macOS and Linux | blocked: the shell's exit 127 or 126, with text, reads as a deny (read in its source; T13) | goes ahead |
+| Gemini CLI, Windows | goes ahead: PowerShell reports a missing command as exit 1 | goes ahead |
+| Codex | goes ahead, with a failed-hook notice | goes ahead |
+| Antigravity | goes ahead, silently | goes ahead |
+
+**The deadline, and the other bounds (F5).** One instant command, `truncate -s 4G .asink/hooks/pad`, once made asink hash for about 12 seconds, past the tool's timeout, which opens three tools. So:
+- **A timer covers asink's whole run.**
+  - It allows 3 seconds for asink's own work, and adds the timeouts of the scripts it runs.
+  - When it fires, asink stops the running script, prints the event's failure answer, and exits.
+  - Each entry's `timeout` is the sum of its hooks' timeouts plus 10 seconds. So asink answers at least 7 seconds before the tool would stop it, unless Python alone takes longer than that to start.
+- **One writer.** The main path and the timer answer through one function, under a lock. Only one answer is ever printed, since two objects read as malformed, which fails open in three tools.
+- **Limits, checked before reading:**
+  - an agents file over 1 MiB, in every command;
+  - `.asink/hooks/` over 16 MiB, or over 1,000 files and folders, checked with `stat`;
+  - the tool's input over 16 MiB. asink still reads it to the end, so the tool never sees a broken pipe;
+  - a script's output over 1 MiB.
+
+  Each of these is a failure.
+- **One catch-all, over `BaseException`.** Every exception, `KeyboardInterrupt` included, and the Python version check, become the event's failure answer.
+- **A short start.** `asink hook` reads `agents.toml` and `.asink/hooks/` only, and imports neither questionary nor `urllib`. A hook's `tools` says whether it runs for the tool in the command, so `config.toml` isn't needed.
+- **Only exits 0 and 2, and never an empty reason.** Codex lets a call through on exit 2 with nothing on stderr. An argument asink doesn't know gives exit 2 with the reason on stderr.
 
 **asink never approves a call.** "Nothing to say" leaves each tool's own permission rules and prompts in charge. asink never writes Claude Code's `permissionDecision: "allow"`, Grok Build's `permission: "allow"` or Antigravity's `auto_approve`, which would skip a prompt you'd otherwise see.
 
@@ -306,16 +348,32 @@ What keeps that last row rare:
 | Settings file | `session-start` | `before-tool` | `after-tool` | `turn-end` | A `before-tool` entry also has |
 |---|---|---|---|---|---|
 | `.claude/settings.json` | `SessionStart` | `PreToolUse` | `PostToolUse` | `Stop` | `"onFailure": "block"` |
-| `.codex/hooks.json` | `SessionStart` | `PreToolUse` | `PostToolUse` | `Stop` | nothing: Codex 0.160.1 has no such setting |
+| `.codex/hooks.json` | `SessionStart` | `PreToolUse` | `PostToolUse` | `Stop` | nothing yet. `onFailure` is added once a Codex release documents it and T12 shows older versions ignore it. A `statusMessage` naming what each hook runs, if T12 shows `/hooks` displays it. |
 | `.gemini/settings.json` | `SessionStart` | `BeforeTool` | `AfterTool` | `AfterAgent` | nothing: Gemini CLI has no such setting |
 | `.grok/hooks/asink.json` | `sessionStart` | `preToolUse` | `postToolUse` | `stop` | `"failClosed": true` |
 | `.cursor/hooks.json` | `sessionStart` | `preToolUse` | `postToolUse` | `stop` | `"failClosed": true` |
 | `.agents/hooks.json`, group `asink` | `SessionStart` | `PreToolUse` | `PostToolUse` | `Stop` | nothing: Antigravity has no such setting |
 
-- **The command** is `asink hook <tool> <event> <fingerprint>`, or `asink hook --global ...` at home. `<tool>` is the tool the file belongs to, and `<event>` is asink's name for the event.
+- **A project's command** is `asink hook <tool> <event> <fingerprint>`.
+  - It's committed, so it can't name a path on your machine.
+  - On Windows, Codex and Antigravity run hooks through cmd.exe, which looks in the current folder first, so a planted `asink.cmd` could run instead (F1). `asink check` and `asink sync` report such a file, and the README says to set `NoDefaultCurrentDirectoryInExePath=1`.
+- **A global command** is `<python> -I -m asink hook --global <tool> <event> <fingerprint>`.
+  - `<python>` is the absolute path, written with `/`, of the interpreter asink is installed with.
+  - No tool looks asink up, so nothing in a project's folder can stand in for it.
+  - `-I` makes that Python ignore `PYTHONPATH`, `PYTHONHOME` and the current folder, so a project's environment, such as Gemini CLI's `.env`, can't take it over.
+  - 0.15.0's global sync entries move to the same form: `<python> -I -m asink sync --global --hook <event>`.
+  - The path may hold only letters, digits and `/ . _ - :`, since no quoting reads the same in sh, cmd.exe and PowerShell. A path with a space is an error, with the fix: install asink elsewhere.
+- **`<tool>`** is the tool the file belongs to. **`<event>`** is asink's name for the event. **`<fingerprint>`** is `h` and 64 hex digits. Outside `<python>`, every character is in `[a-z0-9 -]`, so no shell any tool uses can read anything into it.
 - **Both Grok Build files say `grok-build`.** So the Terminal UI, which reads both, runs the entry once, as it does the sync entry.
 - **Each Grok Build file keeps 0.15.0's shape.** `.grok/hooks/asink.json` holds matcher groups, each with a `hooks` list, under Cursor's camelCase names. The Terminal UI maps those to its own events and tests the matcher against its own tool names. `.cursor/hooks.json` holds Cursor's flat entries, for the Agents Window. The Terminal UI runs a flat `preToolUse` entry only before its shell tool, and skips any flat entry when another hook runs the same command, so there the `.grok` entry runs, once.
-- **`timeout`** is in seconds, except in Gemini CLI, which takes milliseconds.
+- **`timeout`** is the sum of the entry's hooks' timeouts plus 10 seconds. It's in seconds everywhere except Gemini CLI, which takes milliseconds.
+- **Each tool's maximum timeout** is in the hook table. No tool documents one, so it's 600 seconds for every tool (600,000 ms for Gemini CLI) until T11 to T14 measure it. An entry over its tool's maximum is a strict-rule error. A tool that silently capped the timeout would stop asink early, and three tools let the call through then.
+
+**Who adds entries (F8).**
+- `asink sync` and `asink init`, when you run them, add, update and remove asink's entries.
+- `asink sync --hook`, which the tools run, and `asink watch` only update or remove entries that are already there.
+- A hook with no entry yet is reported, as `asink: 2 hooks aren't installed in Claude Code yet. Run asink sync to install them.`
+- So trusting a folder whose only hook is asink's sync hook never gives it a way to install code.
 
 **Matchers.** A `before-tool` or `after-tool` entry matches the tool names of the actions its hooks name:
 
@@ -329,7 +387,7 @@ What keeps that last row rare:
 
 - **Every matcher is written whole,** as `^(a|b|c)$`. Each tool reads it as a regular expression, and without the anchors `Write` would also take a tool such as `TodoWrite`.
 - **asink places the tool name it's given in an action with the same patterns,** also whole. Grok Build's row holds the names of both forms and the Terminal UI's own names, since either can arrive (T10).
-- **A name in no pattern, before a tool, is a failure,** so the call is blocked. The anchors make that a sign of a renamed tool, never a near miss.
+- **A name in no pattern, or one that isn't a string, before a tool, is a failure,** so the call is blocked. The anchors make that a sign of a renamed tool, never a near miss.
 - **A hook for one action never sees another's calls.** An entry's matcher is the union of its hooks' actions, and asink runs only the hooks whose actions include the call's.
 
 **Reading each tool's input:**
@@ -339,6 +397,8 @@ What keeps that last row rare:
 | Claude Code, Codex, Gemini CLI | `tool_name` | `tool_input.command` | `stop_hook_active` | |
 | Grok Build | `tool_name` or `toolName` | `tool_input.command` or `toolInput.command` | `stopHookActive` or `stop_hook_active`, or `loop_count` above 0 | The Terminal UI's `Stop` fires once more as a session ends: turn-end hooks run only when `reason` is missing or `end_turn`. |
 | Antigravity | `toolCall.name` | `toolCall.args.CommandLine` | `continuationActive` | `result`, to keep the tool's output in an after-tool answer. A `Stop` whose `rootConversationId` differs from `conversationId` is a subagent's, and runs no turn-end hook (T14). |
+
+Each key is read at its exact place, with the type it must have. A shell action whose command is missing, or isn't a non-empty string, is a failure.
 
 **Writing each tool's answer:**
 
@@ -352,46 +412,84 @@ What keeps that last row rare:
 **Grok Build runs each hook once.** It runs `.claude/settings.json`'s hooks as well as its own.
 - **The Terminal UI** runs a command found in several files once, so `.grok/hooks/asink.json` and `.cursor/hooks.json` don't double up.
 - **The Agents Window** runs every matching hook from every source.
-- **So Claude Code's entry stands aside in Grok Build.** When `asink hook claude-code ...` gets input that marks Grok Build, it answers `{}` and runs nothing. The marks are `cursor_version`, `workspace_roots`, `workspaceRoot`, or a camelCase `hookEventName`, none of which Claude Code sends. Grok Build's own entries run the hooks, in both forms' answer formats.
+- **So Claude Code's entry stands aside in Grok Build (F6).** It's the one place asink decides by itself to run no hooks, so the rule is narrow, and leans toward running:
+  - It stands aside only on a **top-level** `cursor_version` whose value is a string (the Agents Window), or a **top-level** camelCase `hookEventName` whose value is a string (the Terminal UI). Both are Grok-only.
+  - A mark inside `tool_input`, which is the AI's text, or a mark of another type, doesn't count.
+  - `workspace_roots` and `workspaceRoot` aren't marks, since Claude Code could add keys like them.
+  - When it stands aside, it answers `{}` and runs nothing; Grok Build's own entries run the hooks. Otherwise it runs them, since in Grok Build a double run is a nuisance, while in Claude Code a skipped gate is a hole.
 - **Environment variables aren't used.** An integrated terminal can pass `CURSOR_VERSION` to Claude Code, which would then skip its own hooks.
-- **T9** checks the marks. Without `grok-build` in `config.toml`, asink's hooks don't run in Grok Build at all, as no copies are written for it.
+- **T9** checks the marks in Grok Build, and **T11** checks on each Claude Code release that it sends neither. Without `grok-build` in `config.toml`, asink's hooks don't run in Grok Build at all, as no copies are written for it.
 
-**The fingerprint** is the first 32 hex digits of a SHA-256 over two things:
-- Every hook in the file, in order, with its defaults filled in.
-- Every file in `.asink/hooks/`, with its path. Line endings are read as `\n`, so Windows checkouts agree. Names that start with a dot, and `__pycache__` folders, are left out.
+**The fingerprint (D6)** is `h` followed by all 64 hex digits of a SHA-256. It's taken over one canonical JSON object (sorted keys, no whitespace) holding:
+- every hook in the file, in order, with its defaults filled in;
+- every file in `.asink/hooks/`, as `[path, sha256 of its raw bytes]`, sorted by path.
 
-It's in every entry's command, so any change to a hook or a script there changes every entry. `asink hook` works it out again before it runs anything, and blocks if it differs. So Codex and Gemini CLI, which review an entry's command, review every change, and a changed script never runs under an old approval. A program a hook runs from elsewhere, such as `npm`, or a script in `scripts/`, is covered only by its name, as in a hook you write into a tool's settings yourself.
+What the review changed (F2, F3, F9):
+- **Raw bytes.** Line endings aren't changed: a shell script that behaves differently under CRLF must get a different fingerprint. `asink init` and `asink sync` add `.asink/hooks/** -text` to `.gitattributes`, under an asink header, so every checkout has the committed bytes.
+- **Every file, dot-files included.** Only exact noise is left out: `.DS_Store`, `Thumbs.db`, and names ending `.swp` or `~`.
+- **Refused:**
+  - symlinks;
+  - `__pycache__` folders and `.pyc` files, which Python can load in place of a script;
+  - anything but regular files and folders;
+  - names outside printable ASCII, or with a backslash.
+- **256 bits,** since an attacker who writes both versions needs only a collision. The `h` keeps any shell from reading the value as a number.
 
-**Which folder's hooks run.** The fingerprint also names the source. From the folder the tool ran `asink hook` in, asink looks upward for the nearest folder with `.asink/` that you own, below your home folder, whose fingerprint is the command's, and runs that folder's hooks. So a session that moves into a nested repository still runs the hooks of the project the tool loaded. If no folder matches, the call is blocked with the fingerprint error. `--global` always uses your home folder.
+It's in every entry's command, so any change to a hook or a file in `.asink/hooks/` changes every entry. `asink hook` works it out again before it runs anything, and blocks if it differs. **What it covers, and no more:** a changed hook, or a changed file in `.asink/hooks/`, never runs under an old approval. Whatever a script loads from elsewhere, and the programs and environment it runs with, aren't covered:
+- `npm run` scripts and `node_modules`;
+- `uv run` and `pyproject.toml`;
+- PATH;
+- `PYTHONPATH` and `NODE_OPTIONS`.
 
-**Taking entries out.** asink recognises its hook entries by their whole command: `asink hook`, then `--global` or nothing, a tool, an event and 32 hex digits. It takes out only those, as it takes out only its exact sync commands today.
+The README says to keep a hook's code in `.asink/hooks/`, importing only the standard library or files there.
 
-**`asink check`** adds a line for each hook, and the fingerprint, so you can match it to what Codex shows in `/hooks`:
+**Which folder's hooks run (F4).** The fingerprint also names the source:
+- From the folder the tool ran `asink hook` in, asink lists every folder above it, below your home folder, that has `.asink/` and that you own.
+- It tries them **from the outermost in**, and runs the hooks of the first whose fingerprint is the command's, in that folder.
+- A nested hostile clone that copies your public hooks byte for byte matches too, but it's never the outermost. So it can't borrow your project's trust to run its own `package.json`.
+- A session that moves into a nested repository still runs the hooks of the project the tool loaded.
+- If no folder matches, the call is blocked with the fingerprint error. `--global` always uses your home folder.
+
+**Taking entries out.** asink recognises its hook entries by their whole command shape, project or global, as above. It takes out only those and its own sync commands, and keeps everything else.
+
+**`asink check`** adds a line for each hook, a `note` line for where each gate fails open, and the fingerprint, so you can match it to what Codex shows in `/hooks`:
 
 ```console
 $ asink check
 ok     .asink/agents.toml: 2 agents, 2 hooks
 ok     .asink/config.toml: claude-code, codex, grok-build
-ok     hook no-force-push: before-tool (shell) runs python3 .asink/hooks/no_force_push.py
-ok     hook tests-pass: turn-end runs python3 .asink/hooks/tests_pass.py, in claude-code and codex
-ok     Hook fingerprint 3f9a1c2b7d10e4f5a6b7c8d9e0f1a2b3, over 2 hooks and 2 files in .asink/hooks/
+ok     hook no-force-push: before-tool (shell) runs ["python3", "-B", ".asink/hooks/no_force_push.py"]
+note   hook no-force-push: if asink can't run, Codex lets the call through
+ok     hook tests-pass: turn-end runs ["python3", "-B", ".asink/hooks/tests_pass.py"], in claude-code and codex
+ok     Hook fingerprint h5c0e2f2b8a7d41c09e3a6b17d2f8c4e0a91b3d57f6e2c8a40b19d7e3f5a6c2b18, over 2 hooks and 3 files in .asink/hooks/
 ok     The copies, and asink's entries in each tool's settings, are up to date.
 ```
 
-It doesn't look for the programs on your PATH, so it gives the same answer on every machine. A path in `run` under `.asink/hooks/` that isn't there is an error.
+- `run` is printed as a JSON list, so `["python3 x.py"]` and `["python3", "x.py"]` can't look alike.
+- A `note` line doesn't change the exit code.
+- `check` doesn't look programs up on your PATH, so it gives the same answer on every machine.
+- It walks the whole project, except `.git`, for a planted `asink.*`.
 
 **Errors** (each after `<file>: [hooks.x]: `):
 - `unknown field 'command'. The fields are event, actions, run, timeout, tools.`
 - `event must be session-start, before-tool, after-tool or turn-end`
 - `before-tool needs actions, such as actions = ["shell"]`, and `session-start has no actions`
 - `actions has "read". A hook can watch shell, edit and mcp.`
-- `run must be a list: the program, then its arguments, such as ["python3", ".asink/hooks/check.py"]`
-- `timeout must be a whole number of seconds, from 1 to 600`
-- `run names .asink/hooks/check.py, which isn't there`
+- `run must be a list: the program, then its arguments, such as ["python3", "-B", ".asink/hooks/check.py"]`
+- `timeout must be a whole number of seconds, from 1 to 590`. 590 leaves asink's 10 seconds within a tool's 600.
 - In `.asink/agents.local.toml`: `hooks can't be local, since the settings their entries go in are committed. Put a hook for your machine only in ~/.asink/agents.toml.`
 - The unknown-section message becomes `Agents go in [agents.<name>] sections, and hooks in [hooks.<name>].`
 
-**The strict rule for hooks.** A hook going to a tool that can't honour it is an error that names the tool and suggests a `tools` list without it, as in 0.16.0. Phase 1 holds only what every tool can do, so it has no such case yet. Phase 2 and later bring them, such as a `read` hook for Codex.
+**Errors about the whole set,** from `asink sync` and `asink check`:
+- `run names .asink/hooks/check.py, which isn't there`
+- `the before-tool hooks for Antigravity add up to 640 seconds with asink's 10, over the 600 Antigravity allows. Lower their timeouts, or leave Antigravity out with tools = [...].`
+- `.asink/hooks/lib is a symlink`
+- `.asink/hooks/__pycache__ holds compiled Python, which can run in place of a script without changing the fingerprint. Delete it, and run Python hooks with -B.`
+- `.asink/hooks/ is over 16 MiB or 1,000 files and folders`
+- `.asink/hooks/<name> has a name asink can't fingerprint the same way on every machine`
+- `asink.cmd is in the project. On Windows, a tool can run it in place of asink. Delete it.` This applies to `asink` with `.exe`, `.com`, `.bat`, `.cmd` or `.ps1`, and to a file at the root named like a hook's program, such as `python3.bat`. `asink check` looks through the whole project except `.git`. `asink sync`, which runs after every edit, looks at the root and `.asink/` only.
+- With `--global`: `asink's interpreter is at <path>, which has a character a command can't hold the same way in every tool's shell. Install asink where its path has only letters, digits and / . _ - :, then run asink sync --global.`
+
+**The strict rule for hooks.** A hook going to a tool that can't honour it is an error that names the tool and suggests a `tools` list without it, as in 0.16.0. In phase 1 the only case is a tool's maximum timeout. Phase 2 and later bring more, such as a `read` hook for Codex.
 
 ### Errors
 
@@ -406,7 +504,7 @@ Every error is a `ValueError` or an `OSError`, printed as one line: `asink: <whe
 | Path | `.claude/agents/reviewer.md leads to ~/.claude/agents/reviewer.md, out of the project, through a symlink, so asink won't touch it.` |
 | Settings | `.claude/settings.json isn't valid JSON: <reason>` |
 | Limits (0.16.0) | See below. |
-| Hooks | See [Hooks](#hooks). A blocked call's reason: `<the script's reason> (asink hook no-force-push)`. A changed fingerprint: `asink's hooks changed after this tool loaded its entry. Run asink sync, then reload the tool's hooks or start a new session. In Codex, trust the new entry in /hooks.` |
+| Hooks | See [Hooks](#hooks). A blocked call's reason: `<the script's reason> (asink hook no-force-push)`. asink's deadline: `asink ran out of time before the tool's limit (asink hook no-force-push)`. A changed fingerprint: `asink's hooks changed after this tool loaded its entry. Run asink sync, then reload the tool's hooks or start a new session. In Codex, trust the new entry in /hooks.` |
 | Upgrade | `couldn't reach PyPI for asink's versions: <reason>` |
 
 ### 0.16.0: the new fields
@@ -539,7 +637,8 @@ No hook has been run in a real tool yet. T9 to T15 do that, before phase 1 is bu
 
 | | Claude Code | Codex | Gemini CLI | Grok TUI | Agents Window | Antigravity |
 |---|---|---|---|---|---|---|
-| A hook crashes or times out | goes ahead | goes ahead | goes ahead | goes ahead | goes ahead | goes ahead |
+| A hook crashes or times out | goes ahead | goes ahead | goes ahead, except that exit 3 or more with text (a missing program's 127, for one) is read as a deny, in its source | goes ahead | goes ahead | goes ahead, silently |
+| Maximum timeout | not documented | not documented | not documented | not documented (600 s for SDK gates) | not documented | not documented |
 | A malformed answer | goes ahead | goes ahead | goes ahead | goes ahead | **blocked**, for permission hooks | goes ahead |
 | Setting to block on failure | `onFailure: "block"`, 2.1.295+ (not for `Stop`) | none in 0.160.1 (on `main` only) | none | `failClosed: true` (`PreToolUse` and prompts) | `failClosed: true` | none |
 | Default timeout | 600 s | 600 s | 60 s, set in ms | **5 s**, and 600 s for `PostToolUse` and `Stop` | not documented | 30 s |
@@ -551,7 +650,7 @@ Not mapped yet, and later at the earliest: answers that rewrite a tool's input, 
 **Keeping it current.** Five tools ship often, and the map is only as good as its last check.
 - **On each asink release:** re-run T9 to T15 on the tools' current versions, re-read the six docs pages, and update the versions above and any cell that changed.
 - **A row that changes status** gets a line under [Drift](#drift) until the code follows.
-- **In the code:** each phase 1 cell (event names, matchers, input keys, answers) is one row of the hook table, and one test pins each row. A test checks that the README's hook table matches the code's, as for 0.16.0's limits.
+- **In the code:** each phase 1 cell (event names, matchers, input keys, answers, maximum timeouts) is one row of the hook table, and one test pins each row. A test checks that the README's hook table matches the code's, as for 0.16.0's limits.
 - **A new shared moment,** such as Antigravity adding `SessionEnd`, moves its row from later to phase 1 or 2.
 
 ## Decision record
@@ -581,63 +680,93 @@ Not mapped yet, and later at the earliest: answers that rewrite a tool's input, 
 | The quick start's example (0.16.0) | A plain agent | The `readonly` reviewer | The first sync works whatever tools you chose | `readonly` appears later in the README |
 | The field's name (0.16.0) | `can` | `allow`, `permissions` | Reads as a sentence. `allow` suggests rule syntax asink doesn't take. | An unusual name |
 | Release order | 0.16.0, then hooks, then packages (owner's decision) | Hooks first | Hooks reuse 0.16.0's words and strict rule, and both change `parse_agents` | Hooks wait for 0.16.0 |
-| Hook phases (Hooks) | Phase 1 is only what all six forms do one to one | Build each moment where most tools have it, with errors for the rest | Nothing in phase 1 rests on a workaround, and its strict-rule table starts empty | Edit gates can't see the path, and MCP gates can't see the server, until phase 2 |
-| Where hooks are written (Hooks, D1) | `[hooks.<name>]` sections in `agents.toml` and `~/.asink/agents.toml` | `.asink/hooks.toml` | One file, and one parser with its strict rules. An older asink stops at the unknown section rather than ignoring hooks. | `agents.toml` also holds what runs code. Packages must refuse hooks from a package's file. |
+| Hook phases (Hooks) | Phase 1 is only what all six forms do one to one | Build each moment where most tools have it, with errors for the rest | Nothing in phase 1 rests on a workaround | Edit gates can't see the path, and MCP gates can't see the server, until phase 2 |
+| Where hooks are written (Hooks, D1) | `[hooks.<name>]` sections in `agents.toml` and `~/.asink/agents.toml` | `.asink/hooks.toml` | One file, and one parser with its strict rules. An older asink stops at the unknown section rather than ignoring hooks. | `agents.toml` also holds what runs code. Packages bring no hooks in their first release. |
 | Local hooks (Hooks) | Not allowed | `[hooks]` in `agents.local.toml` | Their entries would land in committed settings files, different on each machine | A hook for your machine only goes in `~/.asink/agents.toml`, and runs in every project |
-| Who keeps hook entries current (Hooks, D2) | `asink sync`, for all of asink's entries, the sync hook's included | `asink init` only | A changed hook gets its new command at the next sync, as a copy does, and `asink check` catches entries no one updated | sync now writes the tools' settings files, and puts back a sync entry you took out |
+| Who keeps hook entries current (Hooks, D2) | `asink sync` and `init`, run by hand, add, update and remove all of asink's entries. The sync hook and `watch` only update and remove. | `asink init` only; the sync hook adding too | A changed hook gets its new command at the next sync. A folder trusted for its sync hook never gains a hook through it (F8). | One `asink sync` by hand after writing a hook. sync puts back a sync entry you took out. |
 | How asink knows which tool called (Hooks) | Named in the command, from the file the entry is in | Read stdin alone; environment variables | Claude Code's and Codex's inputs share field names, so stdin alone can't always tell them apart. A terminal can leak `CURSOR_VERSION`. | One command per tool, so Grok Build sees two entries: the next row |
-| Grok Build running Claude Code's entry (Hooks) | Claude Code's entry stands aside when its input marks Grok Build | Run it as Grok Build when `grok-build` isn't in `config.toml` | Each hook runs once, through Grok Build's own entries, in both forms | A Grok Build user who leaves `grok-build` out of `config.toml` gets no hooks there |
-| A review that sees only `asink hook` (Hooks, D6) | A fingerprint of the hooks and `.asink/hooks/` in each command, checked again at run time | asink's own trust list in `~/.asink/` | Codex reviews and Gemini CLI warns on every change, and a changed script never runs under an old approval. No state outside the repository. | Codex asks again after every change to a hook script. A change mid-session blocks gates until the tool reloads its hooks. |
-| Gates where asink's own failure goes ahead (Hooks, D3) | Allowed in Codex, Gemini CLI and Antigravity | Refuse `before-tool` hooks there | Those tools hold the gate whenever asink runs, as they hold any hook of yours whose program runs | If asink can't start there, the call goes ahead |
-| How a hook's program is given (Hooks, D7) | `run`, a list: the program, then its arguments, with no shell | A string split into words; a string run by a shell | The same on every system, with nothing to quote, and no shell to differ between sh, cmd and PowerShell | No pipes or `&&` in `run`: put them in a script |
-| How a script answers (Hooks) | One JSON object on stdout, or exit 2 with the reason on stderr | JSON only; exit codes only | One shape in every tool, and Claude Code hooks move over unchanged | Two ways to say the same thing |
+| Grok Build running Claude Code's entry (Hooks) | Claude Code's entry stands aside only on a top-level `cursor_version` or camelCase `hookEventName` string, and runs its hooks otherwise | Four marks, looked for anywhere; act as Grok Build when `grok-build` isn't in `config.toml` | Each hook runs once in Grok Build, and nothing the AI writes, or a generic key Claude Code might add, switches off Claude Code's gates (F6) | If a Grok form loses both marks, hooks run twice there |
+| A review that sees only `asink hook` (Hooks, D6) | A fingerprint in each command, checked again at run time: 256 bits over the hooks and the raw bytes of every file in `.asink/hooks/`, with no symlinks or compiled Python there | asink's own trust list in `~/.asink/` | Codex reviews and Gemini CLI warns on every change there, and a changed file there never runs under an old approval. No state outside the repository. | Codex asks again after every change. A `.gitattributes` line. Code a hook loads from outside `.asink/hooks/` isn't covered. |
+| Gates where asink's own failure goes ahead (Hooks, D3) | Allowed in Codex, Antigravity, and Gemini CLI on Windows, with a deadline, `check`'s notes, and Codex's `onFailure` once released | Refuse `before-tool` hooks there | Refusing pushes people to a direct hook, which fails open on any error. asink's fails open only when asink can't run. | If asink can't start there, the call goes ahead |
+| How a hook's program is given (Hooks, D7) | `run`, a list: the program, then its arguments, with no shell, and the tool's input only on stdin | A string split into words; a string run by a shell | The same on every system, with nothing to quote, and nothing for an input to inject into | No pipes or `&&` in `run`: put them in a script |
+| Finding a hook's program (Hooks) | Absolute PATH entries only, never the current folder | `shutil.which`; the system's own lookup | Both search the current folder on Windows, and follow relative entries everywhere (F1) | A program reachable only through a relative PATH entry isn't found |
+| asink in global entries (Hooks) | Its interpreter's absolute path, with `-I -m asink`, for hook and sync entries alike | A bare `asink` | Nothing in a project's folder can stand in for asink, and no project environment can take over its Python (F1) | A path with a space is an error until a quoting works in every tool's shell |
+| How a script answers (Hooks) | One JSON object on stdout, or exit 2 with the reason on stderr, read strictly: known keys, non-empty strings, one object | JSON only; reading values for truth | One shape in every tool, Claude Code hooks move over unchanged, and `{"block": null}` can't read as nothing to say (F7) | Scripts must be exact |
 | What asink answers (Hooks) | A block, or nothing | Pass a script's "allow" through | No hook can skip a prompt you'd otherwise see | none: each tool's own rules stay in charge |
+| A deadline on asink's run (Hooks) | 3 s for asink's own work plus the scripts' timeouts, one writer, and limits checked before reading | A timer on scripts only | One instant command made asink run past the tool's timeout, which opens three tools (F5) | A large `.asink/hooks/` folder is refused |
+| Maximum timeouts (Hooks) | 600 s for every tool, until measured. An entry over it is a strict-rule error. | Ignore the maximums | A tool that silently capped a timeout would stop asink early, and three tools let the call through then | A hook's `timeout` stops at 590 |
 | Turn-end repeats (Hooks, D5) | At most once in a row | Each tool's own limit | Every form gives the flag this needs, and two forms' limits aren't documented | A hook that wants several rounds gets one |
 | Hooks for one agent (Hooks, D4) | Later | Phase 1, for Claude Code and Grok's TUI, an error elsewhere | Only two of six forms take hooks in an agent's file | A hook can't follow one agent yet |
-| Running a script (Hooks) | Output to temporary files, under asink's own timer | Pipes | A process the script leaves behind can't keep asink waiting past the tool's timeout | Two temporary files per script run, in the system's temporary folder |
+| Running a script (Hooks) | Stdin, stdout and stderr through temporary files, its own process group, stopped whole at its timeout | Pipes | A process the script leaves behind can't keep asink waiting, and nothing writes to the tool's pipe | Three temporary files per script run |
 | Matchers (Hooks) | Written whole, `^(...)$`, and asink places a tool name with the same patterns | Each tool's patterns as written today | No near miss, such as `TodoWrite` for `Write`, reaches asink to be blocked as unknown | T10 to T14 must show each tool reads the anchors |
-| The root at run time (Hooks) | The nearest folder above, with `.asink/`, whose fingerprint is the command's | `find_root` alone | A session that moves into a nested repository keeps its gates working | A fingerprint for each folder tried, only when the nearest doesn't match |
+| The root at run time (Hooks) | The outermost folder above, below your home folder, with `.asink/`, whose fingerprint is the command's | The nearest; `find_root` alone; the tool's project folder | A hostile clone nested in your project can't borrow its hooks (F4), and a session in a nested repository keeps its gates | A fingerprint for each folder tried |
 | Grok Build's two files (Hooks) | 0.15.0's shapes: matcher groups in `.grok`, flat entries in `.cursor`, the same command in both | Claude Code's names in `.grok` | One spelling per file. The Terminal UI runs the command once, and runs the `.grok` group for every action. | It rests on the Terminal UI's deduplication, as the sync hook already does (T9) |
+| Packages and hooks (Hooks) | No hooks from packages in their first release | Hooks with an opt-in | A package author is a fourth attacker, and the conditions for doing it safely need the lock file first | Teams can't share hooks through packages yet |
 
 ## Security
 
-**Threat model: a hostile cloned repository.** You clone it, trust the folder in a tool, and asink's hooks run on its files. It controls everything in the project: `.asink/`, the copies, the tools' settings, and symlinks. There's no `THREAT-MODEL.md` yet. This section and the security review behind 0.15.0 are its inputs.
+**Threat model: a hostile cloned repository.** You clone it, trust the folder in a tool, and asink's hooks run on its files. It controls everything in the project: `.asink/`, the copies, the tools' settings, and symlinks. **Hooks** add three more attackers, from their security review:
+- a hostile later commit in a project you already trust;
+- the AI in a session, mistaken or steered, against your own guard hooks;
+- a package author, once packages exist.
+
+There's no `THREAT-MODEL.md` yet. This section, the security review behind 0.15.0, and the hooks security review are its inputs.
 
 | Boundary | What crosses it | Controls |
 |---|---|---|
-| B1: repo files → asink's file changes | Paths, symlinks, file names | Every read of `.asink/`, and every write and removal, goes through `_inside`. Writes are refused out of the project or into `.git`, and a symlink chain that can't be followed is refused too. A temp file opened with `x` never follows a planted symlink. File modes are kept. **Hooks:** `.asink/hooks/` is read through `_inside` too. |
+| B1: repo files → asink's file changes | Paths, symlinks, file names | Every read of `.asink/`, and every write and removal, goes through `_inside`. Writes are refused out of the project or into `.git`, and a symlink chain that can't be followed is refused too. A temp file opened with `x` never follows a planted symlink. File modes are kept. **Hooks:** `.asink/hooks/` is read through `_inside` too, and may hold no symlinks at all. |
 | B2: repo content → tool permissions | Agent fields, rendered into copies | A closed schema, and values written as JSON strings. `YAML_UNSAFE` and `TOML_CONTROL` escape what YAML and TOML can't hold. Merge-conflict lines are refused. **0.16.0:** values come from a closed set (`can`), a pattern (`mcp`), or one-line text (`model`). No MCP definitions are ever written. |
 | B3: repo content → messages to the AI and you | Names, paths, symlink targets. **Hooks:** a script's reason or context. | `_named` quotes anything that isn't plain, and `shown` escapes every unprintable character, so a file can't add lines or terminal escape codes. **Hooks:** a script's text keeps its line breaks and tabs, loses other control characters, is cut at 10,000 characters, and ends with the hook's name. |
 | B4: network | PyPI's version list, and the installer | `asink upgrade` only, over HTTPS. The install itself runs through uv or pipx, from PyPI. |
-| B5 (Hooks): repo hook definitions → programs run by the tools | `run` lists, and the scripts in `.asink/hooks/` | asink writes entries only into the project's own settings files, so each runs only behind that tool's own gate (below). asink never runs a hook itself: only a tool's entry, through `asink hook`, does. The fingerprint makes a reviewed entry stop working when its hooks change. `asink hook --global` reads only `~/.asink/`. |
-| B6 (Hooks): a tool's input → your scripts | The tool call the AI proposes, from any project | asink passes it as JSON data, never through a shell. A global hook gets input from every project you open, hostile ones included, so a script must treat every field as text and never hand it to a shell. The README says so. |
+| B5 (Hooks): repo hook definitions → programs run by the tools | `run` lists, and the files in `.asink/hooks/` | Project entries go only into the project's own settings files, so each runs only behind that tool's own gate. asink never runs a hook itself: only a tool's entry, through `asink hook`, does. The fingerprint makes a reviewed entry stop working when a hook or a file in `.asink/hooks/` changes. The sync hook and `watch` never add an entry. `asink hook --global` reads only `~/.asink/`. |
+| B6 (Hooks): a tool's input → your scripts | The tool call the AI proposes, from any project | asink passes it as JSON on stdin only, never in an argument, an environment variable or a shell. A global hook gets input from every project you open, hostile ones included, so a script must treat every field as text. The README says so. |
+| B7 (Hooks): program lookup → what runs as `asink` or as a hook's program | PATH, and on Windows the current folder | Global entries name asink's interpreter by its absolute path, with `-I`. A hook's program is found through absolute PATH entries only, never the current folder. Project entries on Windows rely on `NoDefaultCurrentDirectoryInExePath`, and `asink check` reports a planted `asink.*`. |
+| B8 (Hooks): the tool's input → asink's choice to run hooks or stand aside | Top-level keys of the tool's JSON | Only two Grok-only marks, at the top level, with string values, make Claude Code's entry stand aside. Anything else runs the hooks. |
+| B9 (Hooks): time → asink's answer before the tool's timeout | The size of `.asink/hooks/`, the input, and the scripts | A deadline over asink's whole run, limits checked before reading, and one writer. |
 
-**Each tool's gate before a project's hooks run**, and what asink's fingerprint adds (Hooks):
+**Each tool's gate before hooks run**, and what asink's fingerprint adds (Hooks):
 
-| Tool | A project's hooks run after | Each hook reviewed? | The fingerprint adds |
-|---|---|---|---|
-| Claude Code | You accept the folder's trust dialog. `claude -p` and the SDK treat every folder as trusted. | no | nothing: a changed hook runs with no new prompt, as any hook in the file would |
-| Codex | You trust the project, then each hook's hash in `/hooks`. A changed hook is skipped until you trust it again. | yes | every change to a hook, or to a file in `.asink/hooks/`, is a changed hook to review |
-| Gemini CLI | Folder trust, only if `security.folderTrust.enabled` is on, which it isn't by default | a one-time warning for each new name and command, after which it runs | every change warns again |
-| Grok Build, Terminal UI | `/hooks-trust` or `--trust`. Headless runs wait for it too. | no | nothing |
-| Grok Build, Agents Window | A trusted workspace. Its docs contradict themselves (T15). | no | nothing |
-| Antigravity | The App's Restricted Mode, or the CLI's trust prompt at start | no | nothing |
+| Tool | A project's hooks run after | Your user (global) hooks run | Each hook reviewed? | The fingerprint adds |
+|---|---|---|---|---|
+| Claude Code | You accept the folder's trust dialog. `claude -p` and the SDK treat every folder as trusted. | in every session, unless the project's settings set `disableAllHooks`, which follows settings precedence | no | nothing: a changed hook runs with no new prompt, as any hook in the file would |
+| Codex | You trust the project, then each hook's hash in `/hooks`. A changed hook is skipped until you trust it again. | **even in untrusted projects** | yes | every change to a hook, or to a file in `.asink/hooks/`, is a changed hook to review |
+| Gemini CLI | Folder trust, only if `security.folderTrust.enabled` is on, which it isn't by default | in every session, with the project's `.env` loaded unless folder trust is on and the folder isn't trusted | a one-time warning for each new name and command, after which it runs | every change warns again |
+| Grok Build, Terminal UI | `/hooks-trust` or `--trust`. Headless runs wait for it too. | in every session | no | nothing |
+| Grok Build, Agents Window | A trusted workspace. Its docs contradict themselves (T15). | in every session | no | nothing |
+| Antigravity | The App's Restricted Mode, or the CLI's trust prompt at start | in every session | no | nothing |
 
-**asink keeps every tool behind its own gate, and adds no gate of its own** (D6). Its entries are ordinary entries in each tool's project settings, so they wait for exactly what any hook written there waits for. A gate of asink's own wouldn't stop a hostile repository, which can write a direct entry instead.
+**asink keeps every tool behind its own gate for project entries, and adds no gate of its own** (D6). Its project entries are ordinary entries in each tool's project settings, so they wait for exactly what any hook written there waits for. A gate of asink's own wouldn't stop a hostile repository, which can write a direct entry instead. Global entries run with no project gate, in Codex even in an untrusted project. That's why they must never be found through the project's folder (B7).
 
 **What a hostile repository can do with hooks:**
 - Define hooks that run its code. That's the baseline: it can write the same entries directly, and they run after the same gate.
-- Make a review in Codex's `/hooks` show only `asink hook codex before-tool <fingerprint>`, not the program behind it. That's a little worse than a direct entry, which shows its command. `asink check` lists what each hook runs, and the README says to read it before trusting asink's entries in a project you didn't write.
+- Make a review in Codex's `/hooks` show only `asink hook codex before-tool <fingerprint>`, not the program behind it, unless T12 shows a `statusMessage` works there. `asink check` lists what each hook runs, and the README says to read it before trusting asink's entries in a project you didn't write.
+- Steer what your global hooks get, through the AI, and the environment they run in, through Gemini CLI's `.env` or Claude Code's settings `env`.
+- Switch your global hooks off in Claude Code, with `disableAllHooks`.
+- Change what a hook does through files it reaches outside `.asink/hooks/`, which the fingerprint doesn't cover.
 
 **What it can't do with hooks:**
 - Run anything through `asink sync`, `check`, `init` or `watch`, which never run a hook.
-- Reach your global hooks, or put a hook into them.
-- Change a script after Codex's review, or Gemini CLI's warning, without the entry's command changing too.
+- Install a hook through the sync hook you trusted.
+- Change a hook or a file in `.asink/hooks/` after Codex's review, or Gemini CLI's warning, without the entry's command changing too.
+- Change your global hooks' definitions, or add one.
+- Stand in for asink in a global entry, or for a hook's program, through its own folder.
+- Run your project's hooks inside a clone nested in it: asink takes the outermost match.
+- Make the tool kill asink with a large file, which would open three tools' gates.
 
-**A hook isn't a boundary against the AI in the same session.** The AI can edit `.asink/` and the tools' settings files, unless your gates stop it, and phase 1's edit gates can't see the path. Each tool's own permission rules are the place for that.
+So global hooks guard your own sessions against mistakes, not against the project you're in. The README says so.
+
+**A hook isn't a boundary against the AI in the same session.** The AI can edit `.asink/` and the tools' settings files, unless your gates stop it, and phase 1's edit gates can't see the path. In Codex, `write_stdin` feeds a shell an earlier gated command started, without running `PreToolUse` again. Codex's own docs call hooks "a useful guardrail, not a complete enforcement boundary". Each tool's own permission rules are the place for a boundary.
+
+**Accepted risks (Hooks),** for a `THREAT-MODEL.md`:
+- A gate in Codex, Antigravity, or Gemini CLI on Windows lets the call through if asink can't start (D3).
+- Codex's review is blind to what changed, unless `statusMessage` works.
+- A hook isn't a boundary against the AI.
+- Global hooks don't protect against a hostile project.
+- Project entries on Windows depend on `NoDefaultCurrentDirectoryInExePath` in tools that use cmd.exe.
+- The fingerprint covers the hooks and `.asink/hooks/` only.
 
 - **Authentication and authorization:** none. asink is a local program with your permissions.
-- **Secrets:** asink handles none, and never writes an `env` or `headers` value. **Hooks:** scripts inherit the tool's environment, as any hook does. asink adds nothing to it.
+- **Secrets:** asink handles none, and never writes an `env` or `headers` value. **Hooks:** scripts inherit the tool's environment, as any hook does. asink adds only `PYTHONDONTWRITEBYTECODE=1`.
 - **Data:** at rest, plain files in your repository. In transit, only PyPI.
 
 **What a hostile repository can still do:**
@@ -653,13 +782,19 @@ Not mapped yet, and later at the earliest: answers that rewrite a tool's input, 
 - A `readonly` agent gets an unrestricted Codex copy.
 - A `readonly` agent's Antigravity copy can use every MCP server you've set up (the 0.15.0 README says so).
 
+**A gap in 0.15.0 that hooks phase 1 closes:** on Windows, 0.15.0's global sync entries run a bare `asink`. In Codex they run even in an untrusted project, where cmd.exe can find a planted `asink.cmd` first. Global entries move to an absolute interpreter path (B7).
+
 ## Observability
 
 asink is a command-line program. It has no logs, metrics, traces or telemetry, by design. What you can see:
 - **stdout:** one line per change (`wrote`, `updated`, `removed`). Nothing when all is in sync.
 - **stderr:** `asink: <message>` and exit 1, outside hook mode.
-- **Hook mode:** JSON for the AI and you. Who sees it depends on each tool; the README lists it per tool.
-- **`asink check`:** one line per file, and exit 1 on any problem. In CI, that's the alert. **Hooks:** a line per hook, saying what it runs, and the fingerprint.
+- **Hook mode:** JSON for the AI and you. Who sees it depends on each tool; the README lists it per tool. **Hooks:** the sync hook also says when a hook has no entry yet.
+- **`asink check`:** one line per file, and exit 1 on any problem. In CI, that's the alert. **Hooks:**
+  - a line per hook, with what it runs as a JSON list;
+  - a `note` line where a gate fails open if asink can't run;
+  - the fingerprint;
+  - errors for missing or stale entries and for planted files.
 - **Hooks:** a blocked call's reason names the hook. A hook that fails where nothing can be blocked is reported like a sync problem. A run that blocks nothing leaves no trace, and asink keeps no log of hook runs: each tool's own hook log or transcript is where to look.
 
 The gap: an error in a hook reaches only those the tool shows hook output to. A broken `agents.toml` can wait unseen until a session start, or until CI runs `asink check`.
@@ -667,14 +802,14 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 ## Risks and bottlenecks
 
 - **First thing to break: asink's per-tool tables drift from the tools themselves.** The tables are paths, formats, hook events and matchers, reply shapes, tool names and, in 0.16.0, what each tool can enforce. Five tools ship often. Tests found tool names that changed between releases, and an Antigravity behaviour its docs contradict (its `tools` list doesn't withhold MCP).
-  - **Hooks** add the most surface yet: four events, three matchers, input keys and four answer shapes, in six forms.
+  - **Hooks** add the most surface yet: four events, three matchers, input keys, four answer shapes and a maximum timeout, in six forms.
   - Mitigation: re-run the tool checks (now T9 to T15 too) on each asink release, and pin every table row with a test.
 - **First to slow down under load:** `plan()`, which reads every file in all six copy folders on every hook run. At tens of agents that's milliseconds. It grows with the number of files in those folders, yours included.
 - **Hooks: the first cost you'd notice is time on every gated tool call.** asink takes about 60 ms before your script starts, and hooks for one event run one after another.
 - **Single points of failure:**
   - `agents.toml`: it's in git, and a failed sync changes nothing.
   - **0.16.0:** the limits table. One wrong "can enforce" entry would write a weaker copy into every project that upgrades.
-  - **Hooks:** asink itself, for gates in Codex, Gemini CLI and Antigravity. If it can't start there (not installed, a broken install), the call goes ahead, and the tool reports a failed hook (D3). Codex's `onFailure`, on its `main` branch but not released, would close this for Codex.
+  - **Hooks:** asink itself, for gates in Codex, Antigravity, and Gemini CLI on Windows. If it can't start there (not installed, a broken install), the call goes ahead (D3). Codex's `onFailure`, on its `main` branch but not released, would close this for Codex.
   - PyPI, for `upgrade` only.
 - **Hooks running at the same time.** The Terminal UI reads two hook files, and tools fire hooks in parallel.
   - Handled: each file is written whole, removals tolerate a file already gone, and a file that vanishes while being read is taken as gone.
@@ -683,9 +818,15 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 - **Mixed asink versions in a team.** They fail safe: an older asink errors on a field it doesn't know.
   - A 0.15.0 asink still writes a Codex copy for a `readonly` agent with no `tools` list, which 0.16.0 refuses. Both agree once the `tools` list is added.
   - **Hooks:** an asink without `asink hook` fails every hook entry with exit 2, from its argument parser. A gate then blocks every call it matches, which is safe. A turn-end entry keeps the AI working until the tool's own limit (5 to 10 turns), and in Antigravity, exit 2 lets everything through. The README's hooks section starts with the version it needs.
-- **Hooks: a change mid-session blocks gates until the tool reloads its hooks.** Claude Code and the Agents Window reload on their own. The Terminal UI reloads with `r` in `/hooks`. Codex, Gemini CLI and Antigravity are checked in T11 to T14. The error says what to do.
-- **Hooks: anything else that changes in `.asink/hooks/` changes the fingerprint,** such as a build output. Then gates block until a sync. Keep only scripts there.
-- **Hooks on Windows.** `run` must name a program every machine on the team has: there's often no `python3`. A `.cmd` program needs care with no shell. Untested ([Open questions](#open-questions)).
+- **Hooks: a change mid-session blocks gates until the tool reloads its hooks.** Claude Code and the Agents Window reload on their own. The Terminal UI reloads with `r` in `/hooks`. Codex, Gemini CLI and Antigravity are checked in T12 to T14. The error says what to do.
+- **Hooks: anything else in `.asink/hooks/` changes the fingerprint,** dot-files included. Compiled Python there is refused. Running a hook's helper by hand without `python -B` leaves a `__pycache__` that blocks gates until it's deleted. Keep only scripts there.
+- **Hooks: unknown maximum timeouts.** 600 seconds is assumed for every tool until T11 to T14 measure it.
+- **Hooks on Windows:**
+  - Project entries rely on `NoDefaultCurrentDirectoryInExePath` in Codex and Antigravity.
+  - asink installed under a path with a space can't be written into global entries.
+  - `run` must name a program every machine on the team has: there's often no `python3`.
+  - A `.cmd` program needs care with no shell.
+  - Mostly untested ([Open questions](#open-questions)).
 - **0.16.0, Gemini CLI's underscore limit** rests on reading its code, not a run. Google refused the account the check needed.
 - **0.16.0, Grok Build's cloud Agents Window view is untested.** A cloud agent could load the committed `.cursor/agents` copies. The same harness refused the same way on the two surfaces tested, so a leak is unlikely, but it isn't shown. **Hooks:** cloud agents defer `sessionStart` and MCP hooks, which phase 1 doesn't claim for that view.
 - **0.16.0, Gemini CLI users moving to Antigravity** lose `can` agents. Antigravity takes none until it honours `tools` for MCP.
@@ -702,24 +843,25 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 | Q3 | Rename asink's own `tools` field, since every tool uses `tools` for a tool allowlist? | A later breaking release | The schema. Hooks use the same field. |
 | D1 | MCP server definitions, if ever wanted | Not planned | They'd be only in `~/.asink/agents.toml`, only for tools that can take them, and only after confirming each tool's `${VAR}` expansion in agent files |
 | R6 | A `skills` list per agent | Parked | One more list field, like `mcp`. Nothing in the schema blocks it. |
-| | A `THREAT-MODEL.md` | `security-engineer`, when wanted | The Security section. Hooks add B5 and B6. |
+| | A `THREAT-MODEL.md` | `security-engineer`, before hooks ship | The Security section. Hooks add B5 to B9 and the accepted risks above. |
 | Hooks D1 | Where hooks are written: `[hooks.<name>]` in `agents.toml` (recommended), or `.asink/hooks.toml` | The owner, before phase 1 | The schema, and the README |
-| Hooks D2 | Who keeps asink's entries current: `asink sync` (recommended), or `asink init` only | The owner, before phase 1 | Whether sync writes settings files |
-| Hooks D3 | Gates in Codex, Gemini CLI and Antigravity, which let a call through when asink can't start: allow (recommended), or refuse | The owner, before phase 1 | Whether three tools take `before-tool` hooks |
+| Hooks D2 | Who keeps asink's entries current: `asink sync` (recommended, adding only when run by hand), or `asink init` only | The owner, before phase 1 | Whether sync writes settings files |
+| Hooks D3 | Gates in Codex, Antigravity, and Gemini CLI on Windows, which let a call through when asink can't start: allow (recommended, with the deadline and `check`'s notes), or refuse | The owner, before phase 1 | Whether those tools take `before-tool` hooks |
 | Hooks D4 | Hooks for one agent: later (recommended), or Claude Code and Grok's TUI in phase 1 | The owner, before phase 1 | The schema |
 | Hooks D5 | Turn-end repeats: once in a row (recommended), or each tool's limit | The owner, before phase 1 | One rule in the runner, and whether T12 and T13 must find Codex's and Gemini CLI's limits |
 | Hooks D6 | The review that sees only `asink hook`: a fingerprint in the command (recommended), or asink's own trust list | The owner, before phase 1 | The command, and whether asink keeps state in `~/.asink/` |
 | Hooks D7 | `run` as a list (recommended), or a string split into words | The owner, before phase 1 | The schema |
-| T9 | Does Grok Build run each hook once in both forms, and what in Claude Code's entry's input marks Grok Build? | Before phase 1 | How Claude Code's entry stands aside |
-| T10 | Do Grok Build's entries match shell, edit and MCP calls, block with the reason, leave `{}` neutral under `failClosed`, and keep a `timeout` over 5 s, in both forms? | Before phase 1 | Grok Build's rows in the hook table |
-| T11 | Claude Code: the four events, `onFailure`, subagents' calls, and reloading a changed entry | Before phase 1 | Claude Code's rows |
-| T12 | Codex: the four events, re-review of a changed entry, exit 2 with no stderr, and subagents' calls | Before phase 1 | Codex's rows |
-| T13 | Gemini CLI: the four events, subagents' calls (undocumented), timeouts in ms, and the warning on a changed command | Before phase 1, with an account Gemini CLI serves | Gemini CLI's rows. If subagents' calls skip `BeforeTool`, gates there become an error. |
-| T14 | Antigravity: the four events, deny at exit 0, and whether `Stop` fires for subagents | Before phase 1 | Antigravity's rows |
+| T9 | Does Grok Build run each hook once in both forms, and does Claude Code's entry's input carry a top-level `cursor_version` or camelCase `hookEventName` string there? Does a broken pipe on stdin count as a failure? | Before phase 1 | How Claude Code's entry stands aside |
+| T10 | Do Grok Build's entries match shell, edit and MCP calls (and not a near miss), block with the reason, leave `{}` neutral under `failClosed`, and keep a `timeout` over 5 s, in both forms? A broken pipe; an older version and `failClosed`; the maximum timeout. | Before phase 1 | Grok Build's rows in the hook table |
+| T11 | Claude Code: the four events, `onFailure`, subagents' calls, and reloading a changed entry. The hook's working folder after a `cd` into a nested repository; no Grok mark in its input (re-run on each release); a version before 2.1.295 and `onFailure`; settings `env` reaching hooks; `disableAllHooks`; the maximum timeout. | Before phase 1 | Claude Code's rows |
+| T12 | Codex: the four events, re-review of a changed entry, exit 2 with no stderr, and subagents' calls. Trust per project or per hash; `statusMessage` in `/hooks`; an older version and `onFailure`; the maximum timeout. On Windows: a planted `asink.cmd`, trusted and untrusted; `commandWindows` with `NoDefaultCurrentDirectoryInExePath`; a forward-slash interpreter path. | Before phase 1 | Codex's rows |
+| T13 | Gemini CLI: the four events, subagents' calls (undocumented), timeouts in ms, and the warning on a changed command. Blocked with no asink (exit 127); goes ahead on a crash (exit 1); the maximum timeout; `PYTHONPATH` from a project `.env`. | Before phase 1, with an account Gemini CLI serves | Gemini CLI's rows. If subagents' calls skip `BeforeTool`, gates there become an error. |
+| T14 | Antigravity: the four events, deny at exit 0, and whether `Stop` fires for subagents. The hook process's working folder; the maximum timeout; a broken pipe; on Windows, a planted `asink.cmd`. | Before phase 1 | Antigravity's rows. If its hooks don't run in the workspace, its hooks become an error. |
 | T15 | Does the Agents Window run a project's `.cursor/hooks.json` before the workspace is trusted? | Before phase 1 | The Agents Window's row in the gates table, and the README |
-| Codex `onFailure` | When a Codex release documents `onFailure: "block"` for project hooks | On each asink release | Codex gates fail closed even when asink can't start |
-| Packages | Can a package bring hooks? Recommended: never, or only by an explicit setting in your own `agents.toml`, with the package's scripts in the fingerprint | With the packages design | Whether code from another repository can run through asink |
-| Windows | Running `run` lists on Windows: `.cmd` programs, and how each tool starts `asink hook` there | Before hooks ship, if a Windows machine is available | The README's hook section |
+| Codex `onFailure` | When a Codex release documents `onFailure: "block"` for project hooks, and T12 shows older versions ignore it | On each asink release | Codex gates fail closed even when asink can't start |
+| Packages | Packages bring **no hooks in their first release** (the hooks security review's recommendation). Later, only with: an opt-in by package and hook name in your own `agents.toml`; the lock file pinning each package's hooks and files by hash, inside the fingerprint; no automatic fetch or update; no `--global` hooks from a package; and the README saying a package hook runs as the project's own code. | With the packages design | Whether code from another repository can run through asink |
+| Module size | Hooks phase 1 brings `cli.py` to about 990 lines, the point this document set to revisit one module. Packages will pass it. Split the hooks parts into `src/asink/hooks.py` before packages? | The owner, with `tech-lead`, before packages | CONTRIBUTING.md's "all code is in cli.py" |
+| Windows | Running `run` lists on Windows: `.cmd` programs, and how each tool starts `asink hook` there. A quoting for an interpreter path with a space that every tool's shell reads the same way. | Before hooks ship, if a Windows machine is available | The README's hook section, and whether a path with a space can be allowed |
 
 ## Drift
 
@@ -728,9 +870,13 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
   - `FIELDS` has four keys.
   - `READONLY` still writes Antigravity's `tools: [read_file]`, and Codex gets an unrestricted copy.
   - The quick start and `STARTER` show a `readonly` reviewer.
-- **Until hooks are built:** there's no `asink hook`, no `[hooks]` section, and only `init` writes settings files.
+- **Until hooks are built:**
+  - There's no `asink hook`, and no `[hooks]` section.
+  - Only `init` writes settings files.
+  - Global sync entries run a bare `asink`.
+  - Agents files have no size limit.
 - **Checked against the code at `bf899ec`:** the copy paths, the hook files, events and matchers, the reply shapes, the `readonly` mapping, the exit codes and the messages quoted here. No other drift was found.
-- **0.15.0 was released from `df419a8`, not `bf899ec`** (found on 2026-12-21, while designing hooks). The release adds 33 lines (668, against 635). None of it changes a contract above, but this document doesn't describe it yet:
+- **0.15.0 is merged on main at `df419a8`, not `bf899ec`** (found on 2026-12-21, while designing hooks). It isn't tagged yet, and will be tagged from `df419a8`. The commits after `bf899ec` add 33 lines (668, against 635). None of it changes a contract above, but this document doesn't describe it yet:
   - `find_root` takes a `.git` or `.asink/` for the project only if you own it (`_yours`).
   - Paths in your home folder are shown from `~/` in every message, the system's errors included (`_from_home`, `_message`).
   - `init` refuses a settings number it would write back as `NaN` or `Infinity` (`_number`).

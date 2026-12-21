@@ -1,49 +1,64 @@
 @startuml
-title Hooks (designed, not built): a before-tool hook, with its error branches
+title Hooks (designed, not built; revision 2): a before-tool hook, with its error branches
 
 participant "Coding tool" as tool
 participant "asink hook\n(Hook runner)" as runner
+participant "Deadline timer\n(one writer)" as timer
 participant "Source reader" as reader
 participant "Hook fingerprint" as fp
 participant "Hook table" as table
+participant "Program resolver" as resolver
 participant "Your script\n(.asink/hooks/...)" as script
 
-tool -> runner : asink hook <tool> before-tool <fingerprint>\n(the tool's JSON on stdin)
+tool -> runner : project: asink hook <tool> before-tool h<64 hex>\nglobal: <python> -I -m asink hook ~-~-global <tool> before-tool h<64 hex>\n(the tool's JSON on stdin)
 
-alt asink can't start, or the tool stops it at the entry's timeout
+alt asink can't start, or Python takes past the entry's margin to start
   runner --> tool : no answer
   note right of tool
-    Claude Code (onFailure: block) and Grok Build
-    (failClosed) block the call. Codex, Gemini CLI and
-    Antigravity let it through and report a failed hook.
+    Blocked: Claude Code (onFailure), Grok Build (failClosed),
+    Gemini CLI on macOS and Linux (exit 127 or 126 with text).
+    Goes ahead: Codex (with a notice), Antigravity (silently),
+    Gemini CLI on Windows.
   end note
 else asink runs
-  runner -> runner : read stdin: one JSON object,\nwithin a size limit
-  alt Claude Code's entry, and the input marks Grok Build\n(cursor_version, workspace_roots, workspaceRoot,\nor a camelCase hookEventName)
+  runner -> timer : start: 3 s for asink's own work
+  runner -> runner : read stdin to the end, keeping at most 16 MiB
+  alt Claude Code's entry, and a top-level cursor_version or\ncamelCase hookEventName string (Grok-only marks)
     runner --> tool : {} and exit 0: Grok Build's own entries run the hooks
   else
-    runner -> reader : from where the tool ran it, upward: the nearest .asink/\nwhose [hooks] and .asink/hooks/ give the command's fingerprint
-    runner -> fp : every hook, and every file in .asink/hooks/
-    runner -> table : place the tool name in an action;\nfind the shell command
-    alt agents.toml isn't valid TOML, the fingerprint differs from the command's,\nthe input can't be read, or the tool name is in no action
+    runner -> reader : folders above with .asink/, yours, below home;\nagents file at most 1 MiB; only the [hooks] sections
+    runner -> fp : from the outermost in: check .asink/hooks/ with stat\n(16 MiB, 1,000 entries, no symlinks, no compiled Python),\nthen hash raw bytes
+    runner -> table : place the tool name in an action;\nread the shell command as a non-empty string
+    alt TOML invalid, a hook invalid, no folder matches, a limit or refusal,\ninput unreadable, a key missing or of the wrong type, or a tool name in no action
       runner --> tool : block, with what went wrong and the fix\n(exit 2 and the tool's deny; exit 0 in Antigravity)
     else no hook matches this tool, event and action
       runner --> tool : {} and exit 0: the tool's own rules decide
     else hooks match
+      runner -> timer : extend by the matching hooks' timeouts
       loop each matching hook, in the file's order
-        runner -> script : run, with no shell, in the folder that holds .asink/;\nstdin: the one JSON shape; stdout and stderr to temporary files
-        alt it crashes, exits other than 0 or 2, runs past its timeout,\nor answers what asink can't read
-          script --> runner : failure
-          runner --> tool : block, naming the hook and the failure
-        else {"block": reason}, or exit 2 with the reason on stderr
-          script --> runner : block
-          runner --> tool : block with the reason, in the tool's format.\nThe hooks after it don't run.
-        else nothing, or {}
-          script --> runner : nothing to say
+        runner -> resolver : run[0]: absolute PATH entries only, never the current folder
+        alt not found
+          runner --> tool : block: program not found
+        else found
+          runner -> script : start the absolute path with run's items, no shell, its own process group,\nin the folder that holds .asink/; stdin, stdout, stderr through temporary files
+          alt crash, an exit other than 0 or 2, past its timeout, or an answer\noutside the contract ({"block": null}, two objects, a BOM, over 1 MiB...)
+            script --> runner : failure
+            runner -> script : stop the whole process group
+            runner --> tool : block, naming the hook and the failure
+          else {"block": non-empty string}, or exit 2 with a non-empty stderr
+            script --> runner : block
+            runner --> tool : block with the reason, in the tool's format.\nThe hooks after it don't run.
+          else nothing, or {}
+            script --> runner : nothing to say
+          end
         end
       end
       runner --> tool : {} and exit 0, if no hook blocked.\nasink never answers allow, so the tool's prompts stay.
     end
+  end
+  alt the deadline fires first
+    timer -> script : stop the whole process group
+    timer --> tool : the event's failure answer (block), at least 7 s\nbefore the entry's timeout; the main path prints nothing more
   end
 end
 @enduml

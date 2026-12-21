@@ -51,7 +51,8 @@ class Copy {
 
 class "HookFile\n(per tool)" as HookFile {
   sync entries : session start, after an edit
-  sync command : asink sync [~-~-global] ~-~-hook <event>
+  sync command : asink sync ~-~-hook <event>
+  global sync command (Hooks) : <python> -I -m asink sync ~-~-global ~-~-hook <event>
 }
 
 enum "Word (0.16.0)" as Word {
@@ -75,7 +76,7 @@ class "Hook (Hooks)" as Hook #DDEEFF {
   event : Event, required
   {field} actions : list of Action (before-tool, after-tool only)
   run : list of text: the program, then its arguments
-  timeout : 1 to 600 seconds, default 30
+  timeout : 1 to 590 seconds, default 30
   {field} tools : list of Tool (empty: every tool in config.toml)
 }
 
@@ -94,20 +95,25 @@ enum "Action (Hooks)" as Action #DDEEFF {
 
 class "HookScripts (Hooks)\n.asink/hooks/" as Scripts #DDEEFF {
   the files a hook runs; committed
+  at most 16 MiB and 1,000 files and folders
+  no symlinks, no __pycache__ or .pyc
+  names in printable ASCII, no backslash
+  .gitattributes: .asink/hooks/** -text
 }
 
 class "HookFingerprint (Hooks)" as Fingerprint #DDEEFF {
-  first 32 hex of sha256
-  over every hook, defaults filled in,
-  and every file in .asink/hooks/, read with LF line endings,
-  {field} leaving out dot names and __pycache__
+  h + all 64 hex of sha256 over canonical JSON:
+  every hook, in order, defaults filled in,
+  and [path, sha256 of raw bytes] for every file in .asink/hooks/,
+  dot-files included; only .DS_Store, Thumbs.db, *.swp, *~ left out
 }
 
 class "HookEntry (Hooks)" as HookEntry #DDEEFF {
   event : the tool's own name for the Event
   matcher : the tool's names for the Actions used
-  command : asink hook [~-~-global] <tool> <event> <fingerprint>
-  {field} timeout : sum of its hooks' timeouts + 5 s (ms in Gemini CLI)
+  command (project) : asink hook <tool> <event> <fingerprint>
+  command (global) : <python> -I -m asink hook ~-~-global <tool> <event> <fingerprint>
+  {field} timeout : sum of its hooks' timeouts + 10 s, at most the tool's maximum (600 s assumed)
   onFailure / failClosed : on before-tool, where the tool has it
 }
 
@@ -141,5 +147,7 @@ note bottom of HookEntry
   Blue: hooks, designed, not built.
   The two Grok Build files carry the same command,
   so the Terminal UI, which reads both, runs it once.
+  The sync hook and watch only update and remove entries;
+  asink sync or init, run by hand, add them.
 end note
 @enduml
