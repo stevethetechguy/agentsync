@@ -13,7 +13,6 @@ import subprocess
 import sys
 import time
 import tomllib
-import unicodedata
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -367,10 +366,10 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
     changes |= writes | dict.fromkeys(stale)
     for rel in changes:
         _inside(root, rel)
-    # Names that differ only in case, such as Reviewer.md and reviewer.md, or Weiß.md and weiss.md,
-    # are one file on macOS, and the first two on Windows, so they count as the same everywhere.
-    folded = {_folded(rel) for rel in wanted}
-    theirs = [rel for rel, text in current.items() if _folded(rel) in folded and not generated(text)]
+    # Names that differ only in case, such as Reviewer.md and reviewer.md, or Weiß.md and weiss.md, are one
+    # file on macOS, which folds case as Unicode does, and the first two on Windows, so they count as one everywhere.
+    folded = {rel.casefold() for rel in wanted}
+    theirs = [rel for rel, text in current.items() if rel.casefold() in folded and not generated(text)]
     if theirs:  # such as your own agent with the same name, or a copy whose header was lost
         one = len(theirs) == 1
         raise ValueError(
@@ -390,12 +389,6 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
 def _copy_folders(root: Path) -> tuple[str, ...]:
     """Where each tool reads its agents."""
     return (*(_at(root, folder) for folder in MARKDOWN_FOLDERS.values()), CODEX_FOLDER)
-
-
-def _folded(name: str) -> str:
-    """name as macOS compares file names: with Unicode's case folding, so ß is ss and ﬁ is fi, and
-    with é, one character, the same as e and an accent, two."""
-    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
 
 
 def sync(root: Path) -> list[str]:
