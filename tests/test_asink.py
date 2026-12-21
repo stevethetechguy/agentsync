@@ -997,6 +997,12 @@ def home(tmp_path, monkeypatch):
     return home
 
 
+def test_a_windows_path_in_a_global_message_is_left_as_it_is(home):
+    # Paths in your home folder are shown from ~/, but a whole Windows path, as in an OSError, already says where it is.
+    message = r"[Errno 13] Permission denied: 'C:\\Users\\sam\\.claude\\settings.json', for .claude/settings.json"
+    assert cli.shown(message, home) == message.replace("for .claude", "for ~/.claude")
+
+
 def test_global_agents_go_to_the_tool_folders_in_your_home(home, tmp_path, monkeypatch):
     project = make_project(tmp_path / "project", QA)
     monkeypatch.chdir(project)

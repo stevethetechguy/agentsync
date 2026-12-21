@@ -282,7 +282,7 @@ def shown(text: str, root: Path) -> str:
     your terminal escape codes. Paths in your home folder are written from ~/, so neither you
     nor the AI takes ~/.asink/agents.toml for a project's .asink/agents.toml."""
     text = "".join(char if char.isprintable() else ascii(char)[1:-1] for char in text)
-    return re.sub(r"(?<![\w/~])\.(?=[a-z])", "~/.", text) if is_home(root) else text
+    return re.sub(r"(?<![\w/\\~])\.(?=[a-z])", "~/.", text) if is_home(root) else text  # not in C:\Users\sam\.claude
 
 
 def read_agents(root: Path, local: bool = False) -> list[Agent]:
