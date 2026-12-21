@@ -1042,6 +1042,26 @@ def test_antigravity_hooks_reply_in_its_format(tmp_path, monkeypatch, capsys):
     assert "unknown field 'readOnly'" in step["systemMessage"]["systemMessage"]  # for the AI, which can fix it
 
 
+def antigravity_gives(monkeypatch, **fields):
+    """What Antigravity passes a hook on stdin: https://antigravity.google/docs/hooks.md"""
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"cwd": "/project", **fields})))
+
+
+def test_antigravity_hooks_add_a_problem_to_the_edits_output(tmp_path, monkeypatch, capsys):
+    # After an edit, Antigravity's AI reads only the tool's output, which a hook can replace.
+    root = make_project(tmp_path, QA.replace("readonly", "readOnly"))
+    antigravity_gives(monkeypatch, hookEventName="PostToolUse", toolCall={"name": "edit_file"}, result="Edited .asink/agents.toml.")
+    reply = json.loads(run_hook(root, monkeypatch, capsys, "antigravity").out)
+    assert reply == {"overwriteResult": "Edited .asink/agents.toml.\n\nasink couldn't update the agent copies: "
+                                        ".asink/agents.toml: [agents.demo-qa]: unknown field 'readOnly'. The fields are description, readonly, tools, instructions."}
+    # An older Antigravity, which doesn't pass the output, keeps it: the next session reports the problem.
+    antigravity_gives(monkeypatch, hookEventName="PostToolUse", toolCall={"name": "edit_file"})
+    assert "injectSteps" in json.loads(run_hook(root, monkeypatch, capsys, "antigravity").out)
+    antigravity_gives(monkeypatch, hookEventName="PostToolUse", result="Edited.")
+    make_project(tmp_path, QA)
+    assert run_hook(root, monkeypatch, capsys, "antigravity") == ("", "")  # all well: the output stays as it is
+
+
 def test_hook_tells_the_ai_about_a_copy_edited_by_hand(tmp_path, monkeypatch, capsys):
     root = make_project(tmp_path, BUILDER)
     sync(root)

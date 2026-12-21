@@ -538,8 +538,16 @@ def _without_asink(entry: dict, event: str) -> dict | None:
 def hook_reply(event: str, error: Exception) -> str:
     """What asink sync --hook prints when it can't sync: the problem, for the AI, which can fix
     it, and for you. The hook still succeeds, so nothing is blocked."""
-    if event == "antigravity":  # Antigravity reads only its injectSteps, and only when a session starts
-        return json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": f"asink couldn't update the agent copies: {error}"}}]})
+    if event == "antigravity":  # each Antigravity hook runs --hook antigravity, and is told its event on stdin
+        try:
+            given = {} if sys.stdin.isatty() else json.load(sys.stdin)
+        except (OSError, ValueError):  # no input, or not JSON
+            given = {}
+        message = f"asink couldn't update the agent copies: {error}"
+        if isinstance(given, dict) and given.get("hookEventName") == "PostToolUse" and isinstance(given.get("result"), str):
+            # After an edit, its AI reads only the tool's output, which a hook can replace: so the output, then the problem.
+            return json.dumps({"overwriteResult": f"{given['result']}\n\n{message}" if given["result"] else message})
+        return json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": message}}]})  # read when a session starts
     reply = {
         "systemMessage": f"asink: {error}",
         "hookSpecificOutput": {"hookEventName": event, "additionalContext": f"asink couldn't update the agent copies: {error}"},
