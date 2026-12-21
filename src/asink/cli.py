@@ -103,6 +103,8 @@ NAME = re.compile(r"[a-z0-9][a-z0-9-]*")  # the whole name, with fullmatch: $ wo
 # A name YAML reads as text without quotes: not one that starts with a digit, as 123 or 2024-01-01 do,
 # or a word YAML 1.1 or 1.2 reads as true, false or null.
 PLAIN_NAME = re.compile(r"(?!(?:y|n|yes|no|on|off|true|false|null)\Z)[a-z][a-z0-9-]*")
+# Names Windows keeps for devices, with an extension after them too, so con.md is the console there, not a file.
+WINDOWS_DEVICE = re.compile(r"con|prn|aux|nul|com[0-9]|lpt[0-9]")
 TOML_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 # What JSON leaves as it is but YAML can't hold: DEL, C1 controls, U+FFFE and U+FFFF, and a BOM past
 # a file's start. NEL, U+2028 and U+2029 too, which YAML reads as line breaks.
@@ -149,7 +151,7 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list
         where = f"{filename}: [agents.{_named(name)}]"
         if not NAME.fullmatch(name):
             raise ValueError(f"{where}: a name is lowercase letters, digits and hyphens")
-        if re.fullmatch(r"con|prn|aux|nul|com[0-9]|lpt[0-9]", name):  # with .md after it too
+        if WINDOWS_DEVICE.fullmatch(name):
             raise ValueError(f"{where}: Windows keeps that name for a device, so its copies can't be files there")
         if not isinstance(fields, dict):
             raise ValueError(f"{where}: must be a section, with fields on the lines below it")
