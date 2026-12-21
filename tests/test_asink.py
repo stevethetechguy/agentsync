@@ -1128,7 +1128,7 @@ def test_global_hooks_sync_your_home_from_any_project_with_asinks_python(home):
     ("/home/o'brien/.local/bin/python", ".gemini/settings.json", False, """'/home/o'"'"'brien/.local/bin/python'"""),
     ("/home/josé/.local/bin/python", ".agents/hooks.json", False, "'/home/josé/.local/bin/python'"),
     ("/home/sam/$HOME `id` *.py", ".cursor/hooks.json", False, "'/home/sam/$HOME `id` *.py'"),
-    # Windows: Codex and Antigravity use cmd.exe, which takes / for a switch, so \, and quotes where needed
+    # Windows: Codex and Antigravity use cmd.exe, so \, Windows' own, and quotes where needed
     (r"C:\Users\sam\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe", ".codex/hooks.json", True, r"C:\Users\sam\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe"),
     ("C:/Users/sam/python.exe", ".agents/hooks.json", True, r"C:\Users\sam\python.exe"),
     (r"C:\Users\José\python.exe", ".codex/hooks.json", True, r"C:\Users\José\python.exe"),
@@ -1152,7 +1152,7 @@ def test_asinks_python_is_one_word_in_the_shell_each_tool_runs_hooks_through(mon
     # runs through PowerShell, so the path with \, which both run
     (r"C:\Users\sam\uv\Scripts\python.exe", ".grok/hooks/asink.json", r"C:\Users\sam\uv\Scripts\python.exe"),
     ("C:/Users/José/uv/Scripts/python.exe", ".cursor/hooks.json", r"C:\Users\José\uv\Scripts\python.exe"),
-    # and ~/.claude/settings.json, which Claude Code runs through Git Bash, so the path with /, which cmd.exe can't run
+    # and ~/.claude/settings.json, which Claude Code runs through Git Bash, so the path with /, which cmd.exe runs too
     (r"C:\Users\sam\uv\Scripts\python.exe", ".claude/settings.json", "C:/Users/sam/uv/Scripts/python.exe"),
     # but not the others
     (r"C:\Users\Sam Lee\python.exe", ".codex/hooks.json", r'"C:\Users\Sam Lee\python.exe"'),
@@ -1172,7 +1172,7 @@ def test_with_grok_shell_cmd_a_path_that_needs_quotes_stops_init_global(home, mo
         cli._shell_word(r"C:\Users\Sam Lee\python.exe", setting, windows=True)
     assert str(raised.value) == (
         f"with GROK_SHELL set to cmd, Grok Build runs the hooks in {setting} through cmd.exe, which can't run a path that needs quotes, "
-        f"as {json.dumps(r'C:\Users\Sam Lee\python.exe')} does, since Grok Build escapes them, and which would look for asink in the project's folder first. "
+        f"as {cli._named(cli._from_home(Path(r'C:\Users\Sam Lee\python.exe')))} does, since Grok Build escapes them, and which would look for asink in the project's folder first. "
         "Install asink where its path has no spaces or symbols, or set GROK_SHELL to powershell, then run asink init --global."
     )
     monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
@@ -1253,8 +1253,8 @@ def test_init_global_replaces_the_hooks_an_earlier_asink_added(home, monkeypatch
     capsys.readouterr()
     assert cli.main(["check", "--global"]) == 1
     assert capsys.readouterr().out.splitlines()[-1] == (
-        f'error  asink\'s hooks in {files} run a Python other than this asink\'s, "/opt/python 3.14/bin/python3", such as one asink was '
-        "installed on before. Run asink init --global to name this one."
+        f"error  asink's hooks in {files} run a Python other than this asink's, {cli._named(cli._from_home(Path(cli._python())))}, such as one "
+        "asink was installed on before. Run asink init --global to name this one."
     )
     init(home, list(cli.TOOLS))
     moved = asinks()
@@ -1449,7 +1449,9 @@ def assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run, 
     planted.unlink()
     commands = hook_commands(home)
     for setting in cli.HOOK_FILES:
-        [command] = commands[f"{cli._at(home, setting)} {next(iter(cli.HOOK_FILES[setting]))}"]
+        # after an edit: as a session starts, the hook would rightly say asink's hooks are out of date where it runs asink
+        # by name, as PowerShell and Git Bash do for a path that needs quotes, since that's the tests' asink, on PATH
+        [command] = commands[f"{cli._at(home, setting)} {list(cli.HOOK_FILES[setting])[-1]}"]
         if command.startswith(cli.HOOK_COMMAND):  # asink by name, which reads PYTHONPATH, as every program pip installs does
             monkeypatch.delenv("PYTHONPATH", raising=False)
         else:
@@ -1457,9 +1459,6 @@ def assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run, 
         for shell in shells(setting):
             copy.unlink(missing_ok=True)
             result = run(command, shell)
-            if shell.startswith("cmd") and "/" in command.split(" -E ")[0]:  # Claude Code's path, for Git Bash, which cmd.exe can't run
-                assert not copy.exists() and not planted.exists(), (shell, command)
-                continue
             assert (result.returncode, result.stdout) == (0, ""), (shell, command, result.stderr)
             assert result.stderr == "" or shell == "powershell", (shell, command)  # which may write its progress there
             assert copy.exists() and not planted.exists(), (shell, command)

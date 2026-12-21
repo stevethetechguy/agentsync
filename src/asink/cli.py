@@ -831,9 +831,9 @@ def _check_python() -> None:
 def _shell_word(path: str, setting: str, windows: bool = os.name == "nt") -> str | None:
     """path, as one word of a command in every shell that may run the setting's hooks, or None for asink
     by name, where only shells that never look in the current folder run them, and no quoting reads the
-    same in each. On Windows, cmd.exe takes / for the start of a switch, and Git Bash takes \\ for an
-    escape, and PowerShell runs a name in quotes only after &, which cmd.exe and Git Bash read as
-    something else. An error if cmd.exe may run them and the path needs quotes it can't be given."""
+    same in each. On Windows, Git Bash takes \\ for an escape, and PowerShell runs a name in quotes only
+    after &, which cmd.exe and Git Bash read as something else. An error if cmd.exe may run them and the
+    path needs quotes it can't be given."""
     if not windows:
         return shlex.quote(path)
     shells, plain = _hook_shells(setting), re.fullmatch(r"[\w\\/.:-]+", path)
@@ -848,8 +848,8 @@ def _shell_word(path: str, setting: str, windows: bool = os.name == "nt") -> str
             f"as {_named(_from_home(Path(path)))} does, since Grok Build escapes them, and which would look for asink in the project's folder first. "
             f"Install asink where its path has no spaces or symbols, or set GROK_SHELL to powershell, then run {_command(Path.home(), 'init')}."
         )
-    # cmd.exe and PowerShell both run a path with backslashes. Git Bash doesn't, so where Claude Code runs the
-    # hook, it gets the path with /, which cmd.exe reads as a word ending at the first /, so it runs nothing.
+    # cmd.exe and PowerShell run a path with backslashes, and one with /, which is what Git Bash needs where
+    # Claude Code runs the hook too.
     return path.replace("\\", "/") if "git-bash" in shells else path.replace("/", "\\")
 
 
