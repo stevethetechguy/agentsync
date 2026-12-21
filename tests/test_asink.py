@@ -176,6 +176,73 @@ def test_removing_an_agent_removes_only_its_copies(tmp_path):
     assert all((root / rel).exists() for rel in copies("demo-builder"))
 
 
+# Hooks that run at the same time, as several tools run them after one edit.
+
+
+def test_a_write_that_stops_partway_leaves_the_file_as_it_was(tmp_path):
+    # asink writes a whole new file, then moves it into place, so a hook running at the same time
+    # never reads half a copy, which has no header and looks like your own file.
+    root = make_project(tmp_path, BUILDER)
+    sync(root)
+    copy = root / ".claude/agents/demo-builder.md"
+    before = copy.read_text()
+    with pytest.raises(UnicodeEncodeError):  # a character UTF-8 can't hold stops the write partway
+        cli._write(root, ".claude/agents/demo-builder.md", "half a copy\ud800")
+    assert copy.read_text() == before
+    assert [path.name for path in copy.parent.iterdir()] == ["demo-builder.md"]  # nothing left behind
+
+
+def test_sync_doesnt_mind_an_old_copy_another_hook_removed_first(tmp_path, monkeypatch):
+    root = make_project(tmp_path, QA, BUILDER)
+    sync(root)
+    make_project(tmp_path, BUILDER)
+    plan = cli.plan
+
+    def another_hook_removes_them(root):
+        writes, stale = plan(root)
+        for rel in stale:
+            (root / rel).unlink()
+        return writes, stale
+
+    monkeypatch.setattr(cli, "plan", another_hook_removes_them)
+    assert sum(change.startswith("removed") for change in sync(root)) == 6
+
+
+def test_sync_doesnt_mind_an_old_copy_another_hook_removes_as_its_read(tmp_path, monkeypatch):
+    root = make_project(tmp_path, QA, BUILDER)
+    sync(root)
+    make_project(tmp_path, BUILDER)
+    is_file = Path.is_file
+
+    def removed_right_after(path):
+        found = is_file(path)
+        if found and path.name.startswith("demo-qa."):
+            path.unlink()
+        return found
+
+    monkeypatch.setattr(Path, "is_file", removed_right_after)
+    sync(root)
+    assert not any((root / rel).exists() for rel in copies("demo-qa"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows files have no such permissions")
+def test_a_file_asink_replaces_keeps_its_permissions(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    write(root / ".claude/settings.json", '{"theme": "dark"}')
+    (root / ".claude/settings.json").chmod(0o600)  # as you might keep a settings file that holds keys
+    init(root, ["claude-code"])
+    assert (root / ".claude/settings.json").stat().st_mode & 0o777 == 0o600
+
+
+def test_sync_leaves_alone_a_file_another_asink_is_writing(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    sync(root)
+    writing = root / ".claude/agents/.demo-builder.md.0123abcd.tmp"
+    writing.write_text((root / ".claude/agents/demo-builder.md").read_text())
+    assert sync(root) == []
+    assert check(root) == []
+
+
 def test_check_reports_drift_and_changes_nothing(tmp_path):
     root = make_project(tmp_path, BUILDER)
     assert len(check(root)) == 6
@@ -830,6 +897,22 @@ def test_your_home_folder_follows_symlinks_as_dotfiles_use_them(home, tmp_path):
     assert (home / ".claude").is_symlink()
     assert (dotfiles / "claude/agents/demo-builder.md").exists()
     assert json.loads((dotfiles / "claude/settings.json").read_text())["theme"] == "dark"
+
+
+def test_files_linked_from_your_home_folder_stay_links(home, tmp_path):
+    # As a dotfiles setup links each file, not the folder around it.
+    dotfiles = tmp_path / "dotfiles"
+    write(dotfiles / "settings.json", '{"theme": "dark"}')
+    symlink(home / ".claude/settings.json", dotfiles / "settings.json")
+    write(home / ".asink/agents.toml", BUILDER)
+    init(home, ["claude-code"])
+    (home / ".claude/agents/demo-builder.md").rename(dotfiles / "demo-builder.md")
+    symlink(home / ".claude/agents/demo-builder.md", dotfiles / "demo-builder.md")
+    write(home / ".asink/agents.toml", BUILDER.replace("You build things.", "You build more."))
+    assert sync(home) == ["wrote .claude/agents/demo-builder.md"]
+    assert (home / ".claude/settings.json").is_symlink() and (home / ".claude/agents/demo-builder.md").is_symlink()
+    assert json.loads((dotfiles / "settings.json").read_text())["theme"] == "dark"
+    assert "You build more." in (dotfiles / "demo-builder.md").read_text()
 
 
 def test_every_write_and_removal_goes_through_the_symlink_check():

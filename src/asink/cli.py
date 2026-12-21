@@ -321,10 +321,10 @@ def plan(root: Path) -> tuple[dict[str, str], list[str]]:
                 wanted[f"{CODEX_FOLDER}/{agent.stem}.toml"] = _fingerprinted(render_codex(agent))
             else:
                 wanted[f"{_at(root, MARKDOWN_FOLDERS[fmt])}/{agent.stem}.md"] = _fingerprinted(render_markdown(fmt, agent))
-    current = {
+    current = {  # but not files whose names start with a dot: no copy's does, and _write writes those first
         f"{folder}/{path.name}": _read(path)
         for folder in (*(_at(root, folder) for folder in MARKDOWN_FOLDERS.values()), CODEX_FOLDER)
-        for path in sorted((root / folder).glob("*"))
+        for path in sorted((root / folder).glob("[!.]*"))
     }
     writes = {rel: text for rel, text in wanted.items() if current.get(rel) != text}
     stale = [rel for rel, text in current.items() if rel not in wanted and generated(text)]
@@ -356,7 +356,7 @@ def sync(root: Path) -> list[str]:
     ignored = ignore_local(root) if (root / LOCAL_SOURCE).is_file() and not is_home(root) else []
     # Old copies go before new ones, so removing Reviewer.md can't take the reviewer.md written in its place.
     for rel in stale:
-        _inside(root, rel).unlink()
+        _inside(root, rel).unlink(missing_ok=True)  # missing_ok: a hook running at the same time may have removed it
     for rel, text in writes.items():
         _write(root, rel, text)
     return ignored + [f"wrote {rel}" for rel in writes] + [f"removed {rel}" for rel in stale]
@@ -528,7 +528,10 @@ def _one_line(error: Exception) -> str:
 
 
 def _read(path: Path) -> str | None:
-    return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+    try:
+        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+    except FileNotFoundError:  # a hook running at the same time has just removed it
+        return None
 
 
 def _inside(root: Path, rel: str) -> Path:
@@ -540,9 +543,20 @@ def _inside(root: Path, rel: str) -> Path:
 
 
 def _write(root: Path, rel: str, text: str) -> None:
+    """Write a new file beside the old one, then move it into place, so asink running in another
+    hook never reads half a file. A symlink is followed, and stays one, as dotfiles need."""
     path = _inside(root, rel)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
+    place = Path(os.path.realpath(path))
+    new = place.with_name(f".{place.name}.{os.urandom(4).hex()}.tmp")  # starts with a dot, so plan() skips it
+    try:
+        with open(new, "x", encoding="utf-8", newline="\n") as file:  # "x": never through a symlink left there
+            file.write(text)
+        if place.exists():
+            shutil.copymode(place, new)  # so a settings file you keep private stays private
+        os.replace(new, place)
+    finally:
+        new.unlink(missing_ok=True)
 
 
 # Upgrading asink itself, with the tool that installed it, as uv self update does.
