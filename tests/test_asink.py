@@ -782,6 +782,19 @@ def test_init_takes_out_only_the_hooks_it_adds(tmp_path):
     assert json.loads((root / ".claude/settings.json").read_text()) == yours
 
 
+@pytest.mark.parametrize("setting", [".claude/settings.json", ".cursor/hooks.json"])
+def test_running_init_again_keeps_your_hook_after_asinks(tmp_path, setting):
+    root = make_project(tmp_path, BUILDER)
+    tool = "claude-code" if setting.startswith(".claude") else "grok-build"
+    init(root, [tool])
+    settings = json.loads((root / setting).read_text())
+    for entries in settings["hooks"].values():
+        entries.append({"type": "command", "command": "echo mine"} if "version" in settings else {"hooks": [{"type": "command", "command": "echo mine"}]})
+    write(root / setting, json.dumps(settings, indent=2) + "\n")
+    assert init(root, [tool]) == []
+    assert json.loads((root / setting).read_text()) == settings
+
+
 def test_init_leaves_a_settings_file_it_doesnt_change_as_it_was(tmp_path):
     root = make_project(tmp_path, BUILDER)
     mentions = '{\n    "permissions": {"allow": ["Bash(asink sync:*)"]},\n    "hooks": {}\n}'  # mentions asink sync, but has no hook of asink's

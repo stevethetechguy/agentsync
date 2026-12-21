@@ -518,7 +518,12 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
             if setting in hooked:
                 for event, matcher in events.items():
                     entry = command(event) if setting == FLAT_HOOK_FILE else {"hooks": [command(event)]}
-                    hooks.setdefault(event, []).append({"matcher": matcher, **entry} if matcher else entry)
+                    ours = {"matcher": matcher, **entry} if matcher else entry
+                    was = before.get("hooks", {}).get(event, [])  # the event's hooks before init
+                    if was.count(ours) == 1 and [kept for kept in was if kept != ours] == hooks.get(event, []):
+                        hooks[event] = was  # asink's hook is there already, and stays where it is
+                    else:
+                        hooks.setdefault(event, []).append(ours)
                 if setting == FLAT_HOOK_FILE:
                     settings = {"version": 1, **settings}
             if not hooks and before.get("hooks") != {}:  # an empty one of yours stays
