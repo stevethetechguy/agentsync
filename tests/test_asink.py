@@ -782,6 +782,23 @@ def test_init_takes_out_only_the_hooks_it_adds(tmp_path):
     assert json.loads((root / ".claude/settings.json").read_text()) == yours
 
 
+def test_init_leaves_a_settings_file_it_doesnt_change_as_it_was(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    mentions = '{\n    "permissions": {"allow": ["Bash(asink sync:*)"]},\n    "hooks": {}\n}'  # mentions asink sync, but has no hook of asink's
+    write(root / ".claude/settings.json", mentions)
+    assert not any(".claude" in change for change in init(root, ["codex"]))
+    assert (root / ".claude/settings.json").read_text() == mentions
+
+
+def test_a_settings_file_init_changes_keeps_its_indentation_and_characters(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    write(root / ".gemini/settings.json", '{\n\t"statusLine": "echo → ✓ café \\ud800"\n}\n')  # a tab, and a lone surrogate's escape
+    init(root, ["gemini-cli"])
+    text = (root / ".gemini/settings.json").read_text()
+    assert text.startswith('{\n\t"statusLine": "echo → ✓ café \\ud800",\n\t"hooks": {\n\t\t"SessionStart": [')
+    assert json.loads(text)["statusLine"] == "echo → ✓ café \ud800"
+
+
 def test_init_starts_an_agents_toml_with_an_example(tmp_path):
     assert "wrote .asink/agents.toml" in init(tmp_path)
     text = (tmp_path / ".asink/agents.toml").read_text()

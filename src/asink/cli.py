@@ -493,7 +493,8 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
         if setting not in hooked and HOOK_COMMAND not in (_read(path) or ""):
             continue  # a tool you don't use, with no asink hook to take out
         try:
-            settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            raw = path.read_text(encoding="utf-8") if path.exists() else "{}"
+            settings, before = json.loads(raw), json.loads(raw)  # before, to see whether init changes anything
         except ValueError as error:
             raise ValueError(f"{rel} isn't valid JSON: {error}") from None
         if not isinstance(settings, dict):
@@ -520,12 +521,14 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
                     hooks.setdefault(event, []).append({"matcher": matcher, **entry} if matcher else entry)
                 if setting == FLAT_HOOK_FILE:
                     settings = {"version": 1, **settings}
-            if not hooks:
+            if not hooks and before.get("hooks") != {}:  # an empty one of yours stays
                 del settings["hooks"]
-        empty = not settings or (setting == FLAT_HOOK_FILE and set(settings) == {"version"})
-        text = None if empty else json.dumps(settings, indent=2) + "\n"
-        if _read(path) != text:
-            files[rel] = text
+        if settings != before:  # so a file init has nothing to change in stays exactly as it was
+            indent = re.search(r"\n([ \t]+)\S", raw)  # yours, or 2 spaces
+            text = json.dumps(settings, indent=indent.group(1) if indent else 2, ensure_ascii=False) + "\n"
+            empty = not settings or (setting == FLAT_HOOK_FILE and set(settings) == {"version"})
+            # Characters as they are, except a lone surrogate, from an escape such as \ud800, which UTF-8 can't hold.
+            files[rel] = None if empty else re.sub("[\ud800-\udfff]", lambda found: f"\\u{ord(found.group()):04x}", text)
     if (root / SOURCE).exists():
         plan(root, tools)  # so a problem in agents.toml or a copy stops init before it changes anything
     else:
