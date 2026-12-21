@@ -15,17 +15,17 @@ Each coding tool reads its agents from its own folder, in its own format. asink 
 ```console
 $ asink sync
 wrote .claude/agents/reviewer.md
+wrote .codex/agents/reviewer.toml
+wrote .gemini/agents/reviewer.md
 wrote .cursor/agents/reviewer.md
 wrote .grok/agents/reviewer.md
-wrote .gemini/agents/reviewer.md
 wrote .agents/agents/reviewer.md
-wrote .codex/agents/reviewer.toml
 ```
 
 - **One file for all your agents.** Add a section to `.asink/agents.toml` for each one. Each tool gets its own format: Markdown with frontmatter, or TOML for Codex.
 - **Stays in sync on its own.** Hooks run a sync when a session starts and after the AI edits a file. If something's wrong, such as a typo in `.asink/agents.toml`, the hook tells the AI so it can fix it, and shows you the message. It never blocks the tool.
-- **Leaves your files alone.** It only removes or overwrites files it generated, never an agent you made in a tool's folder, and it won't overwrite a copy someone edited by hand.
-- **Small.** Under 500 lines of Python code, with no background process, and no network access except in `asink upgrade`. Its one dependency, [questionary](https://github.com/tmbo/questionary), draws the checkboxes in `asink init`.
+- **Leaves your files alone.** It only removes or overwrites files it generated, never an agent you made in a tool's folder, and it won't overwrite a copy someone edited by hand. In a project, it never changes a file outside it or in `.git`, and never reads agents from outside it.
+- **Small.** A short Python program, with no background process, and no network access except in `asink upgrade`. Its one dependency, [questionary](https://github.com/tmbo/questionary), draws the checkboxes in `asink init`.
 - **Works on a fresh clone.** Commit the copies, and every tool has every agent.
 
 ## Installation
@@ -44,7 +44,7 @@ pipx install asink-cli
 
 The package is `asink-cli`, since PyPI doesn't allow the name `asink`. The command it installs is `asink`.
 
-asink runs on macOS, Linux and Windows, with Python 3.12 or later. uv downloads a suitable Python for you if you don't have one.
+asink runs on macOS, Linux and Windows, with Python 3.12.11 or later, but not 3.13.0 to 3.13.3, since 3.12.11 and 3.13.4 are the first releases that can follow symlinks as strictly as asink needs. uv downloads a Python for you if you have none. On an older one, such as Ubuntu 24.04's 3.12.3, uv and pipx install an older asink instead, so name a newer Python: `uv tool install --python 3.14 asink-cli`, or `pipx install --python 3.14 asink-cli` if you have it. On 3.13.0 to 3.13.3, as Ubuntu 25.04 has, uv installs this asink anyway, since it checks only the lowest version asink needs. Every command then stops with a message that names your Python and the fix, `uv tool install --python 3.14 --reinstall asink-cli`, which uv runs on a Python 3.14 it downloads if you don't have one.
 
 ## Quick start
 
@@ -70,20 +70,20 @@ It reaches every tool the next time a session starts or the AI edits a file. To 
 
 ## .asink/agents.toml
 
-Each agent is an `[agents.<name>]` section. The name is lowercase letters, digits and hyphens.
+Each agent is an `[agents.<name>]` section. The name is lowercase letters, digits and hyphens, but not one Windows keeps for a device, such as `con`, `nul` or `com1`, since its copies couldn't be files there.
 
 | Field | | |
 |---|---|---|
 | `description` | required | When to use the agent. The tools show it, and use it to decide when to delegate. |
 | `readonly` | optional | `true` limits the agent to reading files, in each tool's own way. |
 | `tools` | optional | The tools that get the agent, such as `["gemini-cli"]`. Without it, the agent goes to every tool in `.asink/config.toml`. |
-| `instructions` | required | What the agent does, usually Markdown. Text between `'''` and `'''` is used exactly as written, with nothing to escape. |
+| `instructions` | required | What the agent does, usually Markdown. Text between `'''` and `'''` is used exactly as written, with nothing to escape, except that whitespace at the ends of lines, such as spaces and tabs, and blank lines at the end are dropped, as whitespace fixers such as pre-commit's would drop them from the copies. A line that starts with `<<<<<<<` or `>>>>>>>` is taken for a merge conflict, so indent one you mean as an example. |
 
-An unknown field or section is an error, so a typo such as `readOnly` doesn't go unnoticed.
+An unknown field or section is an error, so a typo such as `readOnly` doesn't go unnoticed. So is a file that isn't UTF-8, as TOML requires, rather than characters lost in the copies. A BOM at its start, as Notepad can add, is fine.
 
 ### Local agents
 
-Put agents you want to keep on your machine in `.asink/agents.local.toml`, in the same format. asink syncs them like any other agent, with `.local` in each copy's name, such as `.claude/agents/<name>.local.md`. It also adds lines to the project's `.gitignore` that ignore `.asink/agents.local.toml` and those copies, so local agents are never committed. `asink init` adds the lines too, so they're in place before anyone makes a local agent.
+Put agents you want to keep on your machine in `.asink/agents.local.toml`, in the same format. asink syncs them like any other agent, with `.local` in each copy's name, such as `.claude/agents/<name>.local.md`. It also adds lines to the project's `.gitignore` that ignore `.asink/agents.local.toml` and those copies, so local agents are never committed. The rest of `.gitignore` stays as it was, line endings included. `asink init` adds the lines too, so they're in place before anyone makes a local agent.
 
 A local agent can't share its name with a project agent, and `.asink/agents.toml` is still needed, even with no agents in it.
 
@@ -95,7 +95,7 @@ A local agent can't share its name with a project agent, and `.asink/agents.toml
 tools = ["claude-code", "codex"]
 ```
 
-asink writes copies and hooks only for those tools. To change them, run `asink init` again, or edit the list and run `asink sync`. The copies asink made for a tool you drop are removed, and `asink init` also takes out its hook. If `config.toml` is missing, `sync` and `check` stop with an error rather than guess. In scripts and CI, `asink init --tools claude-code,codex` skips the checkboxes.
+asink writes copies and hooks only for those tools. To change them, run `asink init` again. The copies asink made for a tool you drop are removed, and its hook is taken out. If you edit the list instead, `asink sync` adds and removes the copies, but not the hooks, until you run `asink init`. If `config.toml` is missing, `sync` and `check` stop with an error rather than guess. In scripts and CI, `asink init --tools claude-code,codex` skips the checkboxes. Outside a terminal, plain `asink init` doesn't ask: it keeps the tools in `config.toml`, or on a first run, chooses all five.
 
 To give an agent to only some of those tools, list them in its `tools` field:
 
@@ -129,14 +129,18 @@ It works as in a project, with your home folder in the project's place. It asks 
 | Claude Code | `claude-code` | `.claude/agents/<name>.md` | `.claude/settings.json` |
 | Codex | `codex` | `.codex/agents/<name>.toml` | `.codex/hooks.json` |
 | Gemini CLI | `gemini-cli` | `.gemini/agents/<name>.md` | `.gemini/settings.json` |
-| Grok Build | `grok-build` | `.cursor/agents/<name>.md` and `.grok/agents/<name>.md` | `.grok/hooks/asink.json` |
+| Grok Build | `grok-build` | `.cursor/agents/<name>.md` and `.grok/agents/<name>.md` | `.grok/hooks/asink.json` and `.cursor/hooks.json` |
 | Antigravity | `antigravity` | `.agents/agents/<name>.md` | `.agents/hooks.json`, in a group named `asink` |
 
-`readonly: true` becomes `tools: Read, Grep, Glob` for Claude Code, `readonly: true` for Grok Build, only `read_file` and `grep_search` for Gemini CLI, and only `read_file` for Antigravity, which has no search tool. Codex has no equivalent, so it isn't mapped.
+Grok Build comes in two forms. Its Terminal UI, the `grok` command, reads `.grok/`, and its Agents Window, which was Cursor, reads `.cursor/`. The Terminal UI reads `.cursor/hooks.json` too, but runs asink's hook only once, since it's the same in both files. Grok Build loads a project's agents, and runs its hooks, only once you trust the folder.
 
-Each copy starts with a comment, `Generated by asink from .asink/agents.toml`, which ends with a fingerprint of the copy. asink only ever removes or overwrites files with that comment. If a file without it is where a copy belongs, such as your own agent with the same name, `asink sync` and `asink check` stop with an error that names it. If someone edits a copy by hand, `asink sync` and `asink check` stop with an error that names it, instead of overwriting the change.
+`readonly: true` becomes `tools: Read, Grep, Glob` for Claude Code, `readonly: true` for Grok Build, only `read_file`, `read_many_files`, `list_directory`, `glob` and `grep_search` for Gemini CLI, and only `read_file` for Antigravity, which has no search tool. In Antigravity, a read-only agent can still use the MCP servers you've set up there, since it gives every agent their tools and no agent setting takes them away. Codex has no equivalent, so it isn't mapped.
 
-`asink init` adds hook entries that run `asink sync --hook <event>` to each settings file, or `asink sync --hook antigravity` for Antigravity, and leaves everything else in it as it was. Running it again changes nothing. Since the hooks run asink, everyone who works in the project with these tools should install it, as with pre-commit. Without asink, the copies still work, but each tool reports a failed hook.
+Each copy starts with a comment, `# Generated by asink from .asink/agents.toml. Edit that file instead.`, which ends with a fingerprint of the copy. In a Markdown copy, it's the line after the opening `---`. asink only ever removes or overwrites files that start with that line, so your own agent that just mentions it is left alone. If a file without it is where a copy belongs, such as your own agent with the same name, `asink sync` and `asink check` stop with an error that names it. A name that differs only in case counts as the same, since macOS takes it for the same file: `Reviewer.md` for `reviewer.md`, as Windows does too, and also `Weiß.md` for `weiss.md`, since macOS folds case as Unicode does. If someone edits a copy by hand, or its fingerprint, `asink sync` and `asink check` stop with an error that names it, instead of overwriting the change. A copy where git left a merge conflict at that line, after two branches changed the agent, is simply rewritten.
+
+In a project, asink changes files only inside it, and never in `.git`, and reads `.asink/` only inside it. If a symlink would take a write or a removal out of the project, as a cloned repository's `.claude` linked to `../../.claude` would, or into `.git`, or would take `.asink/` out of the project, `asink sync`, `check` and `init` stop with an error that names it and where it leads. So does a symlink asink can't follow to its end, such as a chain too long for the system to look up, rather than guess where it leads. Symlinks within the project work as usual. So do those in your home folder with `--global`, such as `~/.claude` linked to a dotfiles repository.
+
+`asink init` adds hook entries that run `asink sync --hook <event>` to each settings file, or `asink sync --hook antigravity` for Antigravity, and keeps everything else in it. It changes a settings file only to add or take out its hooks, and then keeps the file's indentation and characters, though not always its line breaks. It only ever takes out hooks whose command is exactly one it adds, so a hook of yours that also runs `asink sync` stays. Running it again changes nothing. If a settings file isn't valid JSON, or `.asink/agents.toml` or a copy has a problem, it stops with an error before it changes any file. So does a number in a settings file that JSON can't hold: `NaN`, `Infinity`, or one so big it can only be read as infinity, such as `1e400`. Since the hooks run asink, everyone who works in the project with these tools should install it, as with pre-commit. Without asink, the copies still work, but each tool reports a failed hook.
 
 ## When something's wrong
 
@@ -146,6 +150,8 @@ If asink can't sync, for example after a typo in `.asink/agents.toml` or a hand 
 asink: .asink/agents.toml: [agents.reviewer]: unknown field 'readOnly'. The fields are description, readonly, tools, instructions.
 ```
 
+In messages, a name from asink's files, the name of a file in a tool's folder, or where a symlink leads, is in quotes unless it's plain, and any character that isn't printable, such as a line break of any kind or a control character, is escaped. So a cloned repository's files can't add lines of their own to a message or send escape codes to your terminal, and their words read as a name, not as asink's. A path in your home folder is shown from `~/`, so a message doesn't give the AI your user name.
+
 Nothing is blocked, and each tool keeps the last good copies until the problem is fixed. Who sees the problem depends on what each tool lets a hook do:
 
 | Tool | When a session starts | After the AI edits a file |
@@ -153,8 +159,11 @@ Nothing is blocked, and each tool keeps the last good copies until the problem i
 | Claude Code | The AI and you | The AI and you |
 | Codex | The AI and you | The AI and you |
 | Gemini CLI | The AI and you | The AI and you |
-| Grok Build | You | The AI and you |
-| Antigravity | The AI | No one: the next session reports it |
+| Grok Build, Terminal UI | You | The AI and you |
+| Grok Build, Agents Window | The AI | The AI |
+| Antigravity | The AI | The AI |
+
+After an edit, Antigravity's AI sees the problem after the tool's own output, which Antigravity passes to hooks from App 2.38 and CLI 1.5.22. Before those versions, the next session reports it.
 
 `codex exec` runs no session-start hooks, and Codex runs a project's hooks only after you trust them in `/hooks`. To stop a broken file before it reaches anyone else, run `asink check` in CI.
 
@@ -168,11 +177,11 @@ asink watch     sync on every change to .asink/agents.toml until Ctrl+C
 asink upgrade   upgrade asink to the newest version, or to VERSION
 ```
 
-Add `--global` to `init`, `sync`, `check` or `watch` for the agents in your home folder. `asink help`, `asink --help` or `-h` lists the commands, and `asink --version` or `-V` shows the version. Run the commands anywhere in the project. asink works from the root of the git repository. `sync` prints nothing when everything is already in sync.
+Add `--global` to `init`, `sync`, `check` or `watch` for the agents in your home folder. `asink help`, `asink --help` or `-h` lists the commands, and `asink --version` or `-V` shows the version. Run the commands anywhere in the project. asink works from the nearest folder above with a `.git` or `.asink/` of yours, usually the root of the git repository. That's never your home folder, unless you're in it, so a `.git` there for your dotfiles doesn't turn a project's commands into `--global` ones. On macOS and Linux, a `.git` or `.asink/` another account owns doesn't count, as with git's `safe.directory`, so another user can't leave one in a shared folder such as `/tmp` for you to work under. `sync` prints nothing when everything is already in sync.
 
 ## CI and pre-commit
 
-`asink check` changes nothing. It reports on each of asink's files, then the copies, and shows every broken file at once:
+`asink check` changes nothing. It reports on each of asink's files, then on everything `asink sync` would change, such as the copies, and shows every broken file at once:
 
 ```console
 $ asink check
@@ -189,7 +198,7 @@ With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`
 ```yaml
 repos:
   - repo: https://github.com/stevethetechguy/asink-cli
-    rev: v0.14.1
+    rev: v0.15.0
     hooks:
       - id: asink-check
 ```
@@ -202,9 +211,9 @@ asink upgrade 0.13.0           # the version you name
 uv tool uninstall asink-cli    # or: pipx uninstall asink-cli
 ```
 
-`asink upgrade` uses the tool that installed asink, uv or pipx. A version that doesn't exist is an error, and asink stays as it is. Plain `asink upgrade` never moves to an older version. Versions before 0.13.0 don't have it: from those, run `uv tool install asink-cli@latest`, or `pipx upgrade asink-cli`.
+`asink upgrade` uses the tool that installed asink, uv or pipx. A version that doesn't exist is an error, and asink stays as it is. Plain `asink upgrade` never moves to an older version.
 
-[CHANGELOG.md](CHANGELOG.md) lists what changed in each release. asink was called agsy before 0.12.0: to switch, run `uv tool uninstall agsy`, then `uv tool install asink-cli`, then `asink init` in each project, which moves `.agsy/` to `.asink/` and replaces agsy's hooks and copies. Before uninstalling, remove the `asink sync` hook entries from the four settings files. The copies are ordinary files, so every tool keeps its agents.
+[Releases](https://github.com/stevethetechguy/asink-cli/releases) lists what changed in each version. Before uninstalling, remove the `asink sync` hook entries from each tool's settings file. The copies are ordinary files, so every tool keeps its agents.
 
 ## Contributing
 
