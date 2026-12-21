@@ -670,6 +670,24 @@ def test_a_copy_whose_name_differs_only_in_case_is_renamed_not_lost(tmp_path):
     assert sync(root) == []
 
 
+def test_a_copy_another_hook_removes_as_its_read_isnt_taken_for_yours(tmp_path, monkeypatch):
+    # Such as an older asink's Demo-Builder.md, which another hook running at the same time removes first.
+    root = make_project(tmp_path, BUILDER)
+    set_tools(root, "claude-code")
+    sync(root)
+    (root / ".claude/agents/demo-builder.md").rename(root / ".claude/agents/Demo-Builder.md")
+    read = cli._read
+
+    def removed_as_its_read(path):
+        if path.name != "Demo-Builder.md":
+            return read(path)
+        path.unlink()
+        return None
+
+    monkeypatch.setattr(cli, "_read", removed_as_its_read)
+    assert sync(root) == ["wrote .claude/agents/demo-builder.md"]
+
+
 def test_an_agent_goes_only_to_its_tools(tmp_path):
     root = make_project(tmp_path, BUILDER, with_tools(QA, "gemini-cli"))
     sync(root)

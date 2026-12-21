@@ -369,7 +369,8 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
     # Names that differ only in case, such as Reviewer.md and reviewer.md, or Weiß.md and weiss.md, are one
     # file on macOS, which folds case as Unicode does, and the first two on Windows, so they count as one everywhere.
     folded = {rel.casefold() for rel in wanted}
-    theirs = [rel for rel, text in current.items() if rel.casefold() in folded and not generated(text)]
+    # None: removed as it was read, as by a hook running at the same time, so not yours
+    theirs = [rel for rel, text in current.items() if rel.casefold() in folded and text is not None and not generated(text)]
     if theirs:  # such as your own agent with the same name, or a copy whose header was lost
         one = len(theirs) == 1
         raise ValueError(
