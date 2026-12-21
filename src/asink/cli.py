@@ -574,7 +574,7 @@ def _without_asink(entry: object, event: str) -> object:
     commands asink adds for the event count, so a hook of yours that runs asink sync stays."""
     if not isinstance(entry, dict) or not isinstance(entry.get("hooks", []), list):
         return entry  # a shape asink never writes, so not asink's
-    ours = {f"{HOOK_COMMAND} --hook {event}", f"{HOOK_COMMAND} --global --hook {event}"}
+    ours = (f"{HOOK_COMMAND} --hook {event}", f"{HOOK_COMMAND} --global --hook {event}")  # a tuple, as a command may be a list
     if "hooks" not in entry:  # the Agents Window's format, with one command
         return None if entry.get("command") in ours else entry
     hooks = entry["hooks"]

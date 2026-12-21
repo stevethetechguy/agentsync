@@ -981,11 +981,14 @@ def test_init_explains_hooks_of_the_wrong_shape(tmp_path, text):
 def test_init_leaves_hook_entries_of_other_shapes_alone(tmp_path):
     # Not shapes asink writes, so not asink's, whatever the tool makes of them.
     root = make_project(tmp_path, BUILDER)
-    yours = ["oops", {"hooks": "say done"}, {"hooks": [1, None]}]
+    yours = ["oops", {"hooks": "say done"}, {"hooks": [1, None]}, {"hooks": [{"type": "command", "command": ["say", "done"]}]}]
     write(root / ".claude/settings.json", json.dumps({"hooks": {"SessionStart": yours}}))
-    init(root, ["claude-code"])
+    flat = [{"command": {"run": "say done"}}, {"command": ["say", "done"]}]  # in the Agents Window's format
+    write(root / ".cursor/hooks.json", json.dumps({"version": 1, "hooks": {"stop": flat}}))
+    init(root, ["claude-code", "grok-build"])
     hooks = json.loads((root / ".claude/settings.json").read_text())["hooks"]
     assert hooks["SessionStart"] == [*yours, {"hooks": [{"type": "command", "command": "asink sync --hook SessionStart"}]}]
+    assert json.loads((root / ".cursor/hooks.json").read_text())["hooks"]["stop"] == flat
 
 
 # Agents for every project, in your home folder.
