@@ -294,6 +294,23 @@ def test_root_is_the_git_repo_even_from_a_subfolder(tmp_path):
     assert find_root(tmp_path / "src/deep") == tmp_path.resolve()
 
 
+def test_root_without_git_is_the_folder_with_asinks_files(tmp_path, monkeypatch, capsys):
+    root = make_project(tmp_path, BUILDER)
+    (root / "src/deep").mkdir(parents=True)
+    monkeypatch.chdir(root / "src/deep")
+    assert cli.main(["sync"]) == 0
+    assert cli.main(["init", "--tools", "codex"]) == 0
+    assert not (root / "src/deep/.asink").exists()  # not a second project
+    assert tomllib.loads((root / ".asink/config.toml").read_text()) == {"tools": ["codex"]}
+
+
+def test_your_home_folders_asink_isnt_the_project_around_a_folder_in_it(home):
+    write(home / ".asink/agents.toml", BUILDER)  # the agents for every project
+    (home / "projects/site").mkdir(parents=True)
+    assert find_root(home / "projects/site") == (home / "projects/site").resolve()
+    assert find_root(home) == home.resolve()
+
+
 # Watching.
 
 

@@ -177,7 +177,7 @@ asink watch     sync on every change to .asink/agents.toml until Ctrl+C
 asink upgrade   upgrade asink to the newest version, or to VERSION
 ```
 
-Add `--global` to `init`, `sync`, `check` or `watch` for the agents in your home folder. `asink help`, `asink --help` or `-h` lists the commands, and `asink --version` or `-V` shows the version. Run the commands anywhere in the project. asink works from the root of the git repository. `sync` prints nothing when everything is already in sync.
+Add `--global` to `init`, `sync`, `check` or `watch` for the agents in your home folder. `asink help`, `asink --help` or `-h` lists the commands, and `asink --version` or `-V` shows the version. Run the commands anywhere in the project. asink works from the nearest folder above with `.git` or `.asink/`, usually the root of the git repository. `sync` prints nothing when everything is already in sync.
 
 ## CI and pre-commit
 

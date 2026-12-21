@@ -240,9 +240,10 @@ def _string(value: str) -> str:
 
 
 def find_root(start: Path) -> Path:
-    """The enclosing git repository, so asink works from any subfolder."""
-    start = start.resolve()
-    return next((folder for folder in (start, *start.parents) if (folder / ".git").exists()), start)
+    """The project around start, so asink works from any subfolder: the nearest folder with .git or
+    .asink/. Your home folder's .asink/ holds the agents for every project, so it doesn't count."""
+    start, home = start.resolve(), Path.home().resolve()
+    return next((folder for folder in (start, *start.parents) if (folder / ".git").exists() or (folder != home and (folder / ".asink").is_dir())), start)
 
 
 def is_home(root: Path) -> bool:
