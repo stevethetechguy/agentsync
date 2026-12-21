@@ -675,12 +675,14 @@ def _write(root: Path, rel: str, text: str) -> None:
     place = _inside(root, rel)
     place.parent.mkdir(parents=True, exist_ok=True)
     new = place.with_name(f".{place.name}.{os.urandom(4).hex()}.tmp")  # starts with a dot, so plan() skips it
+    mode = place.stat().st_mode & 0o777 if place.exists() else 0o666  # yours, so a file you keep private stays so
     try:
         # "x" never opens a symlink left there. surrogateescape writes back bytes that weren't UTF-8.
-        with open(new, "x", encoding="utf-8", errors="surrogateescape", newline="\n") as file:
+        made = lambda path, flags: os.open(path, flags, mode)  # private from the start, before it holds any text
+        with open(new, "x", encoding="utf-8", errors="surrogateescape", newline="\n", opener=made) as file:
             file.write(text)
         if place.exists():
-            shutil.copymode(place, new)  # so a settings file you keep private stays private
+            shutil.copymode(place, new)  # exactly, as your umask may have left out some of it
         os.replace(new, place)
     finally:
         new.unlink(missing_ok=True)

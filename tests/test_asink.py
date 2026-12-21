@@ -291,6 +291,30 @@ def test_a_file_asink_replaces_keeps_its_permissions(tmp_path):
     assert (root / ".claude/settings.json").stat().st_mode & 0o777 == 0o600
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows files have no such permissions")
+def test_a_private_files_new_text_is_private_while_asink_writes_it(tmp_path, monkeypatch):
+    # asink writes a new file, then moves it into place: one others could read would show them the text
+    # meanwhile, and for good if asink were stopped before the move.
+    root = make_project(tmp_path, BUILDER)
+    write(root / ".claude/settings.json", '{"theme": "dark"}')
+    (root / ".claude/settings.json").chmod(0o600)
+    created = {}
+
+    def opened(file, *args, **kwargs):  # open, noting the mode each file had when made, before anything was written to it
+        handle = open(file, *args, **kwargs)
+        created[Path(file).name] = os.stat(file).st_mode & 0o777
+        return handle
+
+    monkeypatch.setattr(cli, "open", opened, raising=False)
+    umask = os.umask(0o022)
+    try:
+        init(root, ["claude-code"])
+    finally:
+        os.umask(umask)
+    assert [mode for name, mode in created.items() if name.startswith(".settings.json.")] == [0o600]
+    assert created[next(name for name in created if name.startswith(".demo-builder.md."))] == 0o644  # a new file, as before
+
+
 def test_sync_leaves_alone_a_file_another_asink_is_writing(tmp_path):
     root = make_project(tmp_path, BUILDER)
     sync(root)
