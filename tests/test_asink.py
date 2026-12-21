@@ -555,6 +555,23 @@ def test_a_file_whose_name_differs_only_in_case_is_never_overwritten(tmp_path):
     assert (root / ".claude/agents/Demo-Builder.md").read_text() == mine
 
 
+@pytest.mark.parametrize("yours, name", [("Weiß", "weiss"), ("WEIẞ", "weiss"), ("ſtar", "star"), ("ﬁle", "file")])
+def test_a_file_whose_name_differs_only_in_unicodes_case_is_never_overwritten(tmp_path, yours, name):
+    # macOS folds case as Unicode does, so ß and ẞ are ss, ſ is s and ﬁ is fi there, as .lower() doesn't.
+    root = make_project(tmp_path, f"[agents.{name}]\ndescription = 'd'\ninstructions = 'i'\n")
+    mine = f"---\nname: {name}\ndescription: Mine.\n---\nMy own.\n"
+    write(root / f".claude/agents/{yours}.md", mine)
+    for run in (sync, check):
+        with pytest.raises(ValueError, match=rf'"\.claude/agents/{yours}\.md" has no asink header'):
+            run(root)
+    assert (root / f".claude/agents/{yours}.md").read_text() == mine
+
+
+def test_names_compare_as_macos_compares_them():
+    # It also takes the composed é, one character, and the decomposed e and accent, two, for the same.
+    assert cli._folded("Caf\u00e9.md") == cli._folded("Cafe\u0301.md") == cli._folded("CAFE\u0301.md")
+
+
 def test_a_copy_whose_name_differs_only_in_case_is_renamed_not_lost(tmp_path):
     root = make_project(tmp_path, BUILDER)
     set_tools(root, "claude-code")

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import tomllib
+import unicodedata
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -357,10 +358,10 @@ def plan(root: Path, tools: list[str] | None = None) -> tuple[dict[str, str], li
     stale = [rel for rel, text in current.items() if rel not in wanted and generated(text)]
     for rel in [*writes, *stale]:  # first, so a symlink out of the project stops sync before it changes anything
         _inside(root, rel)
-    # Names that differ only in case, such as Reviewer.md and reviewer.md, are one file on macOS and
-    # Windows, so they count as the same everywhere.
-    folded = {rel.lower() for rel in wanted}
-    theirs = [rel for rel, text in current.items() if rel.lower() in folded and not generated(text)]
+    # Names that differ only in case, such as Reviewer.md and reviewer.md, or Weiß.md and weiss.md,
+    # are one file on macOS, and the first two on Windows, so they count as the same everywhere.
+    folded = {_folded(rel) for rel in wanted}
+    theirs = [rel for rel, text in current.items() if _folded(rel) in folded and not generated(text)]
     if theirs:  # such as your own agent with the same name, or a copy whose header was lost
         one = len(theirs) == 1
         raise ValueError(
@@ -375,6 +376,12 @@ def plan(root: Path, tools: list[str] | None = None) -> tuple[dict[str, str], li
             f"Make the change in {SOURCE}{'' if is_home(root) else f' or {LOCAL_SOURCE}'}, then delete {'the copy' if one else 'those copies'} and run {_command(root, 'sync')}."
         )
     return writes, stale
+
+
+def _folded(name: str) -> str:
+    """name as macOS compares file names: with Unicode's case folding, so ß is ss and ﬁ is fi, and
+    with é, one character, the same as e and an accent, two."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
 
 
 def sync(root: Path) -> list[str]:
