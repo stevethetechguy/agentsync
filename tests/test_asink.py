@@ -277,16 +277,18 @@ def test_sync_doesnt_mind_an_old_copy_another_hook_removes_as_its_read(tmp_path,
     root = make_project(tmp_path, QA, BUILDER)
     sync(root)
     make_project(tmp_path, BUILDER)
-    is_file = Path.is_file
+    is_file, removed = Path.is_file, []
 
     def removed_right_after(path):
         found = is_file(path)
         if found and path.name.startswith("demo-qa."):
             path.unlink()
+            removed.append(path)
         return found
 
     monkeypatch.setattr(Path, "is_file", removed_right_after)
     sync(root)
+    assert len(removed) == len(copies("demo-qa"))  # each was removed between the look and the read
     assert not any((root / rel).exists() for rel in copies("demo-qa"))
 
 
@@ -1004,9 +1006,10 @@ def test_init_explains_a_settings_file_that_isnt_an_object(tmp_path, text):
 def test_init_explains_hooks_of_the_wrong_shape(tmp_path, text):
     root = make_project(tmp_path, BUILDER)
     write(root / ".claude/settings.json", text)
+    before = snapshot(root)
     with pytest.raises(ValueError, match=r'^\.claude/settings\.json: "hooks" must be an object'):
         init(root, ["claude-code"])
-    assert (root / ".claude/settings.json").read_text() == text
+    assert snapshot(root) == before
 
 
 def test_init_leaves_hook_entries_of_other_shapes_alone(tmp_path):
@@ -1246,7 +1249,7 @@ def test_a_chain_of_symlinks_too_long_to_look_up_is_never_followed(tmp_path, mon
     if python == "earlier":  # without os.path.ALLOW_MISSING, which those Pythons don't have
         monkeypatch.setattr(cli, "ALLOW_MISSING", None)
     project, other = linked_project(tmp_path, ".claude", linked=long_symlink)
-    before = snapshot(other)
+    before, project_before = snapshot(other), snapshot(project / ".asink")
     refused = r"(leads to .*other.*, out of the project, through a symlink|leads through symlinks asink can't follow \(.+\)), so asink won't touch it\."
     for run in (sync, check, lambda root: init(root, ["claude-code"])):
         with pytest.raises(ValueError, match=refused):
@@ -1254,12 +1257,15 @@ def test_a_chain_of_symlinks_too_long_to_look_up_is_never_followed(tmp_path, mon
     reply = json.loads(run_hook(project, monkeypatch, capsys, "SessionStart").out)
     assert re.search(refused, reply["hookSpecificOutput"]["additionalContext"])
     assert snapshot(other) == before
+    # And in the project, whose chain of folders is too deep to look through whole.
+    assert snapshot(project / ".asink") == project_before and sorted(path.name for path in project.iterdir()) == [".asink", ".claude", "d" * 200]
 
 
 def test_agents_are_never_read_through_a_symlink_out_of_the_project(tmp_path, monkeypatch, capsys):
     # Such as your global agents, which would land in a cloned repo's folders, for a git add -A to push.
     project, other = linked_project(tmp_path, ".asink")
     write(other / ".asink/agents.local.toml", NOTES)
+    before = snapshot(project)
     for run in (sync, check):
         with pytest.raises(ValueError, match=OUT_OF_THE_PROJECT):
             run(project)
@@ -1267,6 +1273,7 @@ def test_agents_are_never_read_through_a_symlink_out_of_the_project(tmp_path, mo
     assert re.search(OUT_OF_THE_PROJECT, reply["hookSpecificOutput"]["additionalContext"])
     assert cli.main(["check"]) == 1 and re.search(OUT_OF_THE_PROJECT, capsys.readouterr().out)
     assert not any((project / folder).exists() for folder in (".claude", ".codex", ".gemini", ".grok", ".agents"))
+    assert snapshot(project) == before
 
 
 @pytest.mark.parametrize("link, target", [
@@ -1360,12 +1367,17 @@ def test_a_copy_linked_from_elsewhere_is_removed_as_a_link_and_can_come_back(hom
 
 
 def test_every_write_and_removal_goes_through_the_symlink_check():
-    # So new code can't write or delete through a symlink out of the project by mistake.
-    writes = re.compile(r"\.(unlink|mkdir|write_text|write_bytes|rename|touch|rmdir)\(|\bos\.replace\(|\bopen\(")
-    allowed = inspect.getsource(cli._write)
+    # Only _write and _remove change files, each where _inside says, so new code can't write or delete
+    # through a symlink out of the project by mistake.
+    writes = re.compile(
+        r"\.(unlink|mkdir|write_text|write_bytes|rename|touch|rmdir|symlink_to|hardlink_to)\("
+        r"|\bos\.(replace|remove|unlink|rename|renames|rmdir|removedirs|mkdir|makedirs|symlink|link|truncate)\("
+        r"|\bshutil\.(copy\w*|move|rmtree)\(|\bopen\("
+    )
+    allowed = inspect.getsource(cli._write) + inspect.getsource(cli._remove)
     for line in inspect.getsource(cli).splitlines():
         if writes.search(line):
-            assert "_inside(" in line or line in allowed, line
+            assert line in allowed, line
 
 
 # Command line.
