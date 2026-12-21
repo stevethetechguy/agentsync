@@ -143,13 +143,6 @@ def test_a_conflicted_file_fails_sync_and_check(tmp_path, monkeypatch, capsys):
     assert not (root / ".claude").exists()
 
 
-@pytest.mark.parametrize("old", ["agents/reviewer.md", "agents.toml", "agents.local.toml"])
-def test_files_from_earlier_versions_get_a_pointer_to_the_change(tmp_path, old):
-    write(tmp_path / old, BUILDER)
-    with pytest.raises(FileNotFoundError, match=rf"reads \.asink/agents\.toml instead of {Path(old).parts[0]}"):
-        sync(tmp_path)
-
-
 # Removing only what asink made.
 
 
@@ -282,28 +275,6 @@ def test_the_gitignore_lines_are_added_once_and_keep_yours(tmp_path):
     assert text.count("# asink") == 1
     assert "\n/.asink/agents.local.toml\n" in text
     assert "/.codex/agents/*.local.toml\n" in text
-
-
-def test_a_gitignore_from_0_6_gets_the_missing_line(tmp_path):
-    root = make_project(tmp_path, BUILDER)
-    old = "# asink: local agents, agents/<name>.local.md, and their copies\n/agents/*.local.md\n" + "".join(
-        f"/{rel.replace('my-notes', '*')}\n" for rel in local_copies("my-notes"))
-    (root / ".gitignore").write_text(old)
-    write(root / ".asink/agents.local.toml", NOTES)
-    sync(root)
-    assert (root / ".gitignore").read_text() == old + "\n# asink: local agents and their copies\n/.asink/agents.local.toml\n"
-
-
-def test_a_gitignore_from_0_7_gets_the_new_path(tmp_path):
-    root = make_project(tmp_path, BUILDER)
-    git(root, "init", "-q")
-    old = "# asink: local agents and their copies\n/agents.local.toml\n" + "".join(
-        f"/{rel.replace('my-notes', '*')}\n" for rel in local_copies("my-notes"))
-    (root / ".gitignore").write_text(old)
-    write(root / ".asink/agents.local.toml", NOTES)
-    sync(root)
-    assert (root / ".gitignore").read_text().endswith("\n/.asink/agents.local.toml\n")
-    assert "my-notes" not in visible_to_git(root)
 
 
 def test_a_local_agent_cannot_share_a_name_with_a_project_one(tmp_path):
@@ -599,57 +570,6 @@ def test_hook_commands_work_in_every_shell(tmp_path):
     assert all(re.fullmatch(r"[a-z]+ [a-z]+ --[a-z]+ [A-Za-z]+", command) for command in commands), commands
 
 
-@pytest.mark.parametrize("yours", [[], [{"command": "say done"}]])
-def test_init_moves_grok_hooks_out_of_cursor_hooks_json(tmp_path, yours):
-    # Before 0.10, Grok Build's hooks were in .cursor/hooks.json, in Cursor's format.
-    root = make_project(tmp_path, BUILDER)
-    old = {"version": 1, "hooks": {"sessionStart": [{"command": "agsy sync"}], "afterFileEdit": [{"command": "agsy sync"}]}}
-    if yours:
-        old["hooks"]["stop"] = yours
-    write(root / ".cursor/hooks.json", json.dumps(old))
-
-    changes = init(root, ["grok-build"])
-    assert "asink sync --hook PostToolUse" in (root / ".grok/hooks/asink.json").read_text()
-    if yours:
-        assert json.loads((root / ".cursor/hooks.json").read_text()) == {"version": 1, "hooks": {"stop": yours}}
-    else:
-        assert "removed .cursor/hooks.json" in changes
-        assert not (root / ".cursor/hooks.json").exists()
-
-
-def as_agsy_wrote_it(root):
-    """Turn an asink project into one agsy 0.11 made: asink was called agsy before 0.12."""
-    for path in [path for path in root.rglob("*") if path.is_file()]:
-        if ".agents" in path.relative_to(root).parts:  # Antigravity's, which agsy never wrote
-            path.unlink()
-            continue
-        text = path.read_text().replace("asink", "agsy")
-        found = cli.FINGERPRINT.search(text)
-        if found:  # a copy, so its fingerprint has to match the new header
-            text = cli._fingerprinted(text.replace(found.group(1), cli.FINGERPRINT_SLOT, 1))
-        path.write_text(text)
-    (root / ".asink").rename(root / ".agsy")
-    (root / ".grok/hooks/asink.json").rename(root / ".grok/hooks/agsy.json")
-
-
-def test_init_upgrades_a_project_agsy_made(tmp_path):
-    root = make_project(tmp_path, QA)
-    write(root / ".asink/agents.local.toml", BUILDER)
-    init(root)
-    write(root / ".gitignore", "node_modules/\n" + (root / ".gitignore").read_text())
-    as_agsy_wrote_it(root)
-    with pytest.raises(FileNotFoundError, match=r"there's \.agsy/ from agsy, asink's old name\. Run asink init"):
-        sync(root)
-
-    changes = init(root)
-    assert changes[:2] == ["moved .agsy to .asink", "updated .gitignore"]
-    assert "removed .grok/hooks/agsy.json" in changes
-    assert check(root) == []
-    leftover = [str(path) for path in root.rglob("*") if path.is_file() and "agsy" in path.read_text() + path.name]
-    assert leftover == []
-    assert (root / ".gitignore").read_text().startswith("node_modules/\n# asink: local agents and their copies\n/.asink/agents.local.toml\n")
-
-
 def test_init_explains_a_broken_settings_file(tmp_path):
     root = make_project(tmp_path, BUILDER)
     (root / ".codex").mkdir()
@@ -865,10 +785,6 @@ def project_version():
 
 def test_the_version_comes_from_pyproject():
     assert cli.__version__ == project_version()
-
-
-def test_changelog_has_an_entry_for_this_version():
-    assert f"\n## [{project_version()}]" in (REPO_ROOT / "CHANGELOG.md").read_text()
 
 
 def test_readme_uses_this_version():

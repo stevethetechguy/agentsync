@@ -4,7 +4,5 @@ __pycache__/
 *.egg-info/
 dist/
 build/
-.agents-watch.pid
-.agents-watch.log
 .DS_Store
 .pytest_cache/

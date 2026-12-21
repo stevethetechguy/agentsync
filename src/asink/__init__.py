@@ -1,4 +1,4 @@
-"""Sync one agents/ folder into each coding tool's agent folder."""
+"""Write your AI coding agents once, and copy them into the format each coding tool reads."""
 
 from importlib.metadata import PackageNotFoundError, version
 

@@ -189,7 +189,7 @@ With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`
 ```yaml
 repos:
   - repo: https://github.com/stevethetechguy/asink-cli
-    rev: v0.14.1
+    rev: v0.15.0
     hooks:
       - id: asink-check
 ```
@@ -202,9 +202,9 @@ asink upgrade 0.13.0           # the version you name
 uv tool uninstall asink-cli    # or: pipx uninstall asink-cli
 ```
 
-`asink upgrade` uses the tool that installed asink, uv or pipx. A version that doesn't exist is an error, and asink stays as it is. Plain `asink upgrade` never moves to an older version. Versions before 0.13.0 don't have it: from those, run `uv tool install asink-cli@latest`, or `pipx upgrade asink-cli`.
+`asink upgrade` uses the tool that installed asink, uv or pipx. A version that doesn't exist is an error, and asink stays as it is. Plain `asink upgrade` never moves to an older version.
 
-[CHANGELOG.md](CHANGELOG.md) lists what changed in each release. asink was called agsy before 0.12.0: to switch, run `uv tool uninstall agsy`, then `uv tool install asink-cli`, then `asink init` in each project, which moves `.agsy/` to `.asink/` and replaces agsy's hooks and copies. Before uninstalling, remove the `asink sync` hook entries from the four settings files. The copies are ordinary files, so every tool keeps its agents.
+[Releases](https://github.com/stevethetechguy/asink-cli/releases) lists what changed in each version. Before uninstalling, remove the `asink sync` hook entries from each tool's settings file. The copies are ordinary files, so every tool keeps its agents.
 
 ## Contributing
 

@@ -43,27 +43,11 @@ jobs:
 
       - run: uv build
 
-      - name: Write the release notes from CHANGELOG.md
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          awk -v heading="## [$version]" 'index($0, heading) == 1 {found = 1; next} found && /^## \[/ {exit} found {print}' CHANGELOG.md > changes.md
-          if ! grep -q '[^[:space:]]' changes.md; then
-            echo "::error::CHANGELOG.md has no notes under ## [$version]"
-            exit 1
-          fi
-          {
-            echo "Install this version:"
-            echo
-            echo '```bash'
-            echo "uv tool install asink-cli==${GITHUB_REF_NAME#v}"
-            echo '```'
-            cat changes.md
-          } > notes.md
-
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
 
+      # The notes list the pull requests merged since the last release.
       - name: Publish the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "asink ${GITHUB_REF_NAME#v}" --notes-file notes.md --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "asink ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag
