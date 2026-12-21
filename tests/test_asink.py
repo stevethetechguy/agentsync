@@ -349,6 +349,28 @@ def test_a_file_without_asinks_header_is_never_overwritten(tmp_path, yours):
     assert "wrote .gemini/agents/demo-builder.md" in sync(root)
 
 
+def test_a_file_whose_name_differs_only_in_case_is_never_overwritten(tmp_path):
+    # On macOS and Windows, Demo-Builder.md and demo-builder.md are the same file.
+    root = make_project(tmp_path, BUILDER)
+    mine = "---\nname: Demo-Builder\ndescription: Mine.\n---\nMy own.\n"
+    write(root / ".claude/agents/Demo-Builder.md", mine)
+    for run in (sync, check):
+        with pytest.raises(ValueError, match=r"\.claude/agents/Demo-Builder\.md has no asink header"):
+            run(root)
+    assert (root / ".claude/agents/Demo-Builder.md").read_text() == mine
+
+
+def test_a_copy_whose_name_differs_only_in_case_is_renamed_not_lost(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    set_tools(root, "claude-code")
+    sync(root)
+    # As an older asink left your own Demo-Builder.md, after writing its copy over it.
+    (root / ".claude/agents/demo-builder.md").rename(root / ".claude/agents/Demo-Builder.md")
+    sync(root)
+    assert [path.name for path in (root / ".claude/agents").iterdir()] == ["demo-builder.md"]
+    assert sync(root) == []
+
+
 def test_an_agent_goes_only_to_its_tools(tmp_path):
     root = make_project(tmp_path, BUILDER, with_tools(QA, "gemini-cli"))
     sync(root)

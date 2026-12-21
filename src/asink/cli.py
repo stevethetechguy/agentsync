@@ -318,7 +318,10 @@ def plan(root: Path) -> tuple[dict[str, str], list[str]]:
     stale = [rel for rel, text in current.items() if rel not in wanted and generated(text)]
     for rel in [*writes, *stale]:  # first, so a symlink out of the project stops sync before it changes anything
         _inside(root, rel)
-    theirs = [rel for rel in writes if rel in current and not generated(current[rel])]
+    # Names that differ only in case, such as Reviewer.md and reviewer.md, are one file on macOS and
+    # Windows, so they count as the same everywhere.
+    folded = {rel.lower() for rel in wanted}
+    theirs = [rel for rel, text in current.items() if rel.lower() in folded and not generated(text)]
     if theirs:  # such as your own agent with the same name, or a copy whose header was lost
         one = len(theirs) == 1
         raise ValueError(
@@ -339,10 +342,11 @@ def sync(root: Path) -> list[str]:
     writes, stale = plan(root)
     # The .gitignore lines go first, so git never sees a local agent's copies.
     ignored = ignore_local(root) if (root / LOCAL_SOURCE).is_file() and not is_home(root) else []
-    for rel, text in writes.items():
-        _write(root, rel, text)
+    # Old copies go before new ones, so removing Reviewer.md can't take the reviewer.md written in its place.
     for rel in stale:
         _inside(root, rel).unlink()
+    for rel, text in writes.items():
+        _write(root, rel, text)
     return ignored + [f"wrote {rel}" for rel in writes] + [f"removed {rel}" for rel in stale]
 
 
