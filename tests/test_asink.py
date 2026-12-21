@@ -1655,6 +1655,12 @@ def test_upgrade_moves_from_a_prerelease_to_its_release(pypi, monkeypatch, insta
     assert pypi == [["uv", "tool", "install", "--refresh-package", "asink-cli", "asink-cli@latest"]]
 
 
+def test_upgrade_never_goes_back_from_a_post_release(pypi, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "__version__", "0.13.0.post1")  # 0.13.0 with a fix, after it
+    assert cli.main(["upgrade"]) == 0
+    assert pypi == [] and capsys.readouterr().out == "asink 0.13.0.post1 is already installed.\n"
+
+
 def test_upgrade_uses_pipx_when_pipx_installed_asink(pypi, tmp_path):
     (tmp_path / "uv-receipt.toml").unlink()
     (tmp_path / "pipx_metadata.json").write_text("{}")

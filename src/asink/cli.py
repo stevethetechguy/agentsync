@@ -733,10 +733,12 @@ def upgrade(version: str | None = None) -> None:
         raise ValueError(f"the upgrade didn't finish. Run it yourself: {' '.join(command)}")
 
 
-def _release(version: str) -> tuple[tuple[int, ...], bool]:
-    """A version's numbers, then whether it's final, so 0.13.0rc1 and 0.13.0.dev0 come before 0.13.0."""
+def _release(version: str) -> tuple[tuple[int, ...], int]:
+    """A version's numbers, then whether it's a pre-release or dev build, 0, the release, 1, or a
+    post-release, 2, so 0.13.0rc1 and 0.13.0.dev0 come before 0.13.0, and 0.13.0.post1 after it."""
     numbers = re.match(r"\d+(?:\.\d+)*", version).group()
-    return tuple(int(number) for number in numbers.split(".")), numbers == version
+    rest = version[len(numbers):]
+    return tuple(int(number) for number in numbers.split(".")), 1 if not rest else 2 if ".post" in rest else 0
 
 
 # Command line.
