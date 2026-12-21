@@ -801,6 +801,23 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0 if args.command else 2
 
+    def failed(error: Exception) -> int:
+        """Say what's wrong: to a hook's tool as its reply, so the hook never fails, or else on stderr."""
+        if getattr(args, "hook", None):
+            print(hook_reply(args.hook, error))
+            return 0
+        print(f"asink: {error}", file=sys.stderr)
+        return 1
+
+    # Every command follows symlinks with os.path.ALLOW_MISSING. uv, which reads only the lowest version in
+    # requires-python, installs asink on Python 3.13.0 to 3.13.3 too, which lack it. Every 3.14 has it, and uv
+    # downloads one if you have none, where "--python 3.13" would take a 3.13.3 already there.
+    if not hasattr(os.path, "ALLOW_MISSING"):
+        return failed(ValueError(
+            f"this is Python {'.'.join(map(str, sys.version_info[:3]))}, and asink needs 3.12.11 or later, but not 3.13.0 to 3.13.3. "
+            "Reinstall asink on a newer Python: uv tool install --python 3.14 --reinstall asink-cli, or pipx reinstall --python 3.14 asink-cli."
+        ))
+
     root = Path.home() if getattr(args, "home", False) else find_root(Path.cwd())
     try:
         if args.command == "check":
@@ -834,10 +851,5 @@ def main(argv: list[str] | None = None) -> int:
             if not getattr(args, "hook", None):
                 raise  # a bug in asink, with its traceback
             error = ValueError(f"{type(error).__name__}: {error}")  # which a hook still replies with, so it never fails
-        error = ValueError(shown(_message(error), root))
-        if getattr(args, "hook", None):
-            print(hook_reply(args.hook, error))
-            return 0
-        print(f"asink: {error}", file=sys.stderr)
-        return 1
+        return failed(ValueError(shown(_message(error), root)))
     return 0

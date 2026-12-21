@@ -1376,6 +1376,26 @@ def test_a_path_in_your_home_folder_in_any_error_is_shown_from_there(home, monke
     assert reply == "asink: no .asink/agents.toml in ~/code/project. Run asink init first."
 
 
+@pytest.mark.parametrize("command", [["sync"], ["check"], ["init", "--tools", "claude-code"], ["sync", "--hook", "SessionStart"], ["sync", "--hook", "antigravity"]])
+def test_a_python_without_strict_symlinks_stops_asink_with_how_to_reinstall_it(tmp_path, monkeypatch, capsys, command):
+    # uv reads only the lowest version in requires-python, so it installs asink on Python 3.13.0 to 3.13.3 too.
+    root = make_project(tmp_path, BUILDER)
+    monkeypatch.chdir(root)
+    antigravity_gives(monkeypatch, hookEventName="SessionStart")
+    monkeypatch.delattr(os.path, "ALLOW_MISSING")  # as there
+    exit_code, output = cli.main(command), capsys.readouterr()
+    monkeypatch.undo()
+    message = (f"this is Python {'.'.join(map(str, sys.version_info[:3]))}, and asink needs 3.12.11 or later, but not 3.13.0 to 3.13.3. "
+               "Reinstall asink on a newer Python: uv tool install --python 3.14 --reinstall asink-cli, or pipx reinstall --python 3.14 asink-cli.")
+    if "--hook" not in command:
+        assert (exit_code, output) == (1, ("", f"asink: {message}\n"))
+    elif "antigravity" in command:
+        assert exit_code == 0 and json.loads(output.out)["injectSteps"][0]["systemMessage"]["systemMessage"] == f"asink couldn't update the agent copies: {message}"
+    else:
+        assert exit_code == 0 and json.loads(output.out)["systemMessage"] == f"asink: {message}"
+    assert sorted(path.name for path in root.iterdir()) == [".asink"]  # nothing done
+
+
 def test_asink_requires_a_python_that_resolves_symlinks_strictly():
     # os.path.ALLOW_MISSING, which keeps a symlink from leading asink out of a project, came in 3.12.11 and 3.13.4.
     specifiers = pytest.importorskip("packaging.specifiers")  # as pip and uv read requires-python
