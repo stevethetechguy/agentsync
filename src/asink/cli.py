@@ -512,14 +512,31 @@ def report(root: Path) -> tuple[list[str], bool]:
         problems = check(root)
     except (OSError, ValueError) as error:
         return lines + [f"error  {_message(error)}"], False
-    hooks = [  # which init --global updates, not sync, as Codex asks you to trust a hook again when it changes
-        f"error  {_named(rel)}: asink's hooks run asink by name, or by a Python it has moved from. Run {_command(root, 'init')} "
-        "to name its Python by its full path, so no tool can run a program named asink from a project's folder instead."
-        for rel in (_stale_hooks(root) if is_home(root) else [])
-    ]
+    hooks = _hook_problems(root) if is_home(root) else []
     if problems:
         return lines + [f"error  {problem}" for problem in problems] + [f"       Run {_command(root, 'sync')} to update them."] + hooks, False
     return lines + ["ok     The copies in each tool's folder are up to date."] + hooks, not hooks
+
+
+def _hook_problems(root: Path) -> list[str]:
+    """What check --global says about asink's hooks in your home folder: the settings files init --global
+    would change, each named once, by what's wrong with them. init updates them, not sync, since Codex
+    asks you to trust a hook again when its command changes."""
+    try:
+        changed = _hook_files(root, load_config(root))
+    except (OSError, ValueError) as error:
+        return [f"error  {_message(error)}"]
+    by_name = [rel for rel, (_, stale) in changed.items() if any(command.startswith(HOOK_COMMAND) for command in stale)]
+    moved = [rel for rel, (_, stale) in changed.items() if stale and rel not in by_name]
+    other = [rel for rel in changed if rel not in by_name + moved]
+    fix, names = _command(root, "init"), lambda rels: ", ".join(map(_named, rels))
+    return [f"error  {problem}" for rels, problem in [
+        (by_name, f"asink's hooks in {names(by_name)} run asink by name, as asink wrote them before 0.15.1, so on Windows a tool could run "
+                  f"a program named asink from a project's folder instead. Run {fix} to name asink's Python by its full path."),
+        (moved, f"asink's hooks in {names(moved)} run a Python other than this asink's, {_named(_from_home(Path(_python())))}, such as one "
+                f"asink was installed on before. Run {fix} to name this one."),
+        (other, f"asink's hooks in {names(other)} aren't the ones {fix} adds for the tools in {CONFIG}. Run {fix} to update them."),
+    ] if rels]
 
 
 def watch(root: Path, interval: float = 0.5, should_stop: Callable[[], bool] = lambda: False) -> None:
@@ -589,6 +606,19 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
     config = CONFIG_HEADER.format(init=_command(root, "init")) + f"tools = [{', '.join(json.dumps(tool) for tool in tools)}]\n"
     if _read(root / CONFIG) != config:
         files[CONFIG] = config
+    files |= {rel: text for rel, (text, _) in _hook_files(root, tools).items()}
+    if not (root / SOURCE).exists():
+        files[SOURCE] = STARTER.format(sync=_command(root, "sync"))  # which has no agents
+    # With the .gitignore lines and the copies, all checked, so a problem stops init before it changes any file.
+    return _apply(root, plan(root, tools, files))
+
+
+def _hook_files(root: Path, tools: list[str]) -> dict[str, tuple[str | None, list[str]]]:
+    """The tools' settings files whose hooks init changes: each one's new text, or None to remove it, and
+    asink's commands in it that this asink writes otherwise, such as asink by name, as before 0.15.1, for
+    check --global to name. A tool that was dropped loses asink's hook, and everything else in each file
+    is kept. A file that isn't a JSON object is an error, before any is changed."""
+    changes: dict[str, tuple[str | None, list[str]]] = {}
     hooked = {setting for tool in tools for setting in TOOLS[tool][2]}
     for setting, events in HOOK_FILES.items():
         rel = _at(root, setting)
@@ -604,8 +634,12 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
         if not isinstance(settings, dict):
             raise ValueError(f"{rel} must hold a JSON object, between {{ and }}.")
         command = lambda event: {"type": "command", "command": _hook_command(root, setting, event)}
+        taken: list[tuple[str, str]] = []  # asink's commands in the file, and the event of each
         if setting == GROUPED_HOOK_FILE:  # asink's hooks are a group of their own, with no "hooks" list around an event's
-            settings.pop(HOOK_GROUP, None)
+            group = settings.pop(HOOK_GROUP, None)
+            for entries in group.values() if isinstance(group, dict) else []:
+                for entry in entries if isinstance(entries, list) else []:
+                    _without_asink(entry, "antigravity", taken)
             if setting in hooked:  # "--hook antigravity", for a reply in Antigravity's format
                 settings[HOOK_GROUP] = {
                     event: [{"matcher": matcher, "hooks": [command("antigravity")]}] if matcher else [command("antigravity")]
@@ -616,7 +650,7 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
             if not isinstance(hooks, dict) or not all(isinstance(entries, list) for entries in hooks.values()):
                 raise ValueError(f'{rel}: "hooks" must be an object with a list of hooks for each event, such as {{"Stop": [...]}}.')
             for event in list(hooks):  # take out asink's hooks first, so running it again adds nothing
-                hooks[event] = [kept for entry in hooks[event] if (kept := _without_asink(entry, event))]
+                hooks[event] = [kept for entry in hooks[event] if (kept := _without_asink(entry, event, taken))]
                 if not hooks[event]:
                     del hooks[event]
             if setting in hooked:
@@ -637,11 +671,9 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
             text = json.dumps(settings, indent=indent.group(1) if indent else 2, ensure_ascii=False, allow_nan=False) + "\n"
             empty = not settings or (setting == FLAT_HOOK_FILE and set(settings) == {"version"})
             # Characters as they are, except a lone surrogate, from an escape such as \ud800, which UTF-8 can't hold.
-            files[rel] = None if empty else re.sub("[\ud800-\udfff]", lambda found: f"\\u{ord(found.group()):04x}", text)
-    if not (root / SOURCE).exists():
-        files[SOURCE] = STARTER.format(sync=_command(root, "sync"))  # which has no agents
-    # With the .gitignore lines and the copies, all checked, so a problem stops init before it changes any file.
-    return _apply(root, plan(root, tools, files))
+            text = None if empty else re.sub("[\ud800-\udfff]", lambda found: f"\\u{ord(found.group()):04x}", text)
+            changes[rel] = text, [ours for ours, event in taken if setting in hooked and ours != _hook_command(root, setting, event)]
+    return changes
 
 
 def _number(text: str) -> float:
@@ -654,19 +686,17 @@ def _number(text: str) -> float:
     return number
 
 
-def _without_asink(entry: object, event: str, keep: str = "") -> object:
-    """The hook entry without asink's commands for the event, except keep, or None if nothing else
-    is left. Only the commands asink adds count, so a hook of yours that runs asink sync stays."""
+def _without_asink(entry: object, event: str, taken: list[tuple[str, str]]) -> object:
+    """The hook entry without asink's commands for the event, which go in taken, with the event, or None
+    if nothing else is left. Only the commands asink adds count, so a hook of yours that runs asink sync stays."""
     if not isinstance(entry, dict) or not isinstance(entry.get("hooks", []), list):
         return entry  # a shape asink never writes, so not asink's
-    ours = lambda command: _ours(command, event) and command != keep
-    if "hooks" not in entry:  # the Agents Window's format, with one command
-        return None if ours(entry.get("command")) else entry
-    hooks = entry["hooks"]
-    kept = [hook for hook in hooks if not isinstance(hook, dict) or not ours(hook.get("command"))]
+    hooks = entry["hooks"] if "hooks" in entry else [entry]  # the Agents Window's format has one command, and no "hooks" list
+    kept = [hook for hook in hooks if not isinstance(hook, dict) or not _ours(hook.get("command"), event)]
+    taken += [(hook["command"], event) for hook in hooks if hook not in kept]
     if len(kept) == len(hooks):
         return entry
-    return {**entry, "hooks": kept} if kept else None
+    return {**entry, "hooks": kept} if kept and "hooks" in entry else None
 
 
 def _ours(command: object, event: str) -> bool:
@@ -763,26 +793,6 @@ def _hook_shells(setting: str) -> set[str]:
     it the command with each quote in it escaped as \\", which cmd.exe doesn't read as an escape."""
     grok = ("cmd-escaped",) if os.environ.get("GROK_SHELL", "").strip().lower() in ("cmd", "cmd.exe") else ("powershell", "git-bash")
     return {shell for name in HOOK_SHELLS[setting] for shell in (grok if name == "grok" else (name,))}
-
-
-def _stale_hooks(root: Path) -> list[str]:
-    """The settings files in your home folder with a hook of asink's that runs asink other than as
-    asink init --global writes it now: by name, as before 0.15.1, or by a Python it has moved from."""
-    stale = []
-    for setting in HOOK_FILES:
-        rel = _at(root, setting)
-        try:
-            settings = json.loads(_read(root / rel) or "{}")
-        except (ValueError, RecursionError):
-            continue  # not JSON, which init explains
-        grouped = setting == GROUPED_HOOK_FILE
-        events = settings.get(HOOK_GROUP if grouped else "hooks") if isinstance(settings, dict) else None
-        for name, entries in (events.items() if isinstance(events, dict) else []):
-            event = "antigravity" if grouped else name
-            if isinstance(entries, list) and any(_without_asink(entry, event, keep=_hook_command(root, setting, event)) != entry for entry in entries):
-                stale.append(rel)
-                break
-    return stale
 
 
 def hook_reply(event: str, error: Exception) -> str:

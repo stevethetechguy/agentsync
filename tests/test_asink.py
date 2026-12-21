@@ -1230,10 +1230,11 @@ def test_init_global_replaces_the_hooks_an_earlier_asink_added(home, monkeypatch
     write(home / ".claude/settings.json", json.dumps(settings, indent=2))
 
     assert cli.main(["check", "--global"]) == 1
-    out = capsys.readouterr().out
-    for setting in cli.HOOK_FILES:
-        assert (f"error  ~/{cli._at(home, setting)}: asink's hooks run asink by name, or by a Python it has moved from. Run asink init --global "
-                "to name its Python by its full path, so no tool can run a program named asink from a project's folder instead.\n") in out
+    files = ", ".join(f"~/{cli._at(home, setting)}" for setting in cli.HOOK_FILES)
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        f"error  asink's hooks in {files} run asink by name, as asink wrote them before 0.15.1, so on Windows a tool could run a program "
+        "named asink from a project's folder instead. Run asink init --global to name asink's Python by its full path."
+    )
     assert sorted(init(home, list(cli.TOOLS))) == sorted(f"updated {cli._at(home, setting)}" for setting in cli.HOOK_FILES)
 
     def asinks():
@@ -1251,10 +1252,33 @@ def test_init_global_replaces_the_hooks_an_earlier_asink_added(home, monkeypatch
     monkeypatch.setattr(cli, "_check_python", lambda: None)  # which would run that Python
     capsys.readouterr()
     assert cli.main(["check", "--global"]) == 1
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        f'error  asink\'s hooks in {files} run a Python other than this asink\'s, "/opt/python 3.14/bin/python3", such as one asink was '
+        "installed on before. Run asink init --global to name this one."
+    )
     init(home, list(cli.TOOLS))
     moved = asinks()
     assert moved.keys() == upgraded.keys() and all(len(found) == 1 and found != upgraded[key] for key, found in moved.items())
     assert init(home, list(cli.TOOLS)) == []
+
+
+def test_check_global_names_settings_files_without_the_hooks_for_your_tools(home, capsys):
+    write(home / ".asink/agents.toml", BUILDER)
+    init(home, ["claude-code", "codex"])
+    (home / ".codex/hooks.json").unlink()
+    write(home / ".grok/hooks/asink.json", json.dumps({"hooks": {"sessionStart": [{"hooks": [{"type": "command", "command": "asink sync --global --hook sessionStart"}]}]}}))
+    capsys.readouterr()
+    assert cli.main(["check", "--global"]) == 1
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "error  asink's hooks in ~/.codex/hooks.json, ~/.grok/hooks/asink.json aren't the ones asink init --global adds for the tools in "
+        "~/.asink/config.toml. Run asink init --global to update them."
+    )
+    assert sorted(init(home)) == ["removed .grok/hooks/asink.json", "wrote .codex/hooks.json"]
+    assert cli.main(["check", "--global"]) == 0
+    write(home / ".claude/settings.json", "{")
+    capsys.readouterr()
+    assert cli.main(["check", "--global"]) == 1  # as init would stop
+    assert capsys.readouterr().out.splitlines()[-1].startswith("error  ~/.claude/settings.json isn't valid JSON: ")
 
 
 def test_init_global_names_asinks_python_with_no_dot_dot(home, monkeypatch):
