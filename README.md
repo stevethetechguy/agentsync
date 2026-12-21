@@ -77,7 +77,7 @@ Each agent is an `[agents.<name>]` section. The name is lowercase letters, digit
 | `description` | required | When to use the agent. The tools show it, and use it to decide when to delegate. |
 | `readonly` | optional | `true` limits the agent to reading files, in each tool's own way. |
 | `tools` | optional | The tools that get the agent, such as `["gemini-cli"]`. Without it, the agent goes to every tool in `.asink/config.toml`. |
-| `instructions` | required | What the agent does, usually Markdown. Text between `'''` and `'''` is used exactly as written, with nothing to escape, except that spaces at the ends of lines and blank lines at the end are dropped, as whitespace fixers such as pre-commit's would drop them from the copies. A line that starts with `<<<<<<<` or `>>>>>>>` is taken for a merge conflict, so indent one you mean as an example. |
+| `instructions` | required | What the agent does, usually Markdown. Text between `'''` and `'''` is used exactly as written, with nothing to escape, except that whitespace at the ends of lines, such as spaces and tabs, and blank lines at the end are dropped, as whitespace fixers such as pre-commit's would drop them from the copies. A line that starts with `<<<<<<<` or `>>>>>>>` is taken for a merge conflict, so indent one you mean as an example. |
 
 An unknown field or section is an error, so a typo such as `readOnly` doesn't go unnoticed. So is a file that isn't UTF-8, as TOML requires, rather than characters lost in the copies. A BOM at its start, as Notepad can add, is fine.
 
