@@ -1091,7 +1091,7 @@ def linked_project(tmp_path, link, target=None, linked=symlink):
     return project, other
 
 
-OUT_OF_THE_PROJECT = r"leads to .*other.*, out of the project, through a symlink, so asink won't change it\."
+OUT_OF_THE_PROJECT = r"leads to .*other.*, out of the project, through a symlink, so asink won't touch it\."
 
 
 @pytest.mark.parametrize("link, target", [
@@ -1133,13 +1133,26 @@ def test_a_chain_of_symlinks_too_long_to_look_up_is_never_followed(tmp_path, mon
         monkeypatch.setattr(cli, "ALLOW_MISSING", None)
     project, other = linked_project(tmp_path, ".claude", linked=long_symlink)
     before = snapshot(other)
-    refused = r"(leads to .*other.*, out of the project, through a symlink|leads through symlinks asink can't follow \(.+\)), so asink won't change it\."
+    refused = r"(leads to .*other.*, out of the project, through a symlink|leads through symlinks asink can't follow \(.+\)), so asink won't touch it\."
     for run in (sync, check, lambda root: init(root, ["claude-code"])):
         with pytest.raises(ValueError, match=refused):
             run(project)
     reply = json.loads(run_hook(project, monkeypatch, capsys, "SessionStart").out)
     assert re.search(refused, reply["hookSpecificOutput"]["additionalContext"])
     assert snapshot(other) == before
+
+
+def test_agents_are_never_read_through_a_symlink_out_of_the_project(tmp_path, monkeypatch, capsys):
+    # Such as your global agents, which would land in a cloned repo's folders, for a git add -A to push.
+    project, other = linked_project(tmp_path, ".asink")
+    write(other / ".asink/agents.local.toml", NOTES)
+    for run in (sync, check):
+        with pytest.raises(ValueError, match=OUT_OF_THE_PROJECT):
+            run(project)
+    reply = json.loads(run_hook(project, monkeypatch, capsys, "SessionStart").out)
+    assert re.search(OUT_OF_THE_PROJECT, reply["hookSpecificOutput"]["additionalContext"])
+    assert cli.main(["check"]) == 1 and re.search(OUT_OF_THE_PROJECT, capsys.readouterr().out)
+    assert not any((project / folder).exists() for folder in (".claude", ".codex", ".gemini", ".grok", ".agents"))
 
 
 def test_symlinks_inside_the_project_keep_working(tmp_path):

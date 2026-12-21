@@ -606,12 +606,14 @@ def _read(path: Path) -> str | None:
 
 
 def _read_source(root: Path, rel: str) -> str | None:
-    """One of asink's TOML files, or None if it's missing. Text that isn't UTF-8 is an error, not
+    """One of asink's TOML files, or None if it's missing. In a project, never one a symlink leads
+    to out of it, such as your global agents.toml. Text that isn't UTF-8 is an error, not
     characters lost, and a BOM at the start, as Notepad and PowerShell can write, is left out."""
-    if not (root / rel).is_file():
+    path = _inside(root, rel)
+    if not path.is_file():
         return None
     try:
-        return (root / rel).read_bytes().decode("utf-8-sig")
+        return path.read_bytes().decode("utf-8-sig")
     except UnicodeDecodeError as error:
         raise ValueError(f"{rel} isn't UTF-8 text, at byte {error.start}. Save it as UTF-8.") from None
 
@@ -637,14 +639,14 @@ def _real(path: Path) -> Path:
 
 
 def _inside(root: Path, rel: str) -> Path:
-    """Where root / rel really is, for asink to change it there and nowhere else. In a project, an
-    error if a symlink takes it out of the project, as one a cloned repo commits could."""
+    """Where root / rel really is, for asink to read or change it there and nowhere else. In a
+    project, an error if a symlink takes it out of the project, as one a cloned repo commits could."""
     try:
         place, project = _real(root / rel), _real(root)
     except OSError as error:
-        raise ValueError(f"{rel} leads through symlinks asink can't follow ({error.strerror}), so asink won't change it.") from None
+        raise ValueError(f"{rel} leads through symlinks asink can't follow ({error.strerror}), so asink won't touch it.") from None
     if not (is_home(root) or place.is_relative_to(project)):
-        raise ValueError(f"{rel} leads to {place}, out of the project, through a symlink, so asink won't change it.")
+        raise ValueError(f"{rel} leads to {place}, out of the project, through a symlink, so asink won't touch it.")
     return place
 
 
