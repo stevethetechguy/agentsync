@@ -1424,6 +1424,16 @@ def test_a_symlinks_target_cant_add_lines_to_a_message(tmp_path, monkeypatch, ca
     assert len(message.splitlines()) == 1 and 'leads to "/' in message, message
 
 
+def test_output_a_character_cant_be_written_in_is_escaped_not_an_error(tmp_path):
+    # As in a pipe on Windows, whose output is cp1252 unless you set PYTHONUTF8, and a project in C:\\Users\\Łukasz.
+    project = tmp_path / "Łukasz"
+    project.mkdir()
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252", "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    result = subprocess.run([sys.executable, "-m", "asink", "check"], cwd=project, env=env, capture_output=True)
+    assert result.returncode == 1 and result.stderr == b""
+    assert result.stdout.decode("cp1252").startswith(f"error  no .asink/agents.toml in {tmp_path}{os.sep}\\u0141ukasz. Run asink init first.")
+
+
 def test_cli_version_check_and_sync(tmp_path, monkeypatch, capsys):
     make_project(tmp_path, BUILDER)
     monkeypatch.chdir(tmp_path)

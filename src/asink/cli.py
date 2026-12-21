@@ -734,6 +734,9 @@ def _release(version: str) -> tuple[tuple[int, ...], bool]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):  # a character the output can't hold, as cp1252 in a pipe on Windows, is escaped
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(
         prog="asink",
         description="Write AI coding agents once in .asink/agents.toml and copy them into the format each coding tool reads.",
