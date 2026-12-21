@@ -181,7 +181,7 @@ Add `--global` to `init`, `sync`, `check` or `watch` for the agents in your home
 
 ## CI and pre-commit
 
-`asink check` changes nothing. It reports on each of asink's files, then the copies, and shows every broken file at once:
+`asink check` changes nothing. It reports on each of asink's files, then on everything `asink sync` would change, such as the copies, and shows every broken file at once:
 
 ```console
 $ asink check

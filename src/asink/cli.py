@@ -337,12 +337,15 @@ def check_tools(tools: object, where: str) -> list[str]:
     return tools
 
 
-def plan(root: Path, tools: list[str] | None = None, missing_ok: bool = False) -> tuple[dict[str, str], list[str]]:
-    """The copies to write, and the old copies to remove, including those of tools no longer in
-    config.toml, or in tools if given, or in an agent's tools. Only files asink generated are ever
-    removed or overwritten, so agents you make in a tool's folder are left alone. A copy edited by
-    hand is an error, never overwritten. With missing_ok, no agents.toml means no agents."""
-    agents = load_agents(root, missing_ok)  # first, so a project without asink's files hears about agents.toml
+def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None] | None = None) -> dict[str, str | None]:
+    """Every change to make, as each file's new text, or None to remove it: the files given, by
+    init, then the .gitignore lines that keep local agents out of git, then the copies, with the
+    old ones removed, including those of tools no longer in config.toml, or in tools if given,
+    or in an agent's tools. Only files asink generated are ever removed or overwritten, so agents
+    you make in a tool's folder are left alone. A copy edited by hand is an error, never
+    overwritten, and so is a change a symlink takes out of the project, all before any is made."""
+    # first, so a project without asink's files hears about agents.toml, unless init is starting it
+    agents = load_agents(root, missing_ok=SOURCE in (files or {}))
     tools = load_config(root) if tools is None else tools
     wanted = {}
     for agent in agents:
@@ -353,13 +356,16 @@ def plan(root: Path, tools: list[str] | None = None, missing_ok: bool = False) -
             else:
                 wanted[f"{_at(root, MARKDOWN_FOLDERS[fmt])}/{agent.stem}.md"] = _fingerprinted(render_markdown(fmt, agent))
     current = {  # but not files whose names start with a dot: no copy's does, and _write writes those first
-        f"{folder}/{path.name}": _read(path)
-        for folder in (*(_at(root, folder) for folder in MARKDOWN_FOLDERS.values()), CODEX_FOLDER)
-        for path in sorted((root / folder).glob("[!.]*"))
+        f"{folder}/{path.name}": _read(path) for folder in _copy_folders(root) for path in sorted((root / folder).glob("[!.]*"))
     }
     writes = {rel: text for rel, text in wanted.items() if current.get(rel) != text}
     stale = [rel for rel, text in current.items() if rel not in wanted and generated(text)]
-    for rel in [*writes, *stale]:  # first, so a symlink out of the project stops sync before it changes anything
+    changes = dict(files or {})
+    # The .gitignore lines go before the copies, so git never sees a local agent's. init adds them before there is one.
+    if not is_home(root) and (files is not None or (root / LOCAL_SOURCE).is_file()) and (ignored := ignore_local(root)):
+        changes[".gitignore"] = ignored
+    changes |= writes | dict.fromkeys(stale)
+    for rel in changes:
         _inside(root, rel)
     # Names that differ only in case, such as Reviewer.md and reviewer.md, or Weiß.md and weiss.md,
     # are one file on macOS, and the first two on Windows, so they count as the same everywhere.
@@ -378,7 +384,12 @@ def plan(root: Path, tools: list[str] | None = None, missing_ok: bool = False) -
             f"{', '.join(map(_named, edited))} {'was' if one else 'were'} edited by hand, so asink won't overwrite {'it' if one else 'them'}. "
             f"Make the change in {SOURCE}{'' if is_home(root) else f' or {LOCAL_SOURCE}'}, then delete {'the copy' if one else 'those copies'} and run {_command(root, 'sync')}."
         )
-    return writes, stale
+    return changes
+
+
+def _copy_folders(root: Path) -> tuple[str, ...]:
+    """Where each tool reads its agents."""
+    return (*(_at(root, folder) for folder in MARKDOWN_FOLDERS.values()), CODEX_FOLDER)
 
 
 def _folded(name: str) -> str:
@@ -388,20 +399,28 @@ def _folded(name: str) -> str:
 
 
 def sync(root: Path) -> list[str]:
-    writes, stale = plan(root)
-    # The .gitignore lines go first, so git never sees a local agent's copies.
-    ignored = ignore_local(root) if (root / LOCAL_SOURCE).is_file() and not is_home(root) else []
-    # Old copies go before new ones, so removing Reviewer.md can't take the reviewer.md written in its place.
-    for rel in stale:
-        _inside(root, rel).unlink(missing_ok=True)  # missing_ok: a hook running at the same time may have removed it
-    for rel, text in writes.items():
-        _write(root, rel, text)
-    return ignored + [f"wrote {rel}" for rel in writes] + [f"removed {_named(rel)}" for rel in stale]
+    return _apply(root, plan(root))
 
 
 def check(root: Path) -> list[str]:
-    writes, stale = plan(root)
-    return [f"out of date: {rel}" for rel in writes] + [f"should be removed: {_named(rel)}" for rel in stale]
+    return [f"{'should be removed' if text is None else 'out of date'}: {_named(rel)}" for rel, text in plan(root).items()]
+
+
+def _apply(root: Path, changes: dict[str, str | None]) -> list[str]:
+    """Make the changes plan() checked, and say what they were. Old files go first, so removing
+    Reviewer.md can't take the reviewer.md written in its place. A copy is written whole, and a
+    file of yours, such as .gitignore, updated."""
+    copies = _copy_folders(root)
+    said = [
+        f"{'removed' if text is None else 'updated' if rel.rpartition('/')[0] not in copies and (root / rel).exists() else 'wrote'} {_named(rel)}"
+        for rel, text in changes.items()
+    ]
+    for rel in [rel for rel, text in changes.items() if text is None]:
+        _inside(root, rel).unlink(missing_ok=True)  # missing_ok: a hook running at the same time may have removed it
+    for rel, text in changes.items():
+        if text is not None:
+            _write(root, rel, text)
+    return said
 
 
 def report(root: Path) -> tuple[list[str], bool]:
@@ -448,10 +467,10 @@ def watch(root: Path, interval: float = 0.5, should_stop: Callable[[], bool] = l
         time.sleep(interval)
 
 
-def ignore_local(root: Path) -> list[str]:
-    """Add the .gitignore lines that keep .asink/agents.local.toml and its copies out of git,
-    if any are missing. Everything else in .gitignore is kept as it is, byte for byte, and the
-    lines end as yours do."""
+def ignore_local(root: Path) -> str | None:
+    """.gitignore with the lines that keep .asink/agents.local.toml and its copies out of git
+    added, or None if none are missing. Everything else in it is kept as it is, byte for byte,
+    and the lines end as yours do."""
     path = root / ".gitignore"
     # surrogateescape: bytes that aren't UTF-8 are written back as they were.
     text = path.read_bytes().decode("utf-8", "surrogateescape") if path.is_file() else ""
@@ -459,10 +478,9 @@ def ignore_local(root: Path) -> list[str]:
     lines = [f"/{LOCAL_SOURCE}", *(f"/{folder}/*{LOCAL}.md" for folder in MARKDOWN_FOLDERS.values()), f"/{CODEX_FOLDER}/*{LOCAL}.toml"]
     missing = [line for line in lines if line not in text.splitlines()]
     if not missing:
-        return []
+        return None
     gap = "" if not text else newline if text.endswith("\n") else newline * 2
-    _write(root, ".gitignore", text + gap + newline.join([GITIGNORE_HEADER, *missing]) + newline)
-    return [f"{'updated' if text else 'wrote'} .gitignore"]
+    return text + gap + newline.join([GITIGNORE_HEADER, *missing]) + newline
 
 
 # Installing hooks.
@@ -547,17 +565,8 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
             files[rel] = None if empty else re.sub("[\ud800-\udfff]", lambda found: f"\\u{ord(found.group()):04x}", text)
     if not (root / SOURCE).exists():
         files[SOURCE] = STARTER.format(sync=_command(root, "sync"))  # which has no agents
-    plan(root, tools, missing_ok=SOURCE in files)  # so a problem in the agents or a copy stops init before it changes anything
-    for rel in files:  # and so does a symlink out of the project
-        _inside(root, rel)
-    changes = []
-    for rel, text in files.items():
-        changes.append(f"{'removed' if text is None else 'updated' if (root / rel).exists() else 'wrote'} {rel}")
-        if text is None:
-            _inside(root, rel).unlink()
-        else:
-            _write(root, rel, text)
-    return changes + ([] if is_home(root) else ignore_local(root)) + sync(root)
+    # With the .gitignore lines and the copies, all checked, so a problem stops init before it changes any file.
+    return _apply(root, plan(root, tools, files))
 
 
 def _without_asink(entry: object, event: str) -> object:

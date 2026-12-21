@@ -263,10 +263,10 @@ def test_sync_doesnt_mind_an_old_copy_another_hook_removed_first(tmp_path, monke
     plan = cli.plan
 
     def another_hook_removes_them(root):
-        writes, stale = plan(root)
-        for rel in stale:
+        changes = plan(root)
+        for rel in [rel for rel, text in changes.items() if text is None]:
             (root / rel).unlink()
-        return writes, stale
+        return changes
 
     monkeypatch.setattr(cli, "plan", another_hook_removes_them)
     assert sum(change.startswith("removed") for change in sync(root)) == 6
@@ -1183,26 +1183,26 @@ OUT_OF_THE_PROJECT = r"leads to .*other.*, out of the project, through a symlink
 ])
 def test_sync_never_changes_files_through_a_symlink_out_of_the_project(tmp_path, monkeypatch, capsys, link, target):
     project, other = linked_project(tmp_path, link, target)
-    before = snapshot(other)
+    before, project_before = snapshot(other), snapshot(project)
     with pytest.raises(ValueError, match=OUT_OF_THE_PROJECT):
         sync(project)
-    if link != ".gitignore":  # check looks only at the copies
-        with pytest.raises(ValueError, match=OUT_OF_THE_PROJECT):
-            check(project)
+    with pytest.raises(ValueError, match=OUT_OF_THE_PROJECT):  # as check sees what sync would change
+        check(project)
     reply = json.loads(run_hook(project, monkeypatch, capsys, "SessionStart").out)  # a hook still never fails
     assert re.search(OUT_OF_THE_PROJECT, reply["hookSpecificOutput"]["additionalContext"])
     run_watch(project)
     assert re.search(OUT_OF_THE_PROJECT, capsys.readouterr().err)
-    assert snapshot(other) == before
+    assert snapshot(other) == before and snapshot(project) == project_before
 
 
 @pytest.mark.parametrize("link", [".claude", ".claude/settings.json", ".gitignore", ".asink"])
 def test_init_never_changes_files_through_a_symlink_out_of_the_project(tmp_path, link):
     project, other = linked_project(tmp_path, link)
-    before = snapshot(other)
+    before, project_before = snapshot(other), snapshot(project)
     with pytest.raises(ValueError, match=OUT_OF_THE_PROJECT):
         init(project, list(reversed(cli.TOOLS)))  # tools in another order, so config.toml changes too
     assert snapshot(other) == before
+    assert snapshot(project) == project_before  # nothing half done in the project either
 
 
 @pytest.mark.parametrize("python", ["3.12.11, 3.13.4 or later", "earlier"])
@@ -1245,14 +1245,14 @@ def test_symlinks_into_gits_own_files_are_never_followed(tmp_path, link, target)
     git(root, "init", "-q")
     write(root / ".asink/agents.local.toml", NOTES)  # so sync adds lines to .gitignore
     symlink(root / link, root / target)
-    before = snapshot(root / ".git")
+    before = snapshot(root)
     refused = rf"^{re.escape(link)} leads to .+, among git's own files, through a symlink, so asink won't touch it\.$"
     with pytest.raises(ValueError, match=refused):
         init(root, ["claude-code"])
     if link == ".gitignore":  # sync leaves settings files alone
         with pytest.raises(ValueError, match=refused):
             sync(root)
-    assert snapshot(root / ".git") == before
+    assert snapshot(root) == before  # neither .git nor the rest of the project
     assert not (root / ".GIT").exists() or os.path.samefile(root / ".GIT", root / ".git")  # none made beside it
 
 
