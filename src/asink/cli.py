@@ -647,7 +647,7 @@ def _ours(command: object, event: str) -> bool:
     """Whether a hook's command is one asink adds for the event: in a project, asink sync by name, and in
     your home folder, a Python by its full path, quoted for a shell or not, which may be one asink has
     since moved from, or asink by name, as before 0.15.1. Not a list, which a command may be too."""
-    python = r"""(?:'[^']*'|"[^"]*"|[^\s'"])+ -I -m """  # a word, in or out of quotes
+    python = r"""(?:'[^']*'|"[^"]*"|[^\s'"])+ -E -P -m """  # a word, in or out of quotes
     found = isinstance(command, str) and re.fullmatch(rf"{HOOK_COMMAND} --hook {re.escape(event)}|(?:{python})?{HOOK_COMMAND} --global --hook {re.escape(event)}", command)
     return bool(found)
 
@@ -657,13 +657,17 @@ def _hook_command(root: Path, setting: str, event: str) -> str:
     name, since the file is committed. In your home folder, the Python asink runs on, by its full path,
     so no tool looks asink up. On Windows, cmd.exe looks in the folder it's in first, the project's,
     where a cloned repo can leave an asink.cmd, and Codex runs your hooks there even before you trust
-    the project. -I keeps that Python from reading PYTHONPATH, or a module in the current folder."""
+    the project. -E keeps that Python from reading PYTHONPATH and PYTHONHOME, and -P from importing a
+    module in the current folder. Not -I, which adds -s, and so leaves out pip install --user's asink."""
     if not is_home(root):
         return f"{HOOK_COMMAND} --hook {event}"
     python = _shell_word(sys.executable, setting)
     if python is None:  # PowerShell and Git Bash, which read it differently in quotes, never look in the current folder
         return f"{HOOK_COMMAND} --global --hook {event}"
-    return f"{python} -I -m asink sync --global --hook {event}"
+    # Neither flag stops PYTHONEXECUTABLE, or on macOS __PYVENV_LAUNCHER__, from pointing Python at another
+    # virtualenv's asink. They'd come from the tool's own environment, which no project sets, so it's trusted,
+    # as its PATH is: whoever sets it could set DYLD_INSERT_LIBRARIES or LD_PRELOAD as well.
+    return f"{python} -E -P -m asink sync --global --hook {event}"
 
 
 def _shell_word(path: str, setting: str, windows: bool = os.name == "nt") -> str | None:

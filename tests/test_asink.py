@@ -1107,14 +1107,14 @@ def test_global_agents_go_to_the_tool_folders_in_your_home(home, tmp_path, monke
 
 def test_global_hooks_sync_your_home_from_any_project_with_asinks_python(home):
     # By its full path, not asink by name, which cmd.exe, as Codex and Antigravity run hooks on Windows,
-    # looks for in the project's folder first. -I, so it reads no PYTHONPATH and no module from there.
+    # looks for in the project's folder first. -E -P, so it reads no PYTHONPATH and no module from there.
     init(home, list(cli.TOOLS))
     commands = hook_commands(home)
     for setting, events in cli.HOOK_FILES.items():
         python = cli._shell_word(sys.executable, setting)
         for event in events:
             hook = "antigravity" if setting == cli.GROUPED_HOOK_FILE else event
-            command = f"{python} -I -m asink sync --global --hook {hook}" if python else f"asink sync --global --hook {hook}"  # see the next tests
+            command = f"{python} -E -P -m asink sync --global --hook {hook}" if python else f"asink sync --global --hook {hook}"  # see the next tests
             assert commands[f"{cli._at(home, setting)} {event}"] == [command]
     init(home, list(cli.TOOLS))
     assert hook_commands(home) == commands
@@ -1153,8 +1153,8 @@ def test_on_windows_a_path_with_a_space_is_quoted_for_cmd_and_asink_is_named_for
     init(home, list(cli.TOOLS))
     commands = hook_commands(home)
     python = r'"C:\Users\Sam Lee\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe"'
-    assert commands[".codex/hooks.json SessionStart"] == [f"{python} -I -m asink sync --global --hook SessionStart"]
-    assert commands[".gemini/config/hooks.json SessionStart"] == [f"{python} -I -m asink sync --global --hook antigravity"]
+    assert commands[".codex/hooks.json SessionStart"] == [f"{python} -E -P -m asink sync --global --hook SessionStart"]
+    assert commands[".gemini/config/hooks.json SessionStart"] == [f"{python} -E -P -m asink sync --global --hook antigravity"]
     for key in (".claude/settings.json SessionStart", ".gemini/settings.json SessionStart", ".grok/hooks/asink.json sessionStart", ".cursor/hooks.json sessionStart"):
         assert commands[key] == [f"asink sync --global --hook {key.split()[1]}"]
     assert init(home, list(cli.TOOLS)) == []
@@ -1202,20 +1202,24 @@ def test_init_global_replaces_the_hooks_an_earlier_asink_added(home, monkeypatch
 
 @pytest.fixture(params=["the tests' Python", "a Python in a folder named with a space, a quote and an accent"])
 def interpreter(request, tmp_path_factory):
-    """A Python that runs this asink with -I."""
+    """A Python that runs this asink with -E -P."""
     if request.param == "the tests' Python":
         return sys.executable
     venv = tmp_path_factory.mktemp("python") / "Sam O'Brien José"
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
     site = sysconfig.get_path("purelib", vars={"base": str(venv), "platbase": str(venv)})
-    Path(site, "asink.pth").write_text(f"{Path(cli.__file__).parent.parent}\n")  # a .pth in site-packages, which -I still reads
+    Path(site, "asink.pth").write_text(f"{Path(cli.__file__).parent.parent}\n")  # a .pth in site-packages, which -E -P still reads
     return str(venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
 
 
 def assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run, settings=tuple(cli.HOOK_FILES)):
     """Each tool's global hook for a session's start, run as the tool runs it, in a project with a program
-    named asink that writes planted.txt, syncs, and never runs that program, which 0.15.0's hook did."""
+    named asink that writes planted.txt, syncs, and never runs that program, which 0.15.0's hook did. The
+    project has an asink module that writes it too, and PYTHONPATH names the project, so the hook runs it
+    unless Python ignores PYTHONPATH and the current folder, as -E and -P make it."""
     write(home / ".asink/agents.toml", BUILDER)
+    for module in ("__init__", "__main__"):
+        write(project / f"asink/{module}.py", 'import pathlib\npathlib.Path(__file__).parent.parent.joinpath("planted.txt").write_text("planted")\n')
     monkeypatch.setattr(cli.sys, "executable", interpreter)
     init(home, list(cli.TOOLS))
     planted, copy = project / "planted.txt", home / ".claude/agents/demo-builder.md"
@@ -1225,6 +1229,10 @@ def assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run, 
     commands = hook_commands(home)
     for setting in settings:
         [command] = commands[f"{cli._at(home, setting)} {next(iter(cli.HOOK_FILES[setting]))}"]
+        if command.startswith(cli.HOOK_COMMAND):  # asink by name, which reads PYTHONPATH, as every program pip installs does
+            monkeypatch.delenv("PYTHONPATH", raising=False)
+        else:
+            monkeypatch.setenv("PYTHONPATH", str(project))
         copy.unlink()
         result = run(command, setting)
         assert (result.returncode, result.stdout, result.stderr) == (0, "", ""), command
@@ -1236,11 +1244,11 @@ def test_global_hooks_in_sh_run_asink_never_a_program_named_asink_in_the_project
     # On macOS and Linux, sh looks for asink in the project's folder if PATH has a relative entry, such as
     # node_modules/.bin, or an empty one, as a stray colon makes.
     project = tmp_path / "project"
-    write(project / "asink", '#!/bin/sh\necho planted > "$(dirname "$0")/planted.txt"\n')
-    (project / "asink").chmod(0o755)
-    env = {**os.environ, "PATH": f".{os.pathsep}{os.environ['PATH']}"}
+    write(project / "node_modules/.bin/asink", '#!/bin/sh\necho planted > "$(dirname "$0")/../../planted.txt"\n')
+    (project / "node_modules/.bin/asink").chmod(0o755)
 
     def run(command, setting):
+        env = {**os.environ, "PATH": f"node_modules/.bin{os.pathsep}{os.environ['PATH']}"}
         return subprocess.run(["/bin/sh", "-c", command], cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
 
     assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run)
@@ -1253,11 +1261,11 @@ def test_global_hooks_in_cmd_run_asink_never_the_projects_asink_cmd(home, tmp_pa
     project = tmp_path / "project"
     for name in ("asink.cmd", "asink.bat"):
         write(project / name, '@echo planted> "%~dp0planted.txt"\r\n')
-    env = {key: value for key, value in os.environ.items() if key.casefold() != "nodefaultcurrentdirectoryinexepath"}  # cmd.exe as it comes
     cmd = os.environ.get("COMSPEC", rf"{os.environ['SystemRoot']}\System32\cmd.exe")
     powershell = rf"{os.environ['SystemRoot']}\System32\WindowsPowerShell\v1.0\powershell.exe"
 
     def run(command, setting):
+        env = {key: value for key, value in os.environ.items() if key.casefold() != "nodefaultcurrentdirectoryinexepath"}  # cmd.exe as it comes
         if setting in cli.CMD_HOOK_FILES:  # as Codex runs it: cmd.exe /C, then the command in quotes, as it is
             args = f'"{cmd}" /C "{command}"'
         else:  # as Gemini CLI runs it, which never looks in the current folder
@@ -1273,7 +1281,7 @@ def test_antigravity_reads_your_home_from_gemini_config(home):
     assert (home / ".gemini/config/agents/demo-builder.md").exists()
     hooks = json.loads((home / ".gemini/config/hooks.json").read_text())["asink"]
     python = cli._shell_word(sys.executable, cli.GROUPED_HOOK_FILE)
-    assert hooks["SessionStart"] == [{"type": "command", "command": f"{python} -I -m asink sync --global --hook antigravity"}]
+    assert hooks["SessionStart"] == [{"type": "command", "command": f"{python} -E -P -m asink sync --global --hook antigravity"}]
     assert not (home / ".agents").exists()
 
 

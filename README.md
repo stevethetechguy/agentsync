@@ -125,10 +125,10 @@ It works as in a project, with your home folder in the project's place. It asks 
 These hooks run in every project you open, so they name the Python asink is installed with by its full path, rather than `asink`, which a tool would look up:
 
 ```text
-/Users/sam/.local/share/uv/tools/asink-cli/bin/python -I -m asink sync --global --hook SessionStart
+/Users/sam/.local/share/uv/tools/asink-cli/bin/python -E -P -m asink sync --global --hook SessionStart
 ```
 
-On Windows, cmd.exe, which Codex and Antigravity run hooks through, looks for `asink` in the project's folder before it looks on your PATH, and Codex runs your own hooks even in a project you haven't trusted. So with `asink` by name, a cloned repository's `asink.cmd` would run as soon as you opened it in Codex. `-I` keeps that Python from reading `PYTHONPATH`, or a module in the project's folder. A project's hooks still run asink by name, since they're committed for everyone: [What it writes](#what-it-writes) says what asink does about a program named asink in a project.
+On Windows, cmd.exe, which Codex and Antigravity run hooks through, looks for `asink` in the project's folder before it looks on your PATH, and Codex runs your own hooks even in a project you haven't trusted. So with `asink` by name, a cloned repository's `asink.cmd` would run as soon as you opened it in Codex. `-E` keeps that Python from reading `PYTHONPATH`, and `-P` from importing a module in the project's folder. A project's hooks still run asink by name, since they're committed for everyone: [What it writes](#what-it-writes) says what asink does about a program named asink in a project.
 
 The path is quoted where each tool's shell needs it. On Windows, Claude Code, Gemini CLI and Grok Build run hooks through PowerShell or Git Bash, which read quotes differently, so if the path has a space or another character that needs quotes, their hooks run `asink sync --global` by name instead. Neither shell looks in the current folder. `asink check --global` reports hooks that still run asink by name, as before 0.15.1, or that run a Python asink has moved from, and `asink init --global` updates them. Codex then asks you to trust them again in `/hooks`, since their command changed.
 
