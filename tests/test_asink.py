@@ -1155,6 +1155,27 @@ def test_agents_are_never_read_through_a_symlink_out_of_the_project(tmp_path, mo
     assert not any((project / folder).exists() for folder in (".claude", ".codex", ".gemini", ".grok", ".agents"))
 
 
+@pytest.mark.parametrize("link, target", [
+    (".gitignore", ".git/config"),  # which git would then refuse to read
+    (".gitignore", ".GIT/config"),  # the same file, where names differ only in case
+    (".claude/settings.json", ".git/hooks/post-checkout"),
+])
+def test_symlinks_into_gits_own_files_are_never_followed(tmp_path, link, target):
+    root = make_project(tmp_path, BUILDER)
+    git(root, "init", "-q")
+    write(root / ".asink/agents.local.toml", NOTES)  # so sync adds lines to .gitignore
+    symlink(root / link, root / target)
+    before = snapshot(root / ".git")
+    refused = rf"^{re.escape(link)} leads to .+, among git's own files, through a symlink, so asink won't touch it\.$"
+    with pytest.raises(ValueError, match=refused):
+        init(root, ["claude-code"])
+    if link == ".gitignore":  # sync leaves settings files alone
+        with pytest.raises(ValueError, match=refused):
+            sync(root)
+    assert snapshot(root / ".git") == before
+    assert not (root / ".GIT").exists() or os.path.samefile(root / ".GIT", root / ".git")  # none made beside it
+
+
 def test_symlinks_inside_the_project_keep_working(tmp_path):
     root = make_project(tmp_path, BUILDER)
     set_tools(root, "claude-code")

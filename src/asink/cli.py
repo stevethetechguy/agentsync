@@ -640,13 +640,18 @@ def _real(path: Path) -> Path:
 
 def _inside(root: Path, rel: str) -> Path:
     """Where root / rel really is, for asink to read or change it there and nowhere else. In a
-    project, an error if a symlink takes it out of the project, as one a cloned repo commits could."""
+    project, an error if a symlink takes it out of the project, as one a cloned repo commits could,
+    or into git's own files in .git."""
     try:
         place, project = _real(root / rel), _real(root)
     except OSError as error:
         raise ValueError(f"{rel} leads through symlinks asink can't follow ({error.strerror}), so asink won't touch it.") from None
-    if not (is_home(root) or place.is_relative_to(project)):
+    if is_home(root):
+        return place
+    if not place.is_relative_to(project):
         raise ValueError(f"{rel} leads to {place}, out of the project, through a symlink, so asink won't touch it.")
+    if ".git" in (part.casefold() for part in place.relative_to(project).parts):  # .GIT too, where it's the same folder
+        raise ValueError(f"{rel} leads to {place.relative_to(project).as_posix()}, among git's own files, through a symlink, so asink won't touch it.")
     return place
 
 
