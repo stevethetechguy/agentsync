@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -315,6 +316,8 @@ def plan(root: Path) -> tuple[dict[str, str], list[str]]:
     }
     writes = {rel: text for rel, text in wanted.items() if current.get(rel) != text}
     stale = [rel for rel, text in current.items() if rel not in wanted and generated(text)]
+    for rel in [*writes, *stale]:  # first, so a symlink out of the project stops sync before it changes anything
+        _inside(root, rel)
     theirs = [rel for rel in writes if rel in current and not generated(current[rel])]
     if theirs:  # such as your own agent with the same name, or a copy whose header was lost
         one = len(theirs) == 1
@@ -337,9 +340,9 @@ def sync(root: Path) -> list[str]:
     # The .gitignore lines go first, so git never sees a local agent's copies.
     ignored = ignore_local(root) if (root / LOCAL_SOURCE).is_file() and not is_home(root) else []
     for rel, text in writes.items():
-        _write(root / rel, text)
+        _write(root, rel, text)
     for rel in stale:
-        (root / rel).unlink()
+        _inside(root, rel).unlink()
     return ignored + [f"wrote {rel}" for rel in writes] + [f"removed {rel}" for rel in stale]
 
 
@@ -402,7 +405,7 @@ def ignore_local(root: Path) -> list[str]:
     if not missing:
         return []
     gap = "" if not text else "\n" if text.endswith("\n") else "\n\n"
-    _write(path, text + gap + "\n".join([GITIGNORE_HEADER, *missing]) + "\n")
+    _write(root, ".gitignore", text + gap + "\n".join([GITIGNORE_HEADER, *missing]) + "\n")
     return [f"{'updated' if text else 'wrote'} .gitignore"]
 
 
@@ -437,7 +440,7 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
     config = CONFIG_HEADER.format(init=_command(root, "init")) + f"tools = [{', '.join(json.dumps(tool) for tool in tools)}]\n"
     if _read(root / CONFIG) != config:
         changes.append(f"{'updated' if (root / CONFIG).exists() else 'wrote'} {CONFIG}")
-        _write(root / CONFIG, config)
+        _write(root, CONFIG, config)
     hooked = {TOOLS[tool][2] for tool in tools}
     for setting, events in HOOK_FILES.items():
         rel = _at(root, setting)
@@ -468,15 +471,15 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
             if not hooks:
                 del settings["hooks"]
         if not settings:
-            path.unlink()
+            _inside(root, rel).unlink()
             changes.append(f"removed {rel}")
             continue
         text = json.dumps(settings, indent=2) + "\n"
         if _read(path) != text:
             changes.append(f"{'updated' if path.exists() else 'wrote'} {rel}")
-            _write(path, text)
+            _write(root, rel, text)
     if not (root / SOURCE).exists():
-        _write(root / SOURCE, STARTER.format(sync=_command(root, "sync")))
+        _write(root, SOURCE, STARTER.format(sync=_command(root, "sync")))
         changes.append(f"wrote {SOURCE}")
     return changes + ([] if is_home(root) else ignore_local(root)) + sync(root)
 
@@ -510,7 +513,16 @@ def _read(path: Path) -> str | None:
     return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
 
 
-def _write(path: Path, text: str) -> None:
+def _inside(root: Path, rel: str) -> Path:
+    """root / rel. In a project, an error if a symlink takes it out of the project, as one a cloned repo commits could."""
+    place = Path(os.path.realpath(root / rel))  # os.path, as Path.resolve() raises on a symlink loop in Python 3.12
+    if not (is_home(root) or place.is_relative_to(os.path.realpath(root))):
+        raise ValueError(f"{rel} leads to {place}, out of the project, through a symlink, so asink won't change it.")
+    return root / rel
+
+
+def _write(root: Path, rel: str, text: str) -> None:
+    path = _inside(root, rel)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8", newline="\n")
 

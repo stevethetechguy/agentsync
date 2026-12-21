@@ -1,7 +1,9 @@
+import inspect
 import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -667,6 +669,102 @@ def test_global_paths_start_at_your_home(home, tmp_path, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["systemMessage"].startswith("asink: ~/.asink/agents.toml: [agents.demo-qa]: unknown field 'readOnly'.")
     assert cli.main(["check", "--global"]) == 1
     assert capsys.readouterr().out.startswith("error  ~/.asink/agents.toml: [agents.demo-qa]")
+
+
+# Staying inside the project.
+
+
+def symlink(link, target):
+    """link -> target, or skip where making a symlink needs rights the tests don't have, as on Windows."""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(target, link, target_is_directory=target.is_dir())
+    except OSError:
+        pytest.skip("can't make symlinks here")
+
+
+def snapshot(folder):
+    return {str(path.relative_to(folder)): path.read_bytes() if path.is_file() else "folder" for path in sorted(folder.rglob("*"))}
+
+
+def linked_project(tmp_path, link, target=None):
+    """A project, as a cloned repo could be, with link pointing to the same place in another folder:
+    one set up with asink, like your home folder."""
+    other = make_project(tmp_path / "other", QA, BUILDER)
+    init(other)
+    write(other / ".gitignore", "node_modules/\n")  # files of yours, which asink would change
+    write(other / ".claude/settings.json", '{"permissions": {"allow": ["Bash(ls)"]}}')
+    project = make_project(tmp_path / "project", BUILDER.replace("You build things.", "You build more."))
+    write(project / ".asink/agents.local.toml", NOTES)  # so sync writes .gitignore too
+    if (project / link).is_dir():
+        shutil.rmtree(project / link)
+    symlink(project / link, other / (target or link))
+    return project, other
+
+
+OUT_OF_THE_PROJECT = r"leads to .*other.*, out of the project, through a symlink, so asink won't change it\."
+
+
+@pytest.mark.parametrize("link, target", [
+    (".claude", None),  # a whole tool folder
+    (".codex/agents", None),
+    (".gemini/agents/demo-builder.md", None),  # one copy
+    (".gitignore", None),
+    (".gitignore", "made-by-asink"),  # a link to nothing yet
+])
+def test_sync_never_changes_files_through_a_symlink_out_of_the_project(tmp_path, monkeypatch, capsys, link, target):
+    project, other = linked_project(tmp_path, link, target)
+    before = snapshot(other)
+    with pytest.raises(ValueError, match=OUT_OF_THE_PROJECT):
+        sync(project)
+    if link != ".gitignore":  # check looks only at the copies
+        with pytest.raises(ValueError, match=OUT_OF_THE_PROJECT):
+            check(project)
+    reply = json.loads(run_hook(project, monkeypatch, capsys, "SessionStart").out)  # a hook still never fails
+    assert re.search(OUT_OF_THE_PROJECT, reply["hookSpecificOutput"]["additionalContext"])
+    run_watch(project)
+    assert re.search(OUT_OF_THE_PROJECT, capsys.readouterr().err)
+    assert snapshot(other) == before
+
+
+@pytest.mark.parametrize("link", [".claude", ".claude/settings.json", ".gitignore", ".asink"])
+def test_init_never_changes_files_through_a_symlink_out_of_the_project(tmp_path, link):
+    project, other = linked_project(tmp_path, link)
+    before = snapshot(other)
+    with pytest.raises(ValueError, match=OUT_OF_THE_PROJECT):
+        init(project, list(reversed(cli.TOOLS)))  # tools in another order, so config.toml changes too
+    assert snapshot(other) == before
+
+
+def test_symlinks_inside_the_project_keep_working(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    set_tools(root, "claude-code")
+    (root / "shared").mkdir()
+    symlink(root / ".claude/agents", root / "shared")
+    assert sync(root) == ["wrote .claude/agents/demo-builder.md"]
+    assert (root / ".claude/agents").is_symlink()
+    assert "You build things." in (root / "shared/demo-builder.md").read_text()
+    assert check(root) == []
+
+
+def test_your_home_folder_follows_symlinks_as_dotfiles_use_them(home, tmp_path):
+    dotfiles = tmp_path / "dotfiles"
+    write(dotfiles / "claude/settings.json", '{"theme": "dark"}')
+    symlink(home / ".claude", dotfiles / "claude")
+    write(home / ".asink/agents.toml", BUILDER)
+    init(home, ["claude-code"])
+    assert (home / ".claude").is_symlink()
+    assert (dotfiles / "claude/agents/demo-builder.md").exists()
+    assert json.loads((dotfiles / "claude/settings.json").read_text())["theme"] == "dark"
+
+
+def test_every_write_and_removal_goes_through_the_symlink_check():
+    # So new code can't write or delete through a symlink out of the project by mistake.
+    writes = re.compile(r"\.(unlink|mkdir|write_text|write_bytes|rename|touch|rmdir)\(|\bos\.replace\(|\bopen\(")
+    allowed = inspect.getsource(cli._write)
+    for line in inspect.getsource(cli).splitlines():
+        if writes.search(line):
+            assert "_inside(" in line or line in allowed, line
 
 
 # Command line.
