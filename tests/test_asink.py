@@ -127,6 +127,17 @@ def test_crlf_parses_like_lf():
     assert (agent.name, agent.description, agent.instructions) == ("tricky", "It's fine", "Body\n")
 
 
+def test_whitespace_fixers_have_nothing_to_change_in_a_copy(tmp_path):
+    # pre-commit's trailing-whitespace and end-of-file-fixer hooks would otherwise change the copies,
+    # which asink would then call edited by hand.
+    root = make_project(tmp_path, "[agents.x]\ndescription = 'd'\ninstructions = '''\nWrite clear docs.  \nKeep them short.\t\n\n\n'''\n")
+    sync(root)
+    for rel in copies("x"):
+        text = (root / rel).read_text()
+        assert text == "\n".join(line.rstrip() for line in text.split("\n")).rstrip("\n") + "\n", rel
+    assert parse_agents((root / ".asink/agents.toml").read_text())[0].instructions == "Write clear docs.\nKeep them short.\n"
+
+
 def test_instructions_get_a_final_newline():
     assert parse_one("[agents.x]\ndescription = 'd'\ninstructions = 'One line.'\n").instructions == "One line.\n"
 

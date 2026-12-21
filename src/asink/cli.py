@@ -161,8 +161,9 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list
         # \r\n and \r, as escapes can write them, become \n, as a copy is read back: by asink, which
         # would see a hand edit, and by Codex, whose TOML can't hold a lone \r.
         instructions = fields["instructions"].replace("\r\n", "\n").replace("\r", "\n")
-        if not instructions.endswith("\n"):
-            instructions += "\n"
+        # Spaces at the ends of lines, and blank lines at the end, go: whitespace fixers such as pre-commit's
+        # would take them out of the copies, which asink would then see as edited by hand.
+        instructions = re.sub(r"[ \t\v\f]+$", "", instructions, flags=re.MULTILINE).rstrip("\n") + "\n"
         agents.append(Agent(name, fields["description"], fields.get("readonly", False), instructions, local, tuple(fields.get("tools", ()))))
     return agents
 
