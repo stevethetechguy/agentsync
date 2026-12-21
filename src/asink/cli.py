@@ -7,6 +7,7 @@ import argparse
 import errno
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -520,7 +521,8 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
             continue  # a tool you don't use, with no asink hook to take out
         try:
             raw = path.read_text(encoding="utf-8") if path.exists() else "{}"
-            settings, before = json.loads(raw), json.loads(raw)  # before, to see whether init changes anything
+            read = lambda: json.loads(raw, parse_float=_number, parse_constant=_number)
+            settings, before = read(), read()  # before, to see whether init changes anything
         except (ValueError, RecursionError) as error:
             raise ValueError(f"{rel} isn't valid JSON: {_reason(error)}") from None
         if not isinstance(settings, dict):
@@ -556,7 +558,7 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
                 del settings["hooks"]
         if settings != before:  # so a file init has nothing to change in stays exactly as it was
             indent = re.search(r"\n([ \t]+)\S", raw)  # yours, or 2 spaces
-            text = json.dumps(settings, indent=indent.group(1) if indent else 2, ensure_ascii=False) + "\n"
+            text = json.dumps(settings, indent=indent.group(1) if indent else 2, ensure_ascii=False, allow_nan=False) + "\n"
             empty = not settings or (setting == FLAT_HOOK_FILE and set(settings) == {"version"})
             # Characters as they are, except a lone surrogate, from an escape such as \ud800, which UTF-8 can't hold.
             files[rel] = None if empty else re.sub("[\ud800-\udfff]", lambda found: f"\\u{ord(found.group()):04x}", text)
@@ -564,6 +566,16 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
         files[SOURCE] = STARTER.format(sync=_command(root, "sync"))  # which has no agents
     # With the .gitignore lines and the copies, all checked, so a problem stops init before it changes any file.
     return _apply(root, plan(root, tools, files))
+
+
+def _number(text: str) -> float:
+    """A number in a settings file, or an error for one JSON can't hold: NaN and Infinity, which Python
+    reads though they aren't JSON, and a number too big for a float, as 1e400, which it reads as infinity.
+    Written back, each would be NaN or Infinity, which the tools' JSON readers reject."""
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError(f"{_named(text)} isn't a number JSON can hold")
+    return number
 
 
 def _without_asink(entry: object, event: str) -> object:

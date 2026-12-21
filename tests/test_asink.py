@@ -1012,6 +1012,18 @@ def test_init_explains_a_broken_settings_file(tmp_path):
         init(root)
 
 
+@pytest.mark.parametrize("number", ["1e400", "-1e400", "NaN", "Infinity", "-Infinity"])
+def test_init_refuses_a_number_it_would_write_back_as_something_that_isnt_json(tmp_path, number):
+    # Python reads NaN and Infinity, which aren't JSON, and 1e400 as infinity, and wrote them back as NaN or
+    # Infinity, so the tools' JSON readers rejected the whole file, with the deny rules beside them.
+    root = make_project(tmp_path, BUILDER)
+    write(root / ".claude/settings.json", f'{{"cleanupPeriodDays": {number}, "permissions": {{"deny": ["Read(./.env)"]}}}}\n')
+    before = snapshot(root)
+    with pytest.raises(ValueError, match=rf"^\.claude/settings\.json isn't valid JSON: {re.escape(number)} isn't a number JSON can hold$"):
+        init(root, ["claude-code"])
+    assert snapshot(root) == before
+
+
 @pytest.mark.parametrize("text", ["[]", '"hooks"', "null"])
 def test_init_explains_a_settings_file_that_isnt_an_object(tmp_path, text):
     root = make_project(tmp_path, BUILDER)
