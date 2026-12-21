@@ -683,6 +683,11 @@ def _write(root: Path, rel: str, text: str) -> None:
             file.write(text)
         if place.exists():
             shutil.copymode(place, new)  # exactly, as your umask may have left out some of it
+        for wait in (0.05, 0.1, 0.2, 0.4):  # Windows can't replace a file another hook has open, so wait a moment
+            try:
+                return os.replace(new, place)
+            except PermissionError:
+                time.sleep(wait)
         os.replace(new, place)
     finally:
         new.unlink(missing_ok=True)

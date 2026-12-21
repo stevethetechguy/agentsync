@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import tomllib
 from pathlib import Path
 
@@ -320,6 +321,39 @@ def test_a_private_files_new_text_is_private_while_asink_writes_it(tmp_path, mon
         os.umask(umask)
     assert [mode for name, mode in created.items() if name.startswith(".settings.json.")] == [0o600]
     assert created[next(name for name in created if name.startswith(".demo-builder.md."))] == 0o644  # a new file, as before
+
+
+def test_a_copy_another_hook_has_open_is_replaced_once_its_let_go(tmp_path, monkeypatch):
+    # Windows can't replace a file another program has open: it gives PermissionError, here twice.
+    root = make_project(tmp_path, BUILDER)
+    set_tools(root, "claude-code")
+    sync(root)
+    write(root / ".asink/agents.toml", BUILDER.replace("You build things.", "You build more."))
+    replace, refused = os.replace, []
+
+    def busy(source, target):
+        if len(refused) < 2:
+            refused.append(target)
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", busy)
+    assert sync(root) == ["wrote .claude/agents/demo-builder.md"] and len(refused) == 2
+    assert "You build more." in (root / ".claude/agents/demo-builder.md").read_text()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to replace a file that's open")
+def test_a_copy_another_hook_is_reading_on_windows_is_still_replaced(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    set_tools(root, "claude-code")
+    sync(root)
+    write(root / ".asink/agents.toml", BUILDER.replace("You build things.", "You build more."))
+    reading = open(root / ".claude/agents/demo-builder.md")  # as another hook reads it, for a moment
+    threading.Timer(0.1, reading.close).start()
+    try:
+        assert sync(root) == ["wrote .claude/agents/demo-builder.md"]
+    finally:
+        reading.close()
 
 
 def test_sync_leaves_alone_a_file_another_asink_is_writing(tmp_path):
