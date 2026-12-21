@@ -21,6 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      UV_PYTHON_PREFERENCE: only-managed  # uv's own build of the newest 3.12, as the tests use, not Ubuntu's 3.12.3
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
