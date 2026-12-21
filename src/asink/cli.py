@@ -658,8 +658,7 @@ def upgrade(version: str | None = None) -> None:
     target = version.removeprefix("v") if version else newest
     if target not in pypi["releases"]:
         raise ValueError(f"version {target} doesn't exist, so nothing changed. The newest is {newest}.")
-    release = lambda name: tuple(int(number) for number in re.findall(r"\d+", name))
-    if target == __version__ or (not version and release(newest) < release(__version__)):
+    if target == __version__ or (not version and _release(newest) < _release(__version__)):
         print(f"asink {__version__} is already installed.")  # plain upgrade never goes back
         return
     # uv and pipx each leave a file in the environment they install a tool into. The newest
@@ -674,6 +673,12 @@ def upgrade(version: str | None = None) -> None:
     print(f"asink {__version__} -> {target}: {' '.join(command)}", flush=True)
     if not shutil.which(command[0]) or subprocess.run(command).returncode:
         raise ValueError(f"the upgrade didn't finish. Run it yourself: {' '.join(command)}")
+
+
+def _release(version: str) -> tuple[tuple[int, ...], bool]:
+    """A version's numbers, then whether it's final, so 0.13.0rc1 and 0.13.0.dev0 come before 0.13.0."""
+    numbers = re.match(r"\d+(?:\.\d+)*", version).group()
+    return tuple(int(number) for number in numbers.split(".")), numbers == version
 
 
 # Command line.

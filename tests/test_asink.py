@@ -1390,6 +1390,13 @@ def test_upgrade_never_goes_back_unless_you_name_the_version(pypi, monkeypatch, 
     assert pypi == [["uv", "tool", "install", "--refresh-package", "asink-cli", "asink-cli==0.12.0"]]
 
 
+@pytest.mark.parametrize("installed", ["0.13.0rc1", "0.13.0b2", "0.13.0.dev0"])
+def test_upgrade_moves_from_a_prerelease_to_its_release(pypi, monkeypatch, installed):
+    monkeypatch.setattr(cli, "__version__", installed)
+    assert cli.main(["upgrade"]) == 0
+    assert pypi == [["uv", "tool", "install", "--refresh-package", "asink-cli", "asink-cli@latest"]]
+
+
 def test_upgrade_uses_pipx_when_pipx_installed_asink(pypi, tmp_path):
     (tmp_path / "uv-receipt.toml").unlink()
     (tmp_path / "pipx_metadata.json").write_text("{}")
