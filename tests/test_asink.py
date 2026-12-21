@@ -174,12 +174,19 @@ def test_instructions_get_a_final_newline():
     ("[agents]\nx = 'd'\n", "must be a section"),
     ("[agents.My_Agent]\ndescription = 'd'\ninstructions = 'i'\n", "lowercase"),
     ('[agents."x\\n"]\ndescription = "d"\ninstructions = "i"\n', r'\[agents\."x\\n"\]: a name is lowercase'),  # a file named "x<newline>.md"
+    *((f"[agents.{name}]\ndescription = 'd'\ninstructions = 'i'\n", rf"\[agents\.{name}\]: Windows keeps that name for a device")
+      for name in ("con", "prn", "aux", "nul", "com0", "com9", "lpt1")),  # con.md would be the console there, not a file
     ("[agents.x]\ndescription = 'd'\ninstructions = '''\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> main\n'''\n", "merge conflict markers"),
     ("[agents.x]\n<<<<<<< HEAD\ndescription = 'mine'\n=======\ndescription = 'theirs'\n>>>>>>> main\n", "merge conflict markers"),
 ])
 def test_bad_files_explain_the_problem(text, message):
     with pytest.raises(ValueError, match=message):
         parse_agents(text)
+
+
+def test_names_like_windows_devices_are_fine():
+    for name in ("console", "nulls", "com10", "lpt-1", "aux2"):
+        assert parse_one(f"[agents.{name}]\ndescription = 'd'\ninstructions = 'i'\n").name == name
 
 
 def test_a_markdown_heading_is_not_a_conflict_marker():

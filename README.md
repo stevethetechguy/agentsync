@@ -70,7 +70,7 @@ It reaches every tool the next time a session starts or the AI edits a file. To 
 
 ## .asink/agents.toml
 
-Each agent is an `[agents.<name>]` section. The name is lowercase letters, digits and hyphens.
+Each agent is an `[agents.<name>]` section. The name is lowercase letters, digits and hyphens, but not one Windows keeps for a device, such as `con`, `nul` or `com1`, since its copies couldn't be files there.
 
 | Field | | |
 |---|---|---|

@@ -150,6 +150,8 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list
         where = f"{filename}: [agents.{_quoted(name, quote='')}]"
         if not NAME.fullmatch(name):
             raise ValueError(f"{where}: a name is lowercase letters, digits and hyphens")
+        if re.fullmatch(r"con|prn|aux|nul|com[0-9]|lpt[0-9]", name):  # with .md after it too
+            raise ValueError(f"{where}: Windows keeps that name for a device, so its copies can't be files there")
         if not isinstance(fields, dict):
             raise ValueError(f"{where}: must be a section, with fields on the lines below it")
         for key, value in fields.items():
