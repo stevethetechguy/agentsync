@@ -63,7 +63,7 @@ fingerprint ..> guard : .asink/hooks/
 
 note bottom of limits
   Grey: approved for 0.16.0, not built.
-  Blue: hooks, designed, not built.
+  Blue: hooks, approved 2026-12-21, not built.
   The Hook installer's settings code moves
   into Hook entries (hooks D2).
 end note

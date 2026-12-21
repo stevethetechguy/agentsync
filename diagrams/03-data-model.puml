@@ -52,7 +52,7 @@ class Copy {
 class "HookFile\n(per tool)" as HookFile {
   sync entries : session start, after an edit
   sync command : asink sync ~-~-hook <event>
-  global sync command (Hooks) : <python> -I -m asink sync ~-~-global ~-~-hook <event>
+  global sync command (0.15.1) : <python> -I -m asink sync ~-~-global ~-~-hook <event>
 }
 
 enum "Word (0.16.0)" as Word {
@@ -144,10 +144,12 @@ note bottom of Agent
 end note
 
 note bottom of HookEntry
-  Blue: hooks, designed, not built.
+  Blue: hooks, approved 2026-12-21, not built.
   The two Grok Build files carry the same command,
   so the Terminal UI, which reads both, runs it once.
   The sync hook and watch only update and remove entries;
   asink sync or init, run by hand, add them.
+  0.15.1 brings the <python> -I -m asink form;
+  hooks inherit it for their global entries.
 end note
 @enduml

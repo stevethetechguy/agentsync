@@ -1,5 +1,5 @@
 @startuml
-title Hooks (designed, not built; revision 2): a before-tool hook, with its error branches
+title Hooks (approved 2026-12-21, not built; revision 2): a before-tool hook, with its error branches
 
 participant "Coding tool" as tool
 participant "asink hook\n(Hook runner)" as runner
