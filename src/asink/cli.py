@@ -663,7 +663,9 @@ def _inside(root: Path, rel: str) -> Path:
     if is_home(root):
         return place
     if not place.is_relative_to(project):
-        raise ValueError(f"{_named(rel)} leads to {_named(place.as_posix())}, out of the project, through a symlink, so asink won't touch it.")
+        home = Path.home().resolve()  # where it leads from ~/ there, so the AI isn't told your user name
+        where = f"~/{place.relative_to(home).as_posix()}" if place.is_relative_to(home) else place.as_posix()
+        raise ValueError(f"{_named(rel)} leads to {_named(where)}, out of the project, through a symlink, so asink won't touch it.")
     if ".git" in (part.casefold() for part in place.relative_to(project).parts):  # .GIT too, where it's the same folder
         raise ValueError(f"{_named(rel)} leads to {_named(place.relative_to(project).as_posix())}, among git's own files, through a symlink, so asink won't touch it.")
     return place

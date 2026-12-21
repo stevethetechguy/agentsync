@@ -1217,6 +1217,15 @@ def test_symlinks_into_gits_own_files_are_never_followed(tmp_path, link, target)
     assert not (root / ".GIT").exists() or os.path.samefile(root / ".GIT", root / ".git")  # none made beside it
 
 
+def test_a_symlink_into_your_home_folder_is_shown_from_there(home):
+    # Not from /, which would give the AI your user name, and where your home folder is.
+    project = make_project(home / "code/project", BUILDER)
+    (home / ".claude").mkdir()
+    symlink(project / ".claude", home / ".claude")
+    with pytest.raises(ValueError, match=r"^\.claude/agents/demo-builder\.md leads to ~/\.claude/agents/demo-builder\.md, out of the project"):
+        sync(project)
+
+
 def test_symlinks_inside_the_project_keep_working(tmp_path):
     root = make_project(tmp_path, BUILDER)
     set_tools(root, "claude-code")
