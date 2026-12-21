@@ -95,6 +95,9 @@ HOOK_COMMAND = "asink sync"
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")  # the whole name, with fullmatch: $ would let a final newline through
 TOML_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+# What JSON leaves as it is but YAML can't hold: DEL, C1 controls, U+FFFE and U+FFFF, and a BOM past
+# a file's start. NEL, U+2028 and U+2029 too, which YAML reads as line breaks.
+YAML_UNSAFE = re.compile(r"[\x7f-\x9f\u2028\u2029\ufeff\ufffe\uffff]")
 # Git's <<<<<<< and >>>>>>> lines. "=======" alone is left out: Markdown uses it under headings.
 # Inside an instructions block, these lines would still be valid TOML, so they're checked first.
 CONFLICT_MARKER = re.compile(r"^(<{7}|>{7})( |$)", re.MULTILINE)
@@ -149,7 +152,9 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list
         for key in REQUIRED:
             if not fields.get(key, "").strip():
                 raise ValueError(f"{where}: needs {key}")
-        instructions = fields["instructions"]
+        # \r\n and \r, as escapes can write them, become \n, as a copy is read back: by asink, which
+        # would see a hand edit, and by Codex, whose TOML can't hold a lone \r.
+        instructions = fields["instructions"].replace("\r\n", "\n").replace("\r", "\n")
         if not instructions.endswith("\n"):
             instructions += "\n"
         agents.append(Agent(name, fields["description"], fields.get("readonly", False), instructions, local, tuple(fields.get("tools", ()))))
@@ -199,7 +204,7 @@ def edited_by_hand(text: str) -> bool:
 
 def render_markdown(tool: str, agent: Agent) -> str:
     # A JSON string is also a valid YAML string, so quotes and colons are safe.
-    lines = ["---", _header(agent), f"name: {agent.name}", f"description: {json.dumps(agent.description, ensure_ascii=False)}"]
+    lines = ["---", _header(agent), f"name: {agent.name}", f"description: {_string(agent.description)}"]
     if tool == "gemini":
         lines.append("kind: local")
     if agent.readonly:
@@ -213,14 +218,15 @@ def render_codex(agent: Agent) -> str:
     instructions = TOML_CONTROL.sub(lambda m: f"\\u{ord(m.group()):04x}", instructions)
     return (
         f"{_header(agent)}\n"
-        f"name = {_toml_string(agent.name)}\n"
-        f"description = {_toml_string(agent.description)}\n"
+        f"name = {_string(agent.name)}\n"
+        f"description = {_string(agent.description)}\n"
         f'developer_instructions = """\n{instructions}"""\n'
     )
 
 
-def _toml_string(value: str) -> str:
-    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+def _string(value: str) -> str:
+    """value as a JSON string, which TOML and YAML both read back exactly."""
+    return YAML_UNSAFE.sub(lambda m: f"\\u{ord(m.group()):04x}", json.dumps(value, ensure_ascii=False))
 
 
 # Syncing.
@@ -415,15 +421,18 @@ def watch(root: Path, interval: float = 0.5, should_stop: Callable[[], bool] = l
 
 def ignore_local(root: Path) -> list[str]:
     """Add the .gitignore lines that keep .asink/agents.local.toml and its copies out of git,
-    if any are missing. Everything else in .gitignore is kept as it is."""
+    if any are missing. Everything else in .gitignore is kept as it is, byte for byte, and the
+    lines end as yours do."""
     path = root / ".gitignore"
-    text = _read(path) or ""
+    # surrogateescape: bytes that aren't UTF-8 are written back as they were.
+    text = path.read_bytes().decode("utf-8", "surrogateescape") if path.is_file() else ""
+    newline = "\r\n" if "\r\n" in text else "\n"
     lines = [f"/{LOCAL_SOURCE}", *(f"/{folder}/*{LOCAL}.md" for folder in MARKDOWN_FOLDERS.values()), f"/{CODEX_FOLDER}/*{LOCAL}.toml"]
     missing = [line for line in lines if line not in text.splitlines()]
     if not missing:
         return []
-    gap = "" if not text else "\n" if text.endswith("\n") else "\n\n"
-    _write(root, ".gitignore", text + gap + "\n".join([GITIGNORE_HEADER, *missing]) + "\n")
+    gap = "" if not text else newline if text.endswith("\n") else newline * 2
+    _write(root, ".gitignore", text + gap + newline.join([GITIGNORE_HEADER, *missing]) + newline)
     return [f"{'updated' if text else 'wrote'} .gitignore"]
 
 
@@ -469,6 +478,8 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
             settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
         except ValueError as error:
             raise ValueError(f"{rel} isn't valid JSON: {error}") from None
+        if not isinstance(settings, dict):
+            raise ValueError(f"{rel} must hold a JSON object, between {{ and }}.")
         command = lambda event: {"type": "command", "command": f"{_command(root, 'sync')} --hook {event}"}
         if setting == GROUPED_HOOK_FILE:  # asink's hooks are a group of their own, with no "hooks" list around an event's
             settings.pop(HOOK_GROUP, None)
@@ -558,7 +569,8 @@ def _write(root: Path, rel: str, text: str) -> None:
     place = Path(os.path.realpath(path))
     new = place.with_name(f".{place.name}.{os.urandom(4).hex()}.tmp")  # starts with a dot, so plan() skips it
     try:
-        with open(new, "x", encoding="utf-8", newline="\n") as file:  # "x": never through a symlink left there
+        # "x" never opens a symlink left there. surrogateescape writes back bytes that weren't UTF-8.
+        with open(new, "x", encoding="utf-8", errors="surrogateescape", newline="\n") as file:
             file.write(text)
         if place.exists():
             shutil.copymode(place, new)  # so a settings file you keep private stays private

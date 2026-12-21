@@ -83,7 +83,7 @@ An unknown field or section is an error, so a typo such as `readOnly` doesn't go
 
 ### Local agents
 
-Put agents you want to keep on your machine in `.asink/agents.local.toml`, in the same format. asink syncs them like any other agent, with `.local` in each copy's name, such as `.claude/agents/<name>.local.md`. It also adds lines to the project's `.gitignore` that ignore `.asink/agents.local.toml` and those copies, so local agents are never committed. `asink init` adds the lines too, so they're in place before anyone makes a local agent.
+Put agents you want to keep on your machine in `.asink/agents.local.toml`, in the same format. asink syncs them like any other agent, with `.local` in each copy's name, such as `.claude/agents/<name>.local.md`. It also adds lines to the project's `.gitignore` that ignore `.asink/agents.local.toml` and those copies, so local agents are never committed. The rest of `.gitignore` stays as it was, line endings included. `asink init` adds the lines too, so they're in place before anyone makes a local agent.
 
 A local agent can't share its name with a project agent, and `.asink/agents.toml` is still needed, even with no agents in it.
 

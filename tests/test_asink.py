@@ -96,6 +96,27 @@ def test_codex_instructions_round_trip_exactly():
     assert parsed["name"] == "tricky"
 
 
+@pytest.mark.parametrize("character", ["\x7f", "\x80", "\x85", "\x9f", "\ufeff", "\ufffe", "\uffff", "\u2028"])
+def test_a_description_keeps_characters_yaml_cant_hold(tmp_path, character):
+    # YAML can't hold DEL, C1 controls, U+FFFE or U+FFFF, or a BOM past a file's start, and reads NEL
+    # and U+2028 as line breaks, so as they are they break the frontmatter or change the description.
+    description = f"Reviews{character}code."
+    root = make_project(tmp_path, f"[agents.x]\ndescription = {json.dumps(description)}\ninstructions = 'i'\n")
+    sync(root)
+    assert not any(character in (root / rel).read_text() for rel in copies("x"))
+    assert json.loads(frontmatter_value((root / ".claude/agents/x.md").read_text(), "description")) == description
+    assert tomllib.loads((root / ".codex/agents/x.toml").read_text())["description"] == description
+
+
+@pytest.mark.parametrize("line_break", ["\\r", "\\r\\n"])
+def test_a_line_break_written_with_a_carriage_return_syncs_once(tmp_path, line_break):
+    root = make_project(tmp_path, f'[agents.x]\ndescription = "d"\ninstructions = "one{line_break}two\\n"\n')
+    sync(root)
+    assert sync(root) == []  # not "edited by hand", as a copy read back has only \n
+    codex = (root / ".codex/agents/x.toml").read_bytes().decode()  # as it is: read_text() would hide a lone \r
+    assert tomllib.loads(codex)["developer_instructions"] == "one\ntwo\n"
+
+
 # Reading agents.toml.
 
 
@@ -354,6 +375,18 @@ def test_the_gitignore_lines_are_added_once_and_keep_yours(tmp_path):
     assert text.count("# asink") == 1
     assert "\n/.asink/agents.local.toml\n" in text
     assert "/.codex/agents/*.local.toml\n" in text
+
+
+def test_the_gitignore_lines_keep_your_bytes_and_line_endings(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    write(root / ".asink/agents.local.toml", NOTES)
+    yours = b"node_modules/\r\ncaf\xe9/\r\n"  # Windows line endings, and a name in Latin-1, not UTF-8
+    (root / ".gitignore").write_bytes(yours)
+    assert sync(root)[0] == "updated .gitignore"
+    text = (root / ".gitignore").read_bytes()
+    assert text.startswith(yours + b"\r\n# asink: local agents and their copies\r\n")
+    assert b"\n" not in text.replace(b"\r\n", b"")
+    assert sync(root) == []
 
 
 def test_a_local_agent_cannot_share_a_name_with_a_project_one(tmp_path):
@@ -720,6 +753,14 @@ def test_init_explains_a_broken_settings_file(tmp_path):
     (root / ".codex/hooks.json").write_text("{not json")
     with pytest.raises(ValueError, match=r"\.codex/hooks\.json isn't valid JSON"):
         init(root)
+
+
+@pytest.mark.parametrize("text", ["[]", '"hooks"', "null"])
+def test_init_explains_a_settings_file_that_isnt_an_object(tmp_path, text):
+    root = make_project(tmp_path, BUILDER)
+    write(root / ".claude/settings.json", text)
+    with pytest.raises(ValueError, match=r"^\.claude/settings\.json must hold a JSON object"):
+        init(root, ["claude-code"])
 
 
 # Agents for every project, in your home folder.
