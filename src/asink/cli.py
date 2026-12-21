@@ -241,9 +241,15 @@ def _string(value: str) -> str:
 
 def find_root(start: Path) -> Path:
     """The project around start, so asink works from any subfolder: the nearest folder with .git or
-    .asink/. Your home folder's .asink/ holds the agents for every project, so it doesn't count."""
+    .asink/, below your home folder. Its .asink/ holds the agents for every project, and its .git may
+    hold your dotfiles, so your home folder is the project only when you're in it."""
     start, home = start.resolve(), Path.home().resolve()
-    return next((folder for folder in (start, *start.parents) if (folder / ".git").exists() or (folder != home and (folder / ".asink").is_dir())), start)
+    for folder in (start, *start.parents):
+        if folder == home:
+            return start
+        if (folder / ".git").exists() or (folder / ".asink").is_dir():
+            return folder
+    return start
 
 
 def is_home(root: Path) -> bool:

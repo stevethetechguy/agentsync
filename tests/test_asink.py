@@ -311,6 +311,16 @@ def test_your_home_folders_asink_isnt_the_project_around_a_folder_in_it(home):
     assert find_root(home) == home.resolve()
 
 
+def test_your_home_folder_in_git_isnt_the_project_around_a_folder_in_it(home, monkeypatch):
+    (home / ".git").mkdir()  # a dotfiles repository
+    site = home / "projects/site"
+    site.mkdir(parents=True)
+    monkeypatch.chdir(site)
+    assert cli.main(["init", "--tools", "claude-code"]) == 0
+    assert (site / ".asink/config.toml").exists() and (site / ".claude/settings.json").exists()
+    assert not (home / ".asink").exists() and not (home / ".claude").exists()  # not your agents for every project
+
+
 # Watching.
 
 
