@@ -1305,6 +1305,26 @@ def test_files_linked_from_your_home_folder_stay_links(home, tmp_path):
     assert "You build more." in (dotfiles / "demo-builder.md").read_text()
 
 
+@pytest.mark.parametrize("mode", ["project", "--global"])
+def test_a_copy_linked_from_elsewhere_is_removed_as_a_link_and_can_come_back(home, tmp_path, mode):
+    # As a dotfiles setup links each copy. Removing one takes out the link, not the file it leads to, which
+    # would leave a link to nothing, in the way of the copy when the agent comes back.
+    root = home if mode == "--global" else tmp_path / "project"
+    elsewhere = tmp_path / "dotfiles" if mode == "--global" else root / "shared"  # in a project, inside it
+    write(root / ".asink/agents.toml", QA + BUILDER)
+    set_tools(root, "claude-code")
+    sync(root)
+    copy = root / ".claude/agents/demo-builder.md"
+    elsewhere.mkdir()
+    copy.rename(elsewhere / "demo-builder.md")
+    symlink(copy, elsewhere / "demo-builder.md")
+    write(root / ".asink/agents.toml", QA)
+    assert sync(root) == ["removed .claude/agents/demo-builder.md"]
+    assert not os.path.lexists(copy) and (elsewhere / "demo-builder.md").exists()
+    write(root / ".asink/agents.toml", QA + BUILDER)
+    assert sync(root) == ["wrote .claude/agents/demo-builder.md"]
+
+
 def test_every_write_and_removal_goes_through_the_symlink_check():
     # So new code can't write or delete through a symlink out of the project by mistake.
     writes = re.compile(r"\.(unlink|mkdir|write_text|write_bytes|rename|touch|rmdir)\(|\bos\.replace\(|\bopen\(")

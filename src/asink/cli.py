@@ -416,7 +416,7 @@ def _apply(root: Path, changes: dict[str, str | None]) -> list[str]:
         for rel, text in changes.items()
     ]
     for rel in [rel for rel, text in changes.items() if text is None]:
-        _inside(root, rel).unlink(missing_ok=True)  # missing_ok: a hook running at the same time may have removed it
+        _remove(root, rel)
     for rel, text in changes.items():
         if text is not None:
             _write(root, rel, text)
@@ -700,6 +700,13 @@ def _write(root: Path, rel: str, text: str) -> None:
         os.replace(new, place)
     finally:
         new.unlink(missing_ok=True)
+
+
+def _remove(root: Path, rel: str) -> None:
+    """Remove a file from the folder it's really in, and if it's a symlink, the link itself, not
+    the file it leads to, which would leave a link to nothing in the way of a new copy."""
+    folder, _, name = rel.rpartition("/")
+    (_inside(root, folder) / name).unlink(missing_ok=True)  # missing_ok: a hook running at the same time may have removed it
 
 
 # Upgrading asink itself, with the tool that installed it, as uv self update does.
