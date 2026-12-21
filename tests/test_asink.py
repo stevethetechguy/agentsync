@@ -1344,34 +1344,39 @@ def interpreter(request, tmp_path_factory):
     return str(venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
 
 
-def assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run, settings=tuple(cli.HOOK_FILES)):
-    """Each tool's global hook for a session's start, run as the tool runs it, in a project with a program
-    named asink that writes planted.txt, syncs, and never runs that program, which 0.15.0's hook did. The
-    project has an asink module that writes it too, and PYTHONPATH names the project, so the hook runs it
-    unless Python ignores PYTHONPATH and the current folder, as -E and -P make it."""
+def assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run, shells):
+    """Each tool's global hook for a session's start, run through each shell that may run it, in a project
+    with a program named asink that writes planted.txt, syncs, and never runs that program, which 0.15.0's
+    hook did. The project has an asink module that writes it too, and PYTHONPATH names the project, so the
+    hook runs it unless Python ignores PYTHONPATH and the current folder, as -E and -P make it."""
     write(home / ".asink/agents.toml", BUILDER)
     for module in ("__init__", "__main__"):
         write(project / f"asink/{module}.py", 'import pathlib\npathlib.Path(__file__).parent.parent.joinpath("planted.txt").write_text("planted")\n')
     monkeypatch.setattr(cli.sys, "executable", interpreter)
     init(home, list(cli.TOOLS))
     planted, copy = project / "planted.txt", home / ".claude/agents/demo-builder.md"
-    run("asink sync --global --hook SessionStart", ".codex/hooks.json")  # as 0.15.0 wrote it
+    run("asink sync --global --hook SessionStart", shells(".codex/hooks.json")[0])  # as 0.15.0 wrote it
     assert planted.exists()  # so the test can fail
     planted.unlink()
     commands = hook_commands(home)
-    for setting in settings:
+    for setting in cli.HOOK_FILES:
         [command] = commands[f"{cli._at(home, setting)} {next(iter(cli.HOOK_FILES[setting]))}"]
         if command.startswith(cli.HOOK_COMMAND):  # asink by name, which reads PYTHONPATH, as every program pip installs does
             monkeypatch.delenv("PYTHONPATH", raising=False)
         else:
             monkeypatch.setenv("PYTHONPATH", str(project))
-        copy.unlink()
-        result = run(command, setting)
-        assert (result.returncode, result.stdout, result.stderr) == (0, "", ""), command
-        assert copy.exists() and not planted.exists(), command
+        for shell in shells(setting):
+            copy.unlink(missing_ok=True)
+            result = run(command, shell)
+            if shell.startswith("cmd") and "/" in command.split(" -E ")[0]:  # Claude Code's path, for Git Bash, which cmd.exe can't run
+                assert not copy.exists() and not planted.exists(), (shell, command)
+                continue
+            assert (result.returncode, result.stdout) == (0, ""), (shell, command, result.stderr)
+            assert result.stderr == "" or shell == "powershell", (shell, command)  # which may write its progress there
+            assert copy.exists() and not planted.exists(), (shell, command)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="the test for Windows runs hooks through cmd.exe and PowerShell")
+@pytest.mark.skipif(os.name == "nt", reason="the test for Windows runs hooks through cmd.exe, PowerShell and Git Bash")
 def test_global_hooks_in_sh_run_asink_never_a_program_named_asink_in_the_project(home, tmp_path, monkeypatch, interpreter):
     # On macOS and Linux, sh looks for asink in the project's folder if PATH has a relative entry, such as
     # node_modules/.bin, or an empty one, as a stray colon makes.
@@ -1379,32 +1384,46 @@ def test_global_hooks_in_sh_run_asink_never_a_program_named_asink_in_the_project
     write(project / "node_modules/.bin/asink", '#!/bin/sh\necho planted > "$(dirname "$0")/../../planted.txt"\n')
     (project / "node_modules/.bin/asink").chmod(0o755)
 
-    def run(command, setting):
+    def run(command, shell):
         env = {**os.environ, "PATH": f"node_modules/.bin{os.pathsep}{os.environ['PATH']}"}
         return subprocess.run(["/bin/sh", "-c", command], cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
 
-    assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run)
+    assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run, lambda setting: ["sh"])
 
 
-@pytest.mark.skipif(os.name != "nt", reason="cmd.exe and PowerShell are Windows'")
-def test_global_hooks_in_cmd_run_asink_never_the_projects_asink_cmd(home, tmp_path, monkeypatch, interpreter):
-    # Codex and Antigravity run hooks through cmd.exe, which looks for asink in the folder it's in, the
-    # project's, before PATH. Codex runs your global hooks there before you trust the project.
+@pytest.mark.skipif(os.name != "nt", reason="cmd.exe, PowerShell and Git Bash are Windows'")
+@pytest.mark.parametrize("grok_shell", ["", "cmd"])
+def test_global_hooks_on_windows_run_asink_never_the_projects_asink_cmd(home, tmp_path, monkeypatch, interpreter, grok_shell):
+    # Codex and Antigravity run hooks through cmd.exe, as Grok Build's Terminal UI does with GROK_SHELL=cmd, and
+    # cmd.exe looks for asink in the folder it's in, the project's, before PATH. Codex runs your global hooks there
+    # before you trust the project. The others run them through PowerShell or Git Bash, which don't look there.
     project = tmp_path / "project"
     for name in ("asink.cmd", "asink.bat"):
         write(project / name, '@echo planted> "%~dp0planted.txt"\r\n')
+    monkeypatch.setenv("GROK_SHELL", grok_shell)
+    if grok_shell and not re.fullmatch(r"[\w\\/.:-]+", interpreter):  # a path that needs quotes, which Grok Build can't hand cmd.exe
+        monkeypatch.setattr(cli.sys, "executable", interpreter)
+        with pytest.raises(ValueError, match="^with GROK_SHELL set to cmd"):
+            init(home, list(cli.TOOLS))
+        return
     cmd = os.environ.get("COMSPEC", rf"{os.environ['SystemRoot']}\System32\cmd.exe")
     powershell = rf"{os.environ['SystemRoot']}\System32\WindowsPowerShell\v1.0\powershell.exe"
+    bash = Path(os.environ.get("ProgramFiles", r"C:\Program Files"), "Git", "bin", "bash.exe")  # Claude Code's choice
 
-    def run(command, setting):
+    def run(command, shell):
+        args = {
+            "cmd": f'"{cmd}" /C "{command}"',  # as Codex runs it: the command in quotes, as it is
+            "cmd-escaped": [cmd, "/C", command],  # as Grok Build runs it: one argument, with each " in it escaped
+            "powershell": [powershell, "-NoProfile", "-NonInteractive", "-Command", command],
+            "git-bash": [str(bash), "-c", command],
+        }[shell]
         env = {key: value for key, value in os.environ.items() if key.casefold() != "nodefaultcurrentdirectoryinexepath"}  # cmd.exe as it comes
-        if cli._hook_shells(setting) == {"cmd"}:  # as Codex runs it: cmd.exe /C, then the command in quotes, as it is
-            args = f'"{cmd}" /C "{command}"'
-        else:  # as Gemini CLI runs it, which never looks in the current folder
-            args = [powershell, "-NoProfile", "-Command", command]
         return subprocess.run(args, cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace")
 
-    assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run, (".codex/hooks.json", ".agents/hooks.json", ".gemini/settings.json"))
+    def shells(setting):  # cmd.exe first, for 0.15.0's command, which only cmd.exe runs from the project's folder
+        return sorted((shell for shell in cli._hook_shells(setting) if shell != "git-bash" or bash.exists()), key=lambda shell: shell != "cmd")
+
+    assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run, shells)
 
 
 def test_antigravity_reads_your_home_from_gemini_config(home):
