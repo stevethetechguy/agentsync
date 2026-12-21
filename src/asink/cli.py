@@ -306,7 +306,7 @@ def read_agents(root: Path, local: bool = False, missing_ok: bool = False) -> li
     if text is None and (local or missing_ok):
         return []
     if text is None:
-        raise FileNotFoundError(f"no {SOURCE} in {root}. Run {_command(root, 'init')} first.")
+        raise FileNotFoundError(f"no {SOURCE} in {_from_home(root)}. Run {_command(root, 'init')} first.")
     return parse_agents(text, rel, local)
 
 
@@ -326,7 +326,7 @@ def load_config(root: Path, missing_ok: bool = False) -> list[str]:
     if text is None:
         if missing_ok:
             return list(TOOLS)
-        raise ValueError(f"no {CONFIG} in {root}. Run {_command(root, 'init')} to choose your tools.")
+        raise ValueError(f"no {CONFIG} in {_from_home(root)}. Run {_command(root, 'init')} to choose your tools.")
     try:
         settings = tomllib.loads(text.replace("\r\n", "\n"))
     except (tomllib.TOMLDecodeError, RecursionError) as error:
@@ -438,7 +438,7 @@ def report(root: Path) -> tuple[list[str], bool]:
         try:
             return f"ok     {describe()}"
         except (OSError, ValueError) as error:
-            return f"error  {error}"
+            return f"error  {_message(error)}"
 
     def count(agents: list[Agent], kind: str = "") -> str:
         return f"{len(agents)} {kind}agent{'' if len(agents) == 1 else 's'}"
@@ -452,7 +452,7 @@ def report(root: Path) -> tuple[list[str], bool]:
     try:
         problems = check(root)
     except (OSError, ValueError) as error:
-        return lines + [f"error  {error}"], False
+        return lines + [f"error  {_message(error)}"], False
     if problems:
         return lines + [f"error  {problem}" for problem in problems] + [f"       Run {_command(root, 'sync')} to update them."], False
     return lines + ["ok     The copies in each tool's folder are up to date."], True
@@ -471,7 +471,7 @@ def watch(root: Path, interval: float = 0.5, should_stop: Callable[[], bool] = l
                 for change in sync(root):
                     print(f"{time.strftime('%H:%M:%S')} {shown(change, root)}", flush=True)
         except (OSError, ValueError) as error:
-            print(f"{time.strftime('%H:%M:%S')} asink: {shown(str(error), root)}", file=sys.stderr, flush=True)
+            print(f"{time.strftime('%H:%M:%S')} asink: {shown(_message(error), root)}", file=sys.stderr, flush=True)
         time.sleep(interval)
 
 
@@ -631,6 +631,23 @@ def _named(value: str, quote: str = "") -> str:
     return f"{quote}{value}{quote}" if re.fullmatch(r"[A-Za-z0-9_./~-]+", value) else json.dumps(value, ensure_ascii=False)
 
 
+def _from_home(path: Path) -> str:
+    """path, from ~/ if it's in your home folder, so a message doesn't tell the AI your user name."""
+    for home in (Path.home(), Path.home().resolve()):
+        if path.is_relative_to(home):
+            return Path("~", path.relative_to(home)).as_posix()  # ~ for your home folder itself
+    return path.as_posix()
+
+
+def _message(error: Exception) -> str:
+    """An error's text. One from the system, which names the files it was given with the whole path,
+    names them from ~/ instead, if they're in your home folder."""
+    if isinstance(error, OSError) and error.strerror and error.filename is not None:
+        paths = [_named(_from_home(Path(str(path)))) for path in (error.filename, error.filename2) if path is not None]
+        return f"{error.strerror}: {' -> '.join(paths)}"
+    return str(error)
+
+
 def _reason(error: Exception) -> str:
     """What a reader found wrong. Text nested deeper than Python's stack goes is an error too, not a traceback."""
     return "nested too deeply to read" if isinstance(error, RecursionError) else str(error)
@@ -677,9 +694,7 @@ def _inside(root: Path, rel: str) -> Path:
     if is_home(root):
         return place
     if not place.is_relative_to(project):
-        home = Path.home().resolve()  # where it leads from ~/ there, so the AI isn't told your user name
-        where = f"~/{place.relative_to(home).as_posix()}" if place.is_relative_to(home) else place.as_posix()
-        raise ValueError(f"{_named(rel)} leads to {_named(where)}, out of the project, through a symlink, so asink won't touch it.")
+        raise ValueError(f"{_named(rel)} leads to {_named(_from_home(place))}, out of the project, through a symlink, so asink won't touch it.")
     if ".git" in (part.casefold() for part in place.relative_to(project).parts):  # .GIT too, where it's the same folder
         raise ValueError(f"{_named(rel)} leads to {_named(place.relative_to(project).as_posix())}, among git's own files, through a symlink, so asink won't touch it.")
     return place
@@ -818,8 +833,8 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(error, (OSError, ValueError)):
             if not getattr(args, "hook", None):
                 raise  # a bug in asink, with its traceback
-            error = f"{type(error).__name__}: {error}"  # which a hook still replies with, so it never fails
-        error = ValueError(shown(str(error), root))
+            error = ValueError(f"{type(error).__name__}: {error}")  # which a hook still replies with, so it never fails
+        error = ValueError(shown(_message(error), root))
         if getattr(args, "hook", None):
             print(hook_reply(args.hook, error))
             return 0

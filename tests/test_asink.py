@@ -1182,7 +1182,7 @@ def test_your_home_has_no_local_agents_or_gitignore(home):
 def test_global_errors_name_the_global_command(home, capsys):
     (home / "agents").mkdir()  # a folder of your own, not one an earlier asink made
     assert cli.main(["sync", "--global"]) == 1
-    assert capsys.readouterr().err == f"asink: no ~/.asink/agents.toml in {home}. Run asink init --global first.\n"
+    assert capsys.readouterr().err == "asink: no ~/.asink/agents.toml in ~. Run asink init --global first.\n"
     write(home / ".asink/agents.toml", "")
     assert cli.main(["check", "--global"]) == 1
     assert "Run asink init --global to choose your tools." in capsys.readouterr().out
@@ -1363,6 +1363,17 @@ def test_a_symlink_into_your_home_folder_is_shown_from_there(home):
     symlink(project / ".claude", home / ".claude")
     with pytest.raises(ValueError, match=r"^\.claude/agents/demo-builder\.md leads to ~/\.claude/agents/demo-builder\.md, out of the project"):
         sync(project)
+
+
+def test_a_path_in_your_home_folder_in_any_error_is_shown_from_there(home, monkeypatch, capsys):
+    # As where a symlink leads is, so a hook doesn't tell the AI your user name, as the system's own errors did.
+    project = make_project(home / "code/project", BUILDER)
+    (project / ".claude/agents/demo-builder.md").mkdir(parents=True)  # where a copy goes, so the system won't put it there
+    reply = json.loads(run_hook(project, monkeypatch, capsys, "SessionStart").out)["systemMessage"]
+    assert re.fullmatch(r"asink: .+: ~/code/project/\.claude/agents/\..+\.tmp -> ~/code/project/\.claude/agents/demo-builder\.md", reply), reply
+    (project / ".asink/agents.toml").unlink()
+    reply = json.loads(run_hook(project, monkeypatch, capsys, "SessionStart").out)["systemMessage"]
+    assert reply == "asink: no .asink/agents.toml in ~/code/project. Run asink init first."
 
 
 def test_asink_requires_a_python_that_resolves_symlinks_strictly():
@@ -1605,7 +1616,7 @@ def test_output_a_character_cant_be_written_in_is_escaped_not_an_error(tmp_path)
     env = {**os.environ, "PYTHONIOENCODING": "cp1252", "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
     result = subprocess.run([sys.executable, "-m", "asink", "check"], cwd=project, env=env, capture_output=True)
     assert result.returncode == 1 and result.stderr == b""
-    assert result.stdout.decode("cp1252").startswith(f"error  no .asink/agents.toml in {tmp_path}{os.sep}\\u0141ukasz. Run asink init first.")
+    assert result.stdout.decode("cp1252").startswith("error  no .asink/agents.toml in ~/\\u0141ukasz. Run asink init first.")
 
 
 def test_cli_version_check_and_sync(tmp_path, monkeypatch, capsys):
