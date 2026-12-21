@@ -111,6 +111,8 @@ TOML_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 # What JSON leaves as it is but YAML can't hold: DEL, C1 controls, U+FFFE and U+FFFF, and a BOM past
 # a file's start. NEL, U+2028 and U+2029 too, which YAML reads as line breaks.
 YAML_UNSAFE = re.compile(r"[\x7f-\x9f\u2028\u2029\ufeff\ufffe\uffff]")
+# Programs that cmd.exe runs for the word asink: the extensions in Windows' PATHEXT, as it comes, and .ps1.
+STAND_INS = {f"asink{extension}" for extension in (".com", ".exe", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msc", ".cpl", ".ps1")}
 # Git's <<<<<<< and >>>>>>> lines. "=======" alone is left out: Markdown uses it under headings.
 # Inside an instructions block, these lines would still be valid TOML, so they're checked first.
 CONFLICT_MARKER = re.compile(r"^(<{7}|>{7})( |$)", re.MULTILINE)
@@ -357,7 +359,8 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
     or in an agent's tools. Only files asink generated are ever removed or overwritten, so agents
     you make in a tool's folder are left alone. A copy edited by hand is an error, never
     overwritten, and so is a change a symlink takes out of the project, all before any is made."""
-    # first, so a project without asink's files hears about agents.toml, unless init is starting it
+    _no_stand_ins(root)
+    # next, so a project without asink's files hears about agents.toml, unless init is starting it
     agents = load_agents(root, missing_ok=SOURCE in (files or {}))
     tools = load_config(root) if tools is None else tools
     wanted = {}
@@ -406,6 +409,28 @@ def _copy_folders(root: Path) -> tuple[str, ...]:
     return (*(_at(root, folder) for folder in MARKDOWN_FOLDERS.values()), CODEX_FOLDER)
 
 
+def _no_stand_ins(root: Path) -> None:
+    """An error if the project's folder or its .asink/ holds a program named asink, such as asink.cmd,
+    which a cloned repo could leave there. On Windows, cmd.exe, which Codex and Antigravity run hooks
+    through, runs one in the folder it's in before the asink on your PATH. Its name counts in any case,
+    as Windows' does."""
+    if is_home(root):
+        return
+    found = []
+    for folder in ("", ".asink/"):
+        try:
+            found += sorted(f"{folder}{path.name}" for path in (root / folder).iterdir() if path.name.casefold() in STAND_INS and path.is_file())
+        except OSError:  # no .asink/
+            pass
+    if found:
+        one = len(found) == 1
+        raise ValueError(
+            f"{', '.join(map(_named, found))} {'is' if one else 'are'} in the project. On Windows, cmd.exe, which Codex and Antigravity run hooks through, "
+            f"runs a program named asink from the folder it's in before the asink on your PATH, so {'it' if one else 'they'} could run in asink's place. "
+            f"Delete {'it' if one else 'them'}, then run {_command(root, 'sync')}."
+        )
+
+
 def sync(root: Path) -> list[str]:
     return _apply(root, plan(root))
 
@@ -443,7 +468,12 @@ def report(root: Path) -> tuple[list[str], bool]:
     def count(agents: list[Agent], kind: str = "") -> str:
         return f"{len(agents)} {kind}agent{'' if len(agents) == 1 else 's'}"
 
-    lines = [status(lambda: f"{SOURCE}: {count(read_agents(root))}")]
+    lines = []
+    try:
+        _no_stand_ins(root)  # whether or not asink's files are fine, since it's about what a hook runs
+    except ValueError as error:
+        lines.append(f"error  {_message(error)}")
+    lines.append(status(lambda: f"{SOURCE}: {count(read_agents(root))}"))
     if (root / LOCAL_SOURCE).is_file() and not is_home(root):
         lines.append(status(lambda: f"{LOCAL_SOURCE}: {count(read_agents(root, local=True), 'local ')}"))
     lines.append(status(lambda: f"{CONFIG}: {', '.join(load_config(root))}"))

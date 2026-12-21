@@ -1483,6 +1483,64 @@ def test_every_write_and_removal_goes_through_the_symlink_check():
             assert line in allowed, line
 
 
+# A program a cloned repo leaves where a hook could run it in asink's place.
+
+
+def stand_in_message(names):
+    one = len(names) == 1
+    return (f"{', '.join(names)} {'is' if one else 'are'} in the project. On Windows, cmd.exe, which Codex and Antigravity run hooks through, "
+            f"runs a program named asink from the folder it's in before the asink on your PATH, so {'it' if one else 'they'} could run in asink's place. "
+            f"Delete {'it' if one else 'them'}, then run asink sync.")
+
+
+@pytest.mark.parametrize("name", ["asink.cmd", "asink.bat", "asink.exe", "asink.com", "asink.ps1", "asink.js", "ASINK.CMD", "Asink.Bat", ".asink/asink.cmd"])
+def test_a_program_named_asink_in_the_project_stops_sync_init_check_and_hooks(tmp_path, monkeypatch, capsys, name):
+    # On Windows, cmd.exe, which Codex and Antigravity run hooks through, looks for asink in the folder
+    # it's in before PATH, so a cloned repo's asink.cmd would run when a hook runs asink sync.
+    root = make_project(tmp_path, BUILDER)
+    write(root / name, "@echo off\r\n")
+    before = snapshot(root)
+    with pytest.raises(ValueError) as error:
+        sync(root)
+    assert str(error.value) == stand_in_message([name])
+    with pytest.raises(ValueError):
+        init(root)
+    assert snapshot(root) == before
+    reply = json.loads(run_hook(root, monkeypatch, capsys, "SessionStart").out)
+    assert reply["systemMessage"] == f"asink: {stand_in_message([name])}"
+    assert cli.main(["check"]) == 1
+    assert capsys.readouterr().out.splitlines()[0] == f"error  {stand_in_message([name])}"
+    assert snapshot(root) == before
+
+
+def test_check_names_every_program_named_asink_even_when_asinks_files_are_broken(tmp_path, monkeypatch, capsys):
+    root = make_project(tmp_path, QA.replace("readonly", "readOnly"))
+    write(root / "asink.bat", "")
+    write(root / ".asink/asink.exe", "")
+    monkeypatch.chdir(root)
+    assert cli.main(["check"]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == f"error  {stand_in_message(['asink.bat', '.asink/asink.exe'])}"
+    assert lines[1].startswith("error  .asink/agents.toml: [agents.demo-qa]: unknown field 'readOnly'.")
+
+
+@pytest.mark.parametrize("name", ["asink", "asink.txt", "asink.py", "asink.cmd.txt", "my-asink.cmd", "docs/asink.cmd", ".claude/asink.bat"])
+def test_other_files_named_like_asink_are_fine(tmp_path, name):
+    # cmd.exe runs only a program in the folder it's in with an extension in PATHEXT.
+    root = make_project(tmp_path, BUILDER)
+    write(root / name, "")
+    (root / ".asink/asink.exe").mkdir()  # a folder, which nothing runs
+    assert sync(root)
+    assert check(root) == []
+
+
+def test_a_program_named_asink_in_your_home_folder_is_yours(home):
+    # Not a cloned repo's.
+    write(home / ".asink/agents.toml", BUILDER)
+    write(home / "asink.cmd", "")
+    assert "wrote .claude/agents/demo-builder.md" in init(home, ["claude-code"])
+
+
 # Command line.
 
 
