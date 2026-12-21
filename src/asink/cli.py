@@ -101,10 +101,19 @@ FLAT_HOOK_FILE = ".cursor/hooks.json"
 # In a project, each hook runs "asink sync --hook <event>": plain words, so it runs the same in sh, bash,
 # cmd and PowerShell. In your home folder, it runs asink's Python by its full path (_hook_command).
 HOOK_COMMAND = "asink sync"
-# The settings of the tools that run hooks through cmd.exe on Windows: Codex and Antigravity. Claude Code,
-# Gemini CLI and Grok Build run them through PowerShell or Git Bash there. On macOS and Linux, every tool
-# runs them through sh, or a shell like it.
-CMD_HOOK_FILES = (".codex/hooks.json", ".agents/hooks.json")
+# The shells that may run each settings file's hooks on Windows. Codex and Antigravity use cmd.exe, and hand
+# it the command as it is. Gemini CLI and Grok Build's Agents Window use PowerShell, and Claude Code uses Git
+# Bash, or PowerShell without it. Neither looks in the current folder, as cmd.exe does. Grok Build's Terminal
+# UI, "grok" here, reads ~/.claude/settings.json and .cursor/hooks.json as well as its own (_hook_shells).
+# On macOS and Linux, every tool runs hooks through sh, or a shell like it.
+HOOK_SHELLS = {
+    ".claude/settings.json": ("git-bash", "powershell", "grok"),
+    ".codex/hooks.json": ("cmd",),
+    ".gemini/settings.json": ("powershell",),
+    ".grok/hooks/asink.json": ("grok",),
+    ".cursor/hooks.json": ("powershell", "grok"),
+    ".agents/hooks.json": ("cmd",),
+}
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")  # the whole name, with fullmatch: $ would let a final newline through
 # A name YAML reads as text without quotes: not one that starts with a digit, as 123 or 2024-01-01 do,
@@ -724,17 +733,36 @@ def _check_python() -> None:
 
 
 def _shell_word(path: str, setting: str, windows: bool = os.name == "nt") -> str | None:
-    """path, as one word of a command in the shell setting's tool runs hooks through, or None if no
-    quoting reads the same in every shell the tool may use. On Windows, cmd.exe takes / for the start
-    of a switch, and Git Bash takes \\ for an escape, and PowerShell runs a name in quotes only after &,
-    which cmd.exe and Git Bash read as something else."""
+    """path, as one word of a command in every shell that may run the setting's hooks, or None for asink
+    by name, where only shells that never look in the current folder run them, and no quoting reads the
+    same in each. On Windows, cmd.exe takes / for the start of a switch, and Git Bash takes \\ for an
+    escape, and PowerShell runs a name in quotes only after &, which cmd.exe and Git Bash read as
+    something else. An error if cmd.exe may run them and the path needs quotes it can't be given."""
     if not windows:
         return shlex.quote(path)
-    if setting in CMD_HOOK_FILES:
+    shells, plain = _hook_shells(setting), re.fullmatch(r"[\w\\/.:-]+", path)
+    if shells == {"cmd"}:
         path = path.replace("/", "\\")
-        return path if re.fullmatch(r"[\w\\.:-]+", path) else f'"{path}"'  # in quotes, cmd.exe reads only %NAME% as other than itself
-    path = path.replace("\\", "/")
-    return path if re.fullmatch(r"[\w/.:-]+", path) else None
+        return path if plain else f'"{path}"'  # in quotes, cmd.exe reads only %NAME% as other than itself
+    if "cmd-escaped" not in shells:
+        return path.replace("\\", "/") if plain else None
+    if not plain:
+        raise ValueError(
+            f"with GROK_SHELL set to cmd, Grok Build runs the hooks in {setting} through cmd.exe, which can't run a path that needs quotes, "
+            f"as {_named(_from_home(Path(path)))} does, since Grok Build escapes them, and which would look for asink in the project's folder first. "
+            f"Install asink where its path has no spaces or symbols, or set GROK_SHELL to powershell, then run {_command(Path.home(), 'init')}."
+        )
+    # cmd.exe and PowerShell both run a path with backslashes. Git Bash doesn't, so where Claude Code runs the
+    # hook, it gets the path with /, which cmd.exe reads as a word ending at the first /, so it runs nothing.
+    return path.replace("\\", "/") if "git-bash" in shells else path.replace("/", "\\")
+
+
+def _hook_shells(setting: str) -> set[str]:
+    """The shells that may run the setting's hooks on Windows, from HOOK_SHELLS. Grok Build's Terminal UI
+    uses PowerShell, or Git Bash without it, unless GROK_SHELL names cmd. Then it uses cmd.exe, and hands
+    it the command with each quote in it escaped as \\", which cmd.exe doesn't read as an escape."""
+    grok = ("cmd-escaped",) if os.environ.get("GROK_SHELL", "").strip().lower() in ("cmd", "cmd.exe") else ("powershell", "git-bash")
+    return {shell for name in HOOK_SHELLS[setting] for shell in (grok if name == "grok" else (name,))}
 
 
 def _stale_hooks(root: Path) -> list[str]:

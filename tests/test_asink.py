@@ -1140,10 +1140,64 @@ def test_global_hooks_sync_your_home_from_any_project_with_asinks_python(home):
     (r"C:\Users\Sam Lee\python.exe", ".grok/hooks/asink.json", True, None),
     (r"C:\Users\O'Brien\python.exe", ".cursor/hooks.json", True, None),
 ])
-def test_asinks_python_is_one_word_in_the_shell_each_tool_runs_hooks_through(path, setting, windows, word):
+def test_asinks_python_is_one_word_in_the_shell_each_tool_runs_hooks_through(monkeypatch, path, setting, windows, word):
+    monkeypatch.delenv("GROK_SHELL", raising=False)  # see the next tests
     assert cli._shell_word(path, setting, windows) == word
     if not windows:
         assert shlex.split(word) == [path]  # as sh reads it
+
+
+@pytest.mark.parametrize("path, setting, word", [
+    # Grok Build's Terminal UI runs .grok/ and .cursor/hooks.json through cmd.exe, which the Agents Window
+    # runs through PowerShell, so the path with \, which both run
+    (r"C:\Users\sam\uv\Scripts\python.exe", ".grok/hooks/asink.json", r"C:\Users\sam\uv\Scripts\python.exe"),
+    ("C:/Users/José/uv/Scripts/python.exe", ".cursor/hooks.json", r"C:\Users\José\uv\Scripts\python.exe"),
+    # and ~/.claude/settings.json, which Claude Code runs through Git Bash, so the path with /, which cmd.exe can't run
+    (r"C:\Users\sam\uv\Scripts\python.exe", ".claude/settings.json", "C:/Users/sam/uv/Scripts/python.exe"),
+    # but not the others
+    (r"C:\Users\Sam Lee\python.exe", ".codex/hooks.json", r'"C:\Users\Sam Lee\python.exe"'),
+    (r"C:\Users\Sam Lee\python.exe", ".gemini/settings.json", None),
+])
+@pytest.mark.parametrize("grok_shell", ["cmd", " CMD.exe "])
+def test_with_grok_shell_cmd_grok_builds_hooks_name_a_path_cmd_runs(monkeypatch, path, setting, word, grok_shell):
+    monkeypatch.setenv("GROK_SHELL", grok_shell)  # which Grok Build reads trimmed, in any case
+    assert cli._shell_word(path, setting, windows=True) == word
+
+
+@pytest.mark.parametrize("setting", [".grok/hooks/asink.json", ".cursor/hooks.json", ".claude/settings.json"])
+def test_with_grok_shell_cmd_a_path_that_needs_quotes_stops_init_global(home, monkeypatch, setting):
+    # Grok Build hands cmd.exe the command with each quote escaped as \", which cmd.exe doesn't read as an escape.
+    monkeypatch.setenv("GROK_SHELL", "cmd")
+    with pytest.raises(ValueError) as raised:
+        cli._shell_word(r"C:\Users\Sam Lee\python.exe", setting, windows=True)
+    assert str(raised.value) == (
+        f"with GROK_SHELL set to cmd, Grok Build runs the hooks in {setting} through cmd.exe, which can't run a path that needs quotes, "
+        f"as {json.dumps(r'C:\Users\Sam Lee\python.exe')} does, since Grok Build escapes them, and which would look for asink in the project's folder first. "
+        "Install asink where its path has no spaces or symbols, or set GROK_SHELL to powershell, then run asink init --global."
+    )
+    monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
+    monkeypatch.setattr(cli, "_python", lambda: r"C:\Users\Sam Lee\python.exe")
+    monkeypatch.setattr(cli, "_check_python", lambda: None)  # which would run that Python
+    with pytest.raises(ValueError, match="^with GROK_SHELL set to cmd"):
+        init(home, list(cli.TOOLS))
+    assert list(home.iterdir()) == []
+
+
+@pytest.mark.parametrize("grok_shell", ["", "cmd"])
+@pytest.mark.parametrize("python", [r"C:\Users\sam\python.exe", r"C:\Users\Sam Lee\python.exe", r"C:\Users\O'Brien & Co\python.exe", "C:/Users/José/python.exe"])
+def test_on_windows_no_global_hook_cmd_may_run_names_asink(home, monkeypatch, grok_shell, python):
+    # cmd.exe would look for it in the project's folder first. A path cmd.exe can't be given is an error instead.
+    monkeypatch.setenv("GROK_SHELL", grok_shell)
+    monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
+    monkeypatch.setattr(cli, "_python", lambda: python)
+    for setting, events in cli.HOOK_FILES.items():
+        if cli._hook_shells(setting) & {"cmd", "cmd-escaped"}:
+            for event in events:
+                try:
+                    command = cli._hook_command(home, setting, event)
+                except ValueError:
+                    continue
+                assert not command.startswith(cli.HOOK_COMMAND), (setting, command)
 
 
 def test_on_windows_a_path_with_a_space_is_quoted_for_cmd_and_asink_is_named_for_the_others(home, monkeypatch):
@@ -1320,13 +1374,13 @@ def test_global_hooks_in_cmd_run_asink_never_the_projects_asink_cmd(home, tmp_pa
 
     def run(command, setting):
         env = {key: value for key, value in os.environ.items() if key.casefold() != "nodefaultcurrentdirectoryinexepath"}  # cmd.exe as it comes
-        if setting in cli.CMD_HOOK_FILES:  # as Codex runs it: cmd.exe /C, then the command in quotes, as it is
+        if cli._hook_shells(setting) == {"cmd"}:  # as Codex runs it: cmd.exe /C, then the command in quotes, as it is
             args = f'"{cmd}" /C "{command}"'
         else:  # as Gemini CLI runs it, which never looks in the current folder
             args = [powershell, "-NoProfile", "-Command", command]
         return subprocess.run(args, cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace")
 
-    assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run, (*cli.CMD_HOOK_FILES, ".gemini/settings.json"))
+    assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run, (".codex/hooks.json", ".agents/hooks.json", ".gemini/settings.json"))
 
 
 def test_antigravity_reads_your_home_from_gemini_config(home):
