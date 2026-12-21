@@ -25,7 +25,7 @@ wrote .codex/agents/reviewer.toml
 - **One file for all your agents.** Add a section to `.asink/agents.toml` for each one. Each tool gets its own format: Markdown with frontmatter, or TOML for Codex.
 - **Stays in sync on its own.** Hooks run a sync when a session starts and after the AI edits a file. If something's wrong, such as a typo in `.asink/agents.toml`, the hook tells the AI so it can fix it, and shows you the message. It never blocks the tool.
 - **Leaves your files alone.** It only removes or overwrites files it generated, never an agent you made in a tool's folder, and it won't overwrite a copy someone edited by hand. In a project, it never follows a symlink out of it.
-- **Small.** Under 500 lines of Python code, with no background process, and no network access except in `asink upgrade`. Its one dependency, [questionary](https://github.com/tmbo/questionary), draws the checkboxes in `asink init`.
+- **Small.** Under 600 lines of Python code, with no background process, and no network access except in `asink upgrade`. Its one dependency, [questionary](https://github.com/tmbo/questionary), draws the checkboxes in `asink init`.
 - **Works on a fresh clone.** Commit the copies, and every tool has every agent.
 
 ## Installation
