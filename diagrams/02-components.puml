@@ -1,0 +1,51 @@
+@startuml
+title asink: components inside src/asink/cli.py
+skinparam componentStyle rectangle
+
+package "src/asink/cli.py" {
+  [Command line\nmain] as main
+  [Root finder\nfind_root, is_home, _at] as root
+  [Source reader\nread_agents, load_agents,\nload_config, parse_agents] as reader
+  [Planner\nplan] as plan
+  [Renderers\nrender_markdown, render_codex] as render
+  [Ownership check\ngenerated, edited_by_hand] as owner
+  [Path guard\n_inside, _real] as guard
+  [Writer\n_apply, _write, _remove] as writer
+  [Hook installer\ninit, ask_tools, _without_asink] as init
+  [Hook reply\nhook_reply] as reply
+  [Reporter\nreport, check] as report
+  [Watcher\nwatch] as watch
+  [Upgrader\nupgrade, _release] as upgrade
+  [Message guards\n_named, shown] as msg
+  [Grant table\n(0.16.0)] as grants #EEEEEE
+  [Limits table and check\n(0.16.0)] as limits #EEEEEE
+}
+
+main --> root
+main --> plan : sync
+main --> writer : sync
+main --> report : check
+main --> watch : watch
+main --> init : init
+main --> upgrade : upgrade
+main --> reply : any error, in hook mode
+main --> msg : every line printed
+init --> plan : with init's own files
+init --> writer
+watch --> plan
+watch --> writer
+report --> reader
+report --> plan
+plan --> reader
+plan --> render
+plan --> owner
+plan --> guard : every change,\nbefore any is made
+plan ..> limits : before rendering
+render ..> grants
+reader --> guard : never through a symlink\nout of the project
+writer --> guard
+
+note bottom of limits
+  Grey: approved for 0.16.0, not built.
+end note
+@enduml
