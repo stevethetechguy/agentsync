@@ -76,7 +76,9 @@ def test_readonly_maps_to_each_tools_restriction(tmp_path):
     assert frontmatter_value((root / ".claude/agents/demo-qa.md").read_text(), "tools") == "Read, Grep, Glob"
     assert frontmatter_value((root / ".cursor/agents/demo-qa.md").read_text(), "readonly") == "true"
     assert frontmatter_value((root / ".grok/agents/demo-qa.md").read_text(), "readonly") == "true"
-    assert "  - read_file" in (root / ".gemini/agents/demo-qa.md").read_text()
+    # Gemini CLI's tools of kind Read and Search: https://geminicli.com/docs/reference/tools.md
+    gemini = "tools:\n  - read_file\n  - read_many_files\n  - list_directory\n  - glob\n  - grep_search\nmodel"
+    assert gemini in (root / ".gemini/agents/demo-qa.md").read_text()
     assert "tools:\n  - read_file\nmodel" in (root / ".agents/agents/demo-qa.md").read_text()
 
 

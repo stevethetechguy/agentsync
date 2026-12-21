@@ -74,7 +74,7 @@ READONLY = {
     "claude": ["tools: Read, Grep, Glob"],
     "cursor": ["readonly: true"],
     "grok": ["readonly: true"],
-    "gemini": ["tools:", "  - read_file", "  - grep_search"],
+    "gemini": ["tools:", "  - read_file", "  - read_many_files", "  - list_directory", "  - glob", "  - grep_search"],  # its Read and Search tools
     "antigravity": ["tools:", "  - read_file"],  # Antigravity has no search tool, and no read-only setting
 }
 
