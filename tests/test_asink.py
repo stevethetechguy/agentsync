@@ -123,6 +123,7 @@ def test_instructions_get_a_final_newline():
     ("agents = 'x'\n", r"agents must be \[agents\.<name>\] sections"),
     ("[agents]\nx = 'd'\n", "must be a section"),
     ("[agents.My_Agent]\ndescription = 'd'\ninstructions = 'i'\n", "lowercase"),
+    ('[agents."x\\n"]\ndescription = "d"\ninstructions = "i"\n', r'\[agents\."x\\n"\]: a name is lowercase'),  # a file named "x<newline>.md"
     ("[agents.x]\ndescription = 'd'\ninstructions = '''\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> main\n'''\n", "merge conflict markers"),
     ("[agents.x]\n<<<<<<< HEAD\ndescription = 'mine'\n=======\ndescription = 'theirs'\n>>>>>>> main\n", "merge conflict markers"),
 ])

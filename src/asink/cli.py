@@ -93,7 +93,7 @@ GROUPED_HOOK_FILE, HOOK_GROUP = ".agents/hooks.json", "asink"
 # <event>": plain words, so it runs the same in sh, bash, cmd and PowerShell.
 HOOK_COMMAND = "asink sync"
 
-NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+NAME = re.compile(r"[a-z0-9][a-z0-9-]*")  # the whole name, with fullmatch: $ would let a final newline through
 TOML_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 # Git's <<<<<<< and >>>>>>> lines. "=======" alone is left out: Markdown uses it under headings.
 # Inside an instructions block, these lines would still be valid TOML, so they're checked first.
@@ -135,7 +135,7 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list
     agents = []
     for name, fields in sections.items():
         where = f"{filename}: [agents.{_quoted(name, quote='')}]"
-        if not NAME.match(name):
+        if not NAME.fullmatch(name):
             raise ValueError(f"{where}: a name is lowercase letters, digits and hyphens")
         if not isinstance(fields, dict):
             raise ValueError(f"{where}: must be a section, with fields on the lines below it")
