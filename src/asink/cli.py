@@ -127,21 +127,21 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list
         raise ValueError(f"{filename}: {_one_line(error)}") from None
     for key in data:
         if key != "agents":
-            raise ValueError(f"{filename}: unknown section '{key}'. Agents go in [agents.<name>] sections.")
+            raise ValueError(f"{filename}: unknown section {_quoted(key)}. Agents go in [agents.<name>] sections.")
     sections = data.get("agents", {})
     if not isinstance(sections, dict):
         raise ValueError(f"{filename}: agents must be [agents.<name>] sections")
 
     agents = []
     for name, fields in sections.items():
-        where = f"{filename}: [agents.{name}]"
+        where = f"{filename}: [agents.{_quoted(name, quote='')}]"
         if not NAME.match(name):
             raise ValueError(f"{where}: a name is lowercase letters, digits and hyphens")
         if not isinstance(fields, dict):
             raise ValueError(f"{where}: must be a section, with fields on the lines below it")
         for key, value in fields.items():
             if key not in FIELDS:
-                raise ValueError(f"{where}: unknown field '{key}'. The fields are {', '.join(FIELDS)}.")
+                raise ValueError(f"{where}: unknown field {_quoted(key)}. The fields are {', '.join(FIELDS)}.")
             if key == "tools":
                 check_tools(value, where)
             elif not isinstance(value, FIELDS[key]):
@@ -250,8 +250,10 @@ def _command(root: Path, name: str) -> str:
 
 
 def shown(text: str, root: Path) -> str:
-    """Text with the paths in your home folder written from ~/, so neither you nor the AI takes
-    ~/.asink/agents.toml for a project's .asink/agents.toml."""
+    """A line of text for you or the AI. Control characters are escaped, so a file name can't add
+    a line or send your terminal escape codes. Paths in your home folder are written from ~/, so
+    neither you nor the AI takes ~/.asink/agents.toml for a project's .asink/agents.toml."""
+    text = re.sub(r"[\x00-\x1f\x7f-\x9f]", lambda control: ascii(control.group())[1:-1], text)
     return re.sub(r"(?<![\w/~])\.(?=[a-z])", "~/.", text) if is_home(root) else text
 
 
@@ -289,7 +291,7 @@ def load_config(root: Path, missing_ok: bool = False) -> list[str]:
         raise ValueError(f"{CONFIG}: {_one_line(error)}") from None
     for key in settings:
         if key != "tools":
-            raise ValueError(f"{CONFIG}: unknown setting '{key}'. The only setting is tools.")
+            raise ValueError(f"{CONFIG}: unknown setting {_quoted(key)}. The only setting is tools.")
     if "tools" not in settings:
         raise ValueError(f'{CONFIG}: needs tools, such as tools = ["claude-code", "codex"]')
     return check_tools(settings["tools"], CONFIG)
@@ -300,7 +302,7 @@ def check_tools(tools: object, where: str) -> list[str]:
         raise ValueError(f'{where}: tools must be a list of names, such as ["claude-code", "codex"]')
     for tool in tools:
         if tool not in TOOLS:
-            raise ValueError(f"{where}: unknown tool '{tool}'. The tools are {', '.join(TOOLS)}.")
+            raise ValueError(f"{where}: unknown tool {_quoted(tool)}. The tools are {', '.join(TOOLS)}.")
     if not tools:
         raise ValueError(f"{where}: choose at least one tool")
     return tools
@@ -522,6 +524,12 @@ def hook_reply(event: str, error: Exception) -> str:
     })
 
 
+def _quoted(value: str, quote: str = "'") -> str:
+    """A name from a file, for a message: in quotes if it's a plain word, or else as JSON, whose
+    escapes keep out a newline or the terminal escape codes a cloned repo could put in it."""
+    return f"{quote}{value}{quote}" if re.fullmatch(r"[A-Za-z0-9_-]+", value) else json.dumps(value)
+
+
 def _one_line(error: Exception) -> str:
     """The TOML reader's message, which can quote a newline as it is, on one line."""
     return str(error).replace("\n", "\\n")
@@ -623,7 +631,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "check":
             lines, ok = report(root)
-            print(shown("\n".join(lines), root))
+            print("\n".join(shown(line, root) for line in lines))
             if not ok:
                 return 1
         elif args.command == "watch":

@@ -148,6 +148,8 @@ If asink can't sync, for example after a typo in `.asink/agents.toml` or a hand 
 asink: .asink/agents.toml: [agents.reviewer]: unknown field 'readOnly'. The fields are description, readonly, tools, instructions.
 ```
 
+A name from a file that isn't a plain word is shown in quotes, and line breaks and control characters in any message are escaped, so a cloned repository's files can't add lines of their own to it or send escape codes to your terminal.
+
 Nothing is blocked, and each tool keeps the last good copies until the problem is fixed. Who sees the problem depends on what each tool lets a hook do:
 
 | Tool | When a session starts | After the AI edits a file |
