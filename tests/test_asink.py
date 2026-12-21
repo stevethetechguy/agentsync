@@ -187,6 +187,12 @@ def test_a_markdown_heading_is_not_a_conflict_marker():
     assert agent.instructions == "Steps\n=======\n\nFirst, read.\n"
 
 
+def test_instructions_can_show_a_merge_conflict_indented(tmp_path):
+    # At the start of a line, git's markers are taken for a real conflict, which is valid TOML in instructions.
+    example = "A conflict looks like this:\n\n    <<<<<<< HEAD\n    ours\n    =======\n    theirs\n    >>>>>>> main\n"
+    assert parse_one(f"[agents.x]\ndescription = 'd'\ninstructions = '''\n{example}'''\n").instructions == example
+
+
 def test_a_conflicted_file_fails_sync_and_check(tmp_path, monkeypatch, capsys):
     root = make_project(tmp_path, BUILDER.replace("You build things.", "<<<<<<< HEAD\nA\n=======\nB\n>>>>>>> main"))
     monkeypatch.chdir(root)
