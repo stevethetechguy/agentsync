@@ -110,6 +110,22 @@ def test_a_description_keeps_characters_yaml_cant_hold(tmp_path, character):
     assert tomllib.loads((root / ".codex/agents/x.toml").read_text())["description"] == description
 
 
+@pytest.mark.parametrize("name", ["true", "no", "on", "null", "y", "123", "2024-01-01", "0x1f", "012", "1e3"])
+def test_a_name_yaml_reads_as_another_type_is_quoted(tmp_path, name):
+    # Unquoted, YAML reads these as true, false, null, a number or a date, not the agent's name.
+    root = make_project(tmp_path, f"[agents.{json.dumps(name)}]\ndescription = 'd'\ninstructions = 'i'\n")
+    sync(root)
+    for folder in cli.MARKDOWN_FOLDERS.values():
+        assert frontmatter_value((root / f"{folder}/{name}.md").read_text(), "name") == json.dumps(name)
+    assert sync(root) == []
+
+
+def test_a_plain_name_stays_unquoted(tmp_path):
+    root = make_project(tmp_path, QA)
+    sync(root)
+    assert frontmatter_value((root / ".claude/agents/demo-qa.md").read_text(), "name") == "demo-qa"
+
+
 @pytest.mark.parametrize("line_break", ["\\r", "\\r\\n"])
 def test_a_line_break_written_with_a_carriage_return_syncs_once(tmp_path, line_break):
     root = make_project(tmp_path, f'[agents.x]\ndescription = "d"\ninstructions = "one{line_break}two\\n"\n')

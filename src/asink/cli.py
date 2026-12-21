@@ -100,6 +100,9 @@ FLAT_HOOK_FILE = ".cursor/hooks.json"
 HOOK_COMMAND = "asink sync"
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")  # the whole name, with fullmatch: $ would let a final newline through
+# A name YAML reads as text without quotes: not one that starts with a digit, as 123 or 2024-01-01 do,
+# or a word YAML 1.1 or 1.2 reads as true, false or null.
+PLAIN_NAME = re.compile(r"(?!(?:y|n|yes|no|on|off|true|false|null)\Z)[a-z][a-z0-9-]*")
 TOML_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 # What JSON leaves as it is but YAML can't hold: DEL, C1 controls, U+FFFE and U+FFFF, and a BOM past
 # a file's start. NEL, U+2028 and U+2029 too, which YAML reads as line breaks.
@@ -211,7 +214,8 @@ def edited_by_hand(text: str) -> bool:
 
 def render_markdown(tool: str, agent: Agent) -> str:
     # A JSON string is also a valid YAML string, so quotes and colons are safe.
-    lines = ["---", _header(agent), f"name: {agent.name}", f"description: {_string(agent.description)}"]
+    name = agent.name if PLAIN_NAME.fullmatch(agent.name) else _string(agent.name)
+    lines = ["---", _header(agent), f"name: {name}", f"description: {_string(agent.description)}"]
     if tool == "gemini":
         lines.append("kind: local")
     if agent.readonly:
