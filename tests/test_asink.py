@@ -836,6 +836,25 @@ def test_init_explains_a_settings_file_that_isnt_an_object(tmp_path, text):
         init(root, ["claude-code"])
 
 
+@pytest.mark.parametrize("text", ['{"hooks": null}', '{"hooks": []}', '{"hooks": {"SessionStart": null}}', '{"hooks": {"Stop": "say done"}}'])
+def test_init_explains_hooks_of_the_wrong_shape(tmp_path, text):
+    root = make_project(tmp_path, BUILDER)
+    write(root / ".claude/settings.json", text)
+    with pytest.raises(ValueError, match=r'^\.claude/settings\.json: "hooks" must be an object'):
+        init(root, ["claude-code"])
+    assert (root / ".claude/settings.json").read_text() == text
+
+
+def test_init_leaves_hook_entries_of_other_shapes_alone(tmp_path):
+    # Not shapes asink writes, so not asink's, whatever the tool makes of them.
+    root = make_project(tmp_path, BUILDER)
+    yours = ["oops", {"hooks": "say done"}, {"hooks": [1, None]}]
+    write(root / ".claude/settings.json", json.dumps({"hooks": {"SessionStart": yours}}))
+    init(root, ["claude-code"])
+    hooks = json.loads((root / ".claude/settings.json").read_text())["hooks"]
+    assert hooks["SessionStart"] == [*yours, {"hooks": [{"type": "command", "command": "asink sync --hook SessionStart"}]}]
+
+
 # Agents for every project, in your home folder.
 
 

@@ -508,6 +508,8 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
                 }
         else:
             hooks = settings.setdefault("hooks", {})
+            if not isinstance(hooks, dict) or not all(isinstance(entries, list) for entries in hooks.values()):
+                raise ValueError(f'{rel}: "hooks" must be an object with a list of hooks for each event, such as {{"Stop": [...]}}.')
             for event in list(hooks):  # take out asink's hooks first, so running it again adds nothing
                 hooks[event] = [kept for entry in hooks[event] if (kept := _without_asink(entry, event))]
                 if not hooks[event]:
@@ -540,14 +542,16 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
     return changes + ([] if is_home(root) else ignore_local(root)) + sync(root)
 
 
-def _without_asink(entry: dict, event: str) -> dict | None:
+def _without_asink(entry: object, event: str) -> object:
     """The hook entry without asink's commands, or None if nothing else is left. Only the exact
     commands asink adds for the event count, so a hook of yours that runs asink sync stays."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("hooks", []), list):
+        return entry  # a shape asink never writes, so not asink's
     ours = {f"{HOOK_COMMAND} --hook {event}", f"{HOOK_COMMAND} --global --hook {event}"}
     if "hooks" not in entry:  # the Agents Window's format, with one command
         return None if entry.get("command") in ours else entry
-    hooks = entry.get("hooks", [])
-    kept = [hook for hook in hooks if hook.get("command") not in ours]
+    hooks = entry["hooks"]
+    kept = [hook for hook in hooks if not isinstance(hook, dict) or hook.get("command") not in ours]
     if len(kept) == len(hooks):
         return entry
     return {**entry, "hooks": kept} if kept else None
