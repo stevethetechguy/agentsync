@@ -937,7 +937,10 @@ def test_hook_commands_work_in_every_shell(tmp_path):
     lambda root: write(root / ".gemini/settings.json", '{"theme": "dark",'),
     lambda root: write(root / ".asink/agents.toml", QA.replace("readonly", "readOnly")),
     lambda root: write(root / ".claude/agents/demo-builder.md", (root / ".claude/agents/demo-builder.md").read_text() + "edited\n"),
-], ids=["settings file", "agents.toml", "copy edited by hand"])
+    # With no agents.toml, which init then starts, so nothing was checked before.
+    lambda root: [(root / ".asink/agents.toml").unlink(), write(root / ".asink/agents.local.toml", QA.replace("readonly", "readOnly"))],
+    lambda root: [(root / ".asink/agents.toml").unlink(), write(root / ".claude/agents/demo-builder.md", (root / ".claude/agents/demo-builder.md").read_text() + "edited\n")],
+], ids=["settings file", "agents.toml", "copy edited by hand", "agents.local.toml", "copy edited by hand, no agents.toml"])
 def test_a_failed_init_changes_nothing(tmp_path, break_it):
     # Or every session would hear about the half that was done, such as hooks with no agents.toml.
     root = make_project(tmp_path, BUILDER)

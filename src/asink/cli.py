@@ -285,19 +285,20 @@ def shown(text: str, root: Path) -> str:
     return re.sub(r"(?<![\w/\\~])\.(?=[a-z])", "~/.", text) if is_home(root) else text  # not in C:\Users\sam\.claude
 
 
-def read_agents(root: Path, local: bool = False) -> list[Agent]:
-    """The agents in agents.toml, or with local, in agents.local.toml, which can be left out."""
+def read_agents(root: Path, local: bool = False, missing_ok: bool = False) -> list[Agent]:
+    """The agents in agents.toml, or with local, in agents.local.toml, which can be left out, as
+    can agents.toml with missing_ok."""
     rel = LOCAL_SOURCE if local else SOURCE
     text = _read_source(root, rel)
-    if text is None and local:
+    if text is None and (local or missing_ok):
         return []
     if text is None:
         raise FileNotFoundError(f"no {SOURCE} in {root}. Run {_command(root, 'init')} first.")
     return parse_agents(text, rel, local)
 
 
-def load_agents(root: Path) -> list[Agent]:
-    agents = read_agents(root) + ([] if is_home(root) else read_agents(root, local=True))
+def load_agents(root: Path, missing_ok: bool = False) -> list[Agent]:
+    agents = read_agents(root, missing_ok=missing_ok) + ([] if is_home(root) else read_agents(root, local=True))
     shared = {agent.name for agent in agents if not agent.local}
     for agent in agents:
         if agent.local and agent.name in shared:
@@ -336,12 +337,12 @@ def check_tools(tools: object, where: str) -> list[str]:
     return tools
 
 
-def plan(root: Path, tools: list[str] | None = None) -> tuple[dict[str, str], list[str]]:
+def plan(root: Path, tools: list[str] | None = None, missing_ok: bool = False) -> tuple[dict[str, str], list[str]]:
     """The copies to write, and the old copies to remove, including those of tools no longer in
     config.toml, or in tools if given, or in an agent's tools. Only files asink generated are ever
     removed or overwritten, so agents you make in a tool's folder are left alone. A copy edited by
-    hand is an error, never overwritten."""
-    agents = load_agents(root)  # first, so a project without asink's files hears about agents.toml
+    hand is an error, never overwritten. With missing_ok, no agents.toml means no agents."""
+    agents = load_agents(root, missing_ok)  # first, so a project without asink's files hears about agents.toml
     tools = load_config(root) if tools is None else tools
     wanted = {}
     for agent in agents:
@@ -544,10 +545,9 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
             empty = not settings or (setting == FLAT_HOOK_FILE and set(settings) == {"version"})
             # Characters as they are, except a lone surrogate, from an escape such as \ud800, which UTF-8 can't hold.
             files[rel] = None if empty else re.sub("[\ud800-\udfff]", lambda found: f"\\u{ord(found.group()):04x}", text)
-    if (root / SOURCE).exists():
-        plan(root, tools)  # so a problem in agents.toml or a copy stops init before it changes anything
-    else:
-        files[SOURCE] = STARTER.format(sync=_command(root, "sync"))
+    if not (root / SOURCE).exists():
+        files[SOURCE] = STARTER.format(sync=_command(root, "sync"))  # which has no agents
+    plan(root, tools, missing_ok=SOURCE in files)  # so a problem in the agents or a copy stops init before it changes anything
     for rel in files:  # and so does a symlink out of the project
         _inside(root, rel)
     changes = []
