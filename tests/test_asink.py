@@ -576,7 +576,7 @@ def test_json_nested_too_deeply_is_an_error_and_a_hook_still_replies(tmp_path, m
     write(root / ".claude/settings.json", DEEP)
     with pytest.raises(ValueError, match=r"^\.claude/settings\.json isn't valid JSON: nested too deeply to read$"):
         init(root, ["claude-code"])
-    monkeypatch.setattr(sys, "stdin", io.StringIO(DEEP))  # as Antigravity's input
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(DEEP.encode())))  # as Antigravity's input
     write(root / ".asink/agents.toml", QA.replace("readonly", "readOnly"))
     assert "injectSteps" in json.loads(run_hook(root, monkeypatch, capsys, "antigravity").out)
 
@@ -1486,9 +1486,11 @@ def test_antigravity_hooks_reply_in_its_format(tmp_path, monkeypatch, capsys):
     assert "unknown field 'readOnly'" in step["systemMessage"]["systemMessage"]  # for the AI, which can fix it
 
 
-def antigravity_gives(monkeypatch, **fields):
-    """What Antigravity passes a hook on stdin: https://antigravity.google/docs/hooks.md"""
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"cwd": "/project", **fields})))
+def antigravity_gives(monkeypatch, encoding="utf-8", **fields):
+    """What Antigravity passes a hook on stdin, in UTF-8, with stdin in the encoding given, as Python
+    reads a pipe in the system's: https://antigravity.google/docs/hooks.md"""
+    given = json.dumps({"cwd": "/project", **fields}, ensure_ascii=False).encode()
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(given), encoding=encoding))
 
 
 def test_antigravity_hooks_add_a_problem_to_the_edits_output(tmp_path, monkeypatch, capsys):
@@ -1504,6 +1506,16 @@ def test_antigravity_hooks_add_a_problem_to_the_edits_output(tmp_path, monkeypat
     antigravity_gives(monkeypatch, hookEventName="PostToolUse", result="Edited.")
     make_project(tmp_path, QA)
     assert run_hook(root, monkeypatch, capsys, "antigravity") == ("", "")  # all well: the output stays as it is
+
+
+def test_antigravity_gets_its_output_back_exactly_in_any_system_encoding(tmp_path, monkeypatch, capsys):
+    # Python on Windows reads a pipe in the ANSI code page, such as cp1252, not the UTF-8 Antigravity sends.
+    root = make_project(tmp_path, QA.replace("readonly", "readOnly"))
+    output = "Edited café.md ✓ 日本 — naïve"
+    antigravity_gives(monkeypatch, "cp1252", hookEventName="PostToolUse", toolCall={"name": "edit_file"}, result=output)
+    reply = run_hook(root, monkeypatch, capsys, "antigravity").out
+    assert json.loads(reply)["overwriteResult"].startswith(f"{output}\n\nasink couldn't update the agent copies: ")
+    assert reply.isascii()  # so any encoding can print it
 
 
 def test_hook_tells_the_ai_about_a_copy_edited_by_hand(tmp_path, monkeypatch, capsys):

@@ -598,7 +598,7 @@ def hook_reply(event: str, error: Exception) -> str:
     it, and for you. The hook still succeeds, so nothing is blocked."""
     if event == "antigravity":  # each Antigravity hook runs --hook antigravity, and is told its event on stdin
         try:
-            given = {} if sys.stdin.isatty() else json.load(sys.stdin)
+            given = {} if sys.stdin.isatty() else json.load(sys.stdin.buffer)  # bytes, which json reads as UTF-8, not in Windows' code page
         except Exception:  # no input, not JSON, nested too deeply to read, or no stdin at all
             given = {}
         message = f"asink couldn't update the agent copies: {error}"
