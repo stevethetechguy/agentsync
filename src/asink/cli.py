@@ -136,7 +136,7 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list
         raise ValueError(f"{filename}: has merge conflict markers. Resolve the conflict, then run asink sync.")
     try:
         data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as error:
+    except (tomllib.TOMLDecodeError, RecursionError) as error:
         raise ValueError(f"{filename}: {_one_line(error)}") from None
     for key in data:
         if key != "agents":
@@ -313,7 +313,7 @@ def load_config(root: Path, missing_ok: bool = False) -> list[str]:
         raise ValueError(f"no {CONFIG} in {root}. Run {_command(root, 'init')} to choose your tools.")
     try:
         settings = tomllib.loads(text.replace("\r\n", "\n"))
-    except tomllib.TOMLDecodeError as error:
+    except (tomllib.TOMLDecodeError, RecursionError) as error:
         raise ValueError(f"{CONFIG}: {_one_line(error)}") from None
     for key in settings:
         if key != "tools":
@@ -503,8 +503,8 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
         try:
             raw = path.read_text(encoding="utf-8") if path.exists() else "{}"
             settings, before = json.loads(raw), json.loads(raw)  # before, to see whether init changes anything
-        except ValueError as error:
-            raise ValueError(f"{rel} isn't valid JSON: {error}") from None
+        except (ValueError, RecursionError) as error:
+            raise ValueError(f"{rel} isn't valid JSON: {_one_line(error)}") from None
         if not isinstance(settings, dict):
             raise ValueError(f"{rel} must hold a JSON object, between {{ and }}.")
         command = lambda event: {"type": "command", "command": f"{_command(root, 'sync')} --hook {event}"}
@@ -579,7 +579,7 @@ def hook_reply(event: str, error: Exception) -> str:
     if event == "antigravity":  # each Antigravity hook runs --hook antigravity, and is told its event on stdin
         try:
             given = {} if sys.stdin.isatty() else json.load(sys.stdin)
-        except (OSError, ValueError):  # no input, or not JSON
+        except (OSError, ValueError, RecursionError):  # no input, or not JSON, or nested too deeply to read
             given = {}
         message = f"asink couldn't update the agent copies: {error}"
         if isinstance(given, dict) and given.get("hookEventName") == "PostToolUse" and isinstance(given.get("result"), str):
@@ -608,8 +608,9 @@ def _named(path: str) -> str:
 
 
 def _one_line(error: Exception) -> str:
-    """The TOML reader's message, which can quote a newline as it is, on one line."""
-    return str(error).replace("\n", "\\n")
+    """A reader's message on one line, as TOML's can quote a newline as it is. Text nested deeper
+    than Python's stack goes is an error too, rather than a traceback."""
+    return "nested too deeply to read" if isinstance(error, RecursionError) else str(error).replace("\n", "\\n")
 
 
 def _read(path: Path) -> str | None:

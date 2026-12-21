@@ -515,6 +515,29 @@ def test_a_bom_at_the_start_of_a_file_is_fine(tmp_path, rel):
     assert len(sync(root)) == 6
 
 
+DEEP = "[" * 100_000 + "]" * 100_000  # nested deeper than Python's stack goes
+
+
+@pytest.mark.parametrize("rel", [".asink/agents.toml", ".asink/config.toml"])
+def test_toml_nested_too_deeply_is_an_error_and_a_hook_still_replies(tmp_path, monkeypatch, capsys, rel):
+    root = make_project(tmp_path, BUILDER)
+    write(root / rel, f"x = {DEEP}\n")
+    with pytest.raises(ValueError, match=rf"^{re.escape(rel)}: "):
+        sync(root)
+    reply = json.loads(run_hook(root, monkeypatch, capsys, "SessionStart").out)
+    assert reply["systemMessage"].startswith(f"asink: {rel}: ")
+
+
+def test_json_nested_too_deeply_is_an_error_and_a_hook_still_replies(tmp_path, monkeypatch, capsys):
+    root = make_project(tmp_path, BUILDER)
+    write(root / ".claude/settings.json", DEEP)
+    with pytest.raises(ValueError, match=r"^\.claude/settings\.json isn't valid JSON: nested too deeply to read$"):
+        init(root, ["claude-code"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(DEEP))  # as Antigravity's input
+    write(root / ".asink/agents.toml", QA.replace("readonly", "readOnly"))
+    assert "injectSteps" in json.loads(run_hook(root, monkeypatch, capsys, "antigravity").out)
+
+
 def test_toml_errors_stay_on_one_line(tmp_path):
     root = make_project(tmp_path, "[agents.x]\ndescription = 'an open quote\ninstructions = 'i'\n")
     with pytest.raises(ValueError) as error:
