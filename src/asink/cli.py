@@ -60,13 +60,14 @@ MARKDOWN_FOLDERS = {
 }
 CODEX_FOLDER = ".codex/agents"
 # Each tool, as named in config.toml: its name on screen, the formats it reads agents in
-# (a key of MARKDOWN_FOLDERS, or "codex"), and the settings file that holds its hooks.
+# (a key of MARKDOWN_FOLDERS, or "codex"), and the settings files that hold its hooks. Grok Build
+# comes as a Terminal UI, which reads .grok/, and an Agents Window, the former Cursor, which reads .cursor/.
 TOOLS = {
-    "claude-code": ("Claude Code", ["claude"], ".claude/settings.json"),
-    "codex": ("Codex", ["codex"], ".codex/hooks.json"),
-    "gemini-cli": ("Gemini CLI", ["gemini"], ".gemini/settings.json"),
-    "grok-build": ("Grok Build", ["cursor", "grok"], ".grok/hooks/asink.json"),
-    "antigravity": ("Antigravity", ["antigravity"], ".agents/hooks.json"),
+    "claude-code": ("Claude Code", ["claude"], [".claude/settings.json"]),
+    "codex": ("Codex", ["codex"], [".codex/hooks.json"]),
+    "gemini-cli": ("Gemini CLI", ["gemini"], [".gemini/settings.json"]),
+    "grok-build": ("Grok Build", ["cursor", "grok"], [".grok/hooks/asink.json", ".cursor/hooks.json"]),
+    "antigravity": ("Antigravity", ["antigravity"], [".agents/hooks.json"]),
 }
 # In your home folder, Antigravity reads its agents and hooks from ~/.gemini/config/, not ~/.agents/.
 HOME_PATHS = {".agents/agents": ".gemini/config/agents", ".agents/hooks.json": ".gemini/config/hooks.json"}
@@ -84,11 +85,16 @@ HOOK_FILES = {
     ".claude/settings.json": {"SessionStart": None, "PostToolUse": "Write|Edit"},
     ".codex/hooks.json": {"SessionStart": None, "PostToolUse": "apply_patch|Edit|Write"},
     ".gemini/settings.json": {"SessionStart": None, "AfterTool": "write_file|replace"},
-    ".grok/hooks/asink.json": {"SessionStart": None, "PostToolUse": "Edit|Write"},
+    # Grok Build's Terminal UI reads .cursor/hooks.json too, and runs a hook it finds in both files
+    # once, since the event, command and matcher are the same. Both take the Agents Window's camelCase.
+    ".grok/hooks/asink.json": {"sessionStart": None, "postToolUse": "Write|Edit"},
+    ".cursor/hooks.json": {"sessionStart": None, "postToolUse": "Write|Edit"},
     ".agents/hooks.json": {"SessionStart": None, "PostToolUse": "write_file|edit_file"},
 }
 # Antigravity's hooks file holds named groups of hooks, and asink's group is this one.
 GROUPED_HOOK_FILE, HOOK_GROUP = ".agents/hooks.json", "asink"
+# The Agents Window's file has a version, and one command in each entry, with no "hooks" list around it.
+FLAT_HOOK_FILE = ".cursor/hooks.json"
 # Each hook runs "asink sync --hook <event>", or in your home folder "asink sync --global --hook
 # <event>": plain words, so it runs the same in sh, bash, cmd and PowerShell.
 HOOK_COMMAND = "asink sync"
@@ -468,7 +474,7 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
     if _read(root / CONFIG) != config:
         changes.append(f"{'updated' if (root / CONFIG).exists() else 'wrote'} {CONFIG}")
         _write(root, CONFIG, config)
-    hooked = {TOOLS[tool][2] for tool in tools}
+    hooked = {setting for tool in tools for setting in TOOLS[tool][2]}
     for setting, events in HOOK_FILES.items():
         rel = _at(root, setting)
         path = root / rel
@@ -496,10 +502,13 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
                     del hooks[event]
             if setting in hooked:
                 for event, matcher in events.items():
-                    hooks.setdefault(event, []).append({"matcher": matcher, "hooks": [command(event)]} if matcher else {"hooks": [command(event)]})
+                    entry = command(event) if setting == FLAT_HOOK_FILE else {"hooks": [command(event)]}
+                    hooks.setdefault(event, []).append({"matcher": matcher, **entry} if matcher else entry)
+                if setting == FLAT_HOOK_FILE:
+                    settings = {"version": 1, **settings}
             if not hooks:
                 del settings["hooks"]
-        if not settings:
+        if not settings or (setting == FLAT_HOOK_FILE and set(settings) == {"version"}):
             _inside(root, rel).unlink()
             changes.append(f"removed {rel}")
             continue
@@ -517,6 +526,8 @@ def _without_asink(entry: dict, event: str) -> dict | None:
     """The hook entry without asink's commands, or None if nothing else is left. Only the exact
     commands asink adds for the event count, so a hook of yours that runs asink sync stays."""
     ours = {f"{HOOK_COMMAND} --hook {event}", f"{HOOK_COMMAND} --global --hook {event}"}
+    if "hooks" not in entry:  # the Agents Window's format, with one command
+        return None if entry.get("command") in ours else entry
     hooks = entry.get("hooks", [])
     kept = [hook for hook in hooks if hook.get("command") not in ours]
     if len(kept) == len(hooks):
@@ -529,10 +540,13 @@ def hook_reply(event: str, error: Exception) -> str:
     it, and for you. The hook still succeeds, so nothing is blocked."""
     if event == "antigravity":  # Antigravity reads only its injectSteps, and only when a session starts
         return json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": f"asink couldn't update the agent copies: {error}"}}]})
-    return json.dumps({
+    reply = {
         "systemMessage": f"asink: {error}",
         "hookSpecificOutput": {"hookEventName": event, "additionalContext": f"asink couldn't update the agent copies: {error}"},
-    })
+    }
+    if event in HOOK_FILES[FLAT_HOOK_FILE]:  # Grok Build's: its Agents Window reads additional_context, and its Terminal UI the rest
+        reply["additional_context"] = reply["hookSpecificOutput"]["additionalContext"]
+    return json.dumps(reply)
 
 
 def _quoted(value: str, quote: str = "'") -> str:

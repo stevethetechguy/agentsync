@@ -129,8 +129,10 @@ It works as in a project, with your home folder in the project's place. It asks 
 | Claude Code | `claude-code` | `.claude/agents/<name>.md` | `.claude/settings.json` |
 | Codex | `codex` | `.codex/agents/<name>.toml` | `.codex/hooks.json` |
 | Gemini CLI | `gemini-cli` | `.gemini/agents/<name>.md` | `.gemini/settings.json` |
-| Grok Build | `grok-build` | `.cursor/agents/<name>.md` and `.grok/agents/<name>.md` | `.grok/hooks/asink.json` |
+| Grok Build | `grok-build` | `.cursor/agents/<name>.md` and `.grok/agents/<name>.md` | `.grok/hooks/asink.json` and `.cursor/hooks.json` |
 | Antigravity | `antigravity` | `.agents/agents/<name>.md` | `.agents/hooks.json`, in a group named `asink` |
+
+Grok Build comes in two forms. Its Terminal UI, the `grok` command, reads `.grok/`, and its Agents Window, which was Cursor, reads `.cursor/`. The Terminal UI reads `.cursor/hooks.json` too, but runs asink's hook only once, since it's the same in both files.
 
 `readonly: true` becomes `tools: Read, Grep, Glob` for Claude Code, `readonly: true` for Grok Build, only `read_file`, `read_many_files`, `list_directory`, `glob` and `grep_search` for Gemini CLI, and only `read_file` for Antigravity, which has no search tool. Codex has no equivalent, so it isn't mapped.
 
@@ -157,7 +159,8 @@ Nothing is blocked, and each tool keeps the last good copies until the problem i
 | Claude Code | The AI and you | The AI and you |
 | Codex | The AI and you | The AI and you |
 | Gemini CLI | The AI and you | The AI and you |
-| Grok Build | You | The AI and you |
+| Grok Build, Terminal UI | You | The AI and you |
+| Grok Build, Agents Window | The AI | The AI |
 | Antigravity | The AI | No one: the next session reports it |
 
 `codex exec` runs no session-start hooks, and Codex runs a project's hooks only after you trust them in `/hooks`. To stop a broken file before it reaches anyone else, run `asink check` in CI.

@@ -554,7 +554,7 @@ def test_init_with_fewer_tools_takes_out_only_asinks_hooks(tmp_path):
     changes = init(root, ["claude-code"])
     assert json.loads((root / ".codex/hooks.json").read_text())["hooks"] == {"Stop": codex["hooks"]["Stop"]}
     assert (root / ".gemini/settings.json").read_text() == '{"theme": "dark", "hooks": {}}'
-    assert "removed .grok/hooks/asink.json" in changes  # only asink's hooks were in it
+    assert {"removed .grok/hooks/asink.json", "removed .cursor/hooks.json"} <= set(changes)  # only asink's hooks were in them
     assert not (root / ".grok/hooks/asink.json").exists()
     assert not (root / ".codex/agents/demo-builder.toml").exists()
 
@@ -827,6 +827,41 @@ def test_antigravity_hooks_are_a_group_of_their_own_and_keep_yours(tmp_path):
     assert "removed .agents/hooks.json" in init(root, ["claude-code"])  # with nothing of yours in it
 
 
+def hooks_by_event(settings):
+    """(event, matcher, command) for each hook in a settings file, in either shape."""
+    return sorted((event, entry.get("matcher"), hook["command"])
+                  for event, entries in settings["hooks"].items() for entry in entries for hook in entry.get("hooks", [entry]))
+
+
+def test_grok_build_hooks_reach_its_agents_window_and_terminal_ui(tmp_path):
+    # The Agents Window, which was Cursor, reads .cursor/hooks.json, in its own format:
+    # https://docs.grok.com/build/agents-window/hooks.md
+    root = make_project(tmp_path, BUILDER)
+    yours = {"version": 1, "hooks": {"stop": [{"command": "say done"}],
+                                     "postToolUse": [{"command": "asink sync --global && ./format.sh", "matcher": "Write"}]}}
+    write(root / ".cursor/hooks.json", json.dumps(yours))
+    # As asink 0.14 wrote it, for the Terminal UI only.
+    write(root / ".grok/hooks/asink.json", json.dumps({"hooks": {
+        "SessionStart": [{"hooks": [{"type": "command", "command": "asink sync --hook SessionStart"}]}],
+        "PostToolUse": [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "asink sync --hook PostToolUse"}]}]}}))
+    init(root, ["grok-build"])
+    cursor = json.loads((root / ".cursor/hooks.json").read_text())
+    assert cursor == {"version": 1, "hooks": {
+        "stop": yours["hooks"]["stop"],
+        "postToolUse": [*yours["hooks"]["postToolUse"], {"matcher": "Write|Edit", "type": "command", "command": "asink sync --hook postToolUse"}],
+        "sessionStart": [{"type": "command", "command": "asink sync --hook sessionStart"}],
+    }}
+    # The Terminal UI reads both files, and runs a hook with the same event, command and matcher once.
+    grok = json.loads((root / ".grok/hooks/asink.json").read_text())
+    assert hooks_by_event(grok) == [hook for hook in hooks_by_event(cursor) if hook[2].startswith("asink sync --hook")]
+    assert init(root, ["grok-build"]) == []
+    assert "removed .grok/hooks/asink.json" in init(root, ["claude-code"])
+    assert json.loads((root / ".cursor/hooks.json").read_text()) == yours
+    (root / ".cursor/hooks.json").unlink()
+    init(root, ["grok-build"])
+    assert "removed .cursor/hooks.json" in init(root, ["claude-code"])  # with nothing of yours in it
+
+
 def test_your_home_has_no_local_agents_or_gitignore(home):
     write(home / ".asink/agents.local.toml", BUILDER)
     init(home, ["claude-code"])
@@ -990,6 +1025,15 @@ def test_hook_tells_the_ai_and_you_about_a_broken_file(tmp_path, monkeypatch, ca
     assert problem in reply["systemMessage"]
     assert reply["hookSpecificOutput"]["hookEventName"] == "SessionStart"
     assert problem in reply["hookSpecificOutput"]["additionalContext"]
+
+
+@pytest.mark.parametrize("event", ["sessionStart", "postToolUse"])
+def test_grok_build_hooks_reply_for_both_its_forms(tmp_path, monkeypatch, capsys, event):
+    root = make_project(tmp_path, QA.replace("readonly", "readOnly"))
+    reply = json.loads(run_hook(root, monkeypatch, capsys, event).out)
+    problem = "unknown field 'readOnly'"
+    assert problem in reply["additional_context"]  # for the Agents Window's AI
+    assert problem in reply["hookSpecificOutput"]["additionalContext"] and problem in reply["systemMessage"]  # the Terminal UI's
 
 
 def test_antigravity_hooks_reply_in_its_format(tmp_path, monkeypatch, capsys):
