@@ -137,17 +137,17 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list
     try:
         data = tomllib.loads(text)
     except (tomllib.TOMLDecodeError, RecursionError) as error:
-        raise ValueError(f"{filename}: {_one_line(error)}") from None
+        raise ValueError(f"{filename}: {_reason(error)}") from None
     for key in data:
         if key != "agents":
-            raise ValueError(f"{filename}: unknown section {_quoted(key)}. Agents go in [agents.<name>] sections.")
+            raise ValueError(f"{filename}: unknown section {_named(key, "'")}. Agents go in [agents.<name>] sections.")
     sections = data.get("agents", {})
     if not isinstance(sections, dict):
         raise ValueError(f"{filename}: agents must be [agents.<name>] sections")
 
     agents = []
     for name, fields in sections.items():
-        where = f"{filename}: [agents.{_quoted(name, quote='')}]"
+        where = f"{filename}: [agents.{_named(name)}]"
         if not NAME.fullmatch(name):
             raise ValueError(f"{where}: a name is lowercase letters, digits and hyphens")
         if re.fullmatch(r"con|prn|aux|nul|com[0-9]|lpt[0-9]", name):  # with .md after it too
@@ -156,7 +156,7 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list
             raise ValueError(f"{where}: must be a section, with fields on the lines below it")
         for key, value in fields.items():
             if key not in FIELDS:
-                raise ValueError(f"{where}: unknown field {_quoted(key)}. The fields are {', '.join(FIELDS)}.")
+                raise ValueError(f"{where}: unknown field {_named(key, "'")}. The fields are {', '.join(FIELDS)}.")
             if key == "tools":
                 check_tools(value, where)
             elif not isinstance(value, FIELDS[key]):
@@ -317,10 +317,10 @@ def load_config(root: Path, missing_ok: bool = False) -> list[str]:
     try:
         settings = tomllib.loads(text.replace("\r\n", "\n"))
     except (tomllib.TOMLDecodeError, RecursionError) as error:
-        raise ValueError(f"{CONFIG}: {_one_line(error)}") from None
+        raise ValueError(f"{CONFIG}: {_reason(error)}") from None
     for key in settings:
         if key != "tools":
-            raise ValueError(f"{CONFIG}: unknown setting {_quoted(key)}. The only setting is tools.")
+            raise ValueError(f"{CONFIG}: unknown setting {_named(key, "'")}. The only setting is tools.")
     if "tools" not in settings:
         raise ValueError(f'{CONFIG}: needs tools, such as tools = ["claude-code", "codex"]')
     return check_tools(settings["tools"], CONFIG)
@@ -331,7 +331,7 @@ def check_tools(tools: object, where: str) -> list[str]:
         raise ValueError(f'{where}: tools must be a list of names, such as ["claude-code", "codex"]')
     for tool in tools:
         if tool not in TOOLS:
-            raise ValueError(f"{where}: unknown tool {_quoted(tool)}. The tools are {', '.join(TOOLS)}.")
+            raise ValueError(f"{where}: unknown tool {_named(tool, "'")}. The tools are {', '.join(TOOLS)}.")
     if not tools:
         raise ValueError(f"{where}: choose at least one tool")
     return tools
@@ -525,7 +525,7 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
             raw = path.read_text(encoding="utf-8") if path.exists() else "{}"
             settings, before = json.loads(raw), json.loads(raw)  # before, to see whether init changes anything
         except (ValueError, RecursionError) as error:
-            raise ValueError(f"{rel} isn't valid JSON: {_one_line(error)}") from None
+            raise ValueError(f"{rel} isn't valid JSON: {_reason(error)}") from None
         if not isinstance(settings, dict):
             raise ValueError(f"{rel} must hold a JSON object, between {{ and }}.")
         command = lambda event: {"type": "command", "command": f"{_command(root, 'sync')} --hook {event}"}
@@ -606,22 +606,15 @@ def hook_reply(event: str, error: Exception) -> str:
     return json.dumps(reply)
 
 
-def _quoted(value: str, quote: str = "'") -> str:
-    """A name from a file, for a message: in quotes if it's a plain word, or else as JSON, whose
-    escapes keep out a newline or the terminal escape codes a cloned repo could put in it."""
-    return f"{quote}{value}{quote}" if re.fullmatch(r"[A-Za-z0-9_-]+", value) else json.dumps(value)
+def _named(value: str, quote: str = "") -> str:
+    """A name or path from a file, for a message: as it is, in the quotes given, if it's plain, or
+    else in JSON's, so a newline, or words a cloned repo chose, can't pass for asink's own."""
+    return f"{quote}{value}{quote}" if re.fullmatch(r"[A-Za-z0-9_./~-]+", value) else json.dumps(value, ensure_ascii=False)
 
 
-def _named(path: str) -> str:
-    """A path for a message, as names are shown: as it is if it's plain, or else in JSON's quotes,
-    so a file name or symlink a cloned repo chose can't pass for asink's own words."""
-    return path if re.fullmatch(r"[A-Za-z0-9_./~-]+", path) else json.dumps(path, ensure_ascii=False)
-
-
-def _one_line(error: Exception) -> str:
-    """A reader's message on one line, as TOML's can quote a newline as it is. Text nested deeper
-    than Python's stack goes is an error too, rather than a traceback."""
-    return "nested too deeply to read" if isinstance(error, RecursionError) else str(error).replace("\n", "\\n")
+def _reason(error: Exception) -> str:
+    """What a reader found wrong. Text nested deeper than Python's stack goes is an error too, not a traceback."""
+    return "nested too deeply to read" if isinstance(error, RecursionError) else str(error)
 
 
 def _read(path: Path) -> str | None:

@@ -545,11 +545,13 @@ def test_json_nested_too_deeply_is_an_error_and_a_hook_still_replies(tmp_path, m
     assert "injectSteps" in json.loads(run_hook(root, monkeypatch, capsys, "antigravity").out)
 
 
-def test_toml_errors_stay_on_one_line(tmp_path):
-    root = make_project(tmp_path, "[agents.x]\ndescription = 'an open quote\ninstructions = 'i'\n")
-    with pytest.raises(ValueError) as error:
-        sync(root)
-    assert "\n" not in str(error.value) and "\\n" in str(error.value)
+def test_toml_errors_stay_on_one_line(tmp_path, monkeypatch, capsys):
+    # The TOML reader's message quotes the newline as it is, and shown() escapes it, as it does every line break.
+    make_project(tmp_path, "[agents.x]\ndescription = 'an open quote\ninstructions = 'i'\n")
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["sync"]) == 1
+    error = capsys.readouterr().err
+    assert error.count("\n") == 1 and "\\n" in error, error
 
 
 def test_sync_leaves_gitignore_alone_without_local_agents(tmp_path):
