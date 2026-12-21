@@ -122,6 +122,16 @@ It works as in a project, with your home folder in the project's place. It asks 
 
 `sync`, `check` and `watch` take `--global` too. The hooks run `asink sync --global`, so they keep the copies in your home folder up to date from any project. Codex runs them only after you trust them in `/hooks`, and Gemini CLI and Grok Build only in folders you trust. `asink sync --global` updates the copies at any time. There's no `agents.local.toml` in your home folder, since nothing there is committed.
 
+These hooks run in every project you open, so they name the Python asink is installed with by its full path, rather than `asink`, which a tool would look up:
+
+```text
+/Users/sam/.local/share/uv/tools/asink-cli/bin/python -I -m asink sync --global --hook SessionStart
+```
+
+On Windows, cmd.exe, which Codex and Antigravity run hooks through, looks for `asink` in the project's folder before it looks on your PATH, and Codex runs your own hooks even in a project you haven't trusted. So with `asink` by name, a cloned repository's `asink.cmd` would run as soon as you opened it in Codex. `-I` keeps that Python from reading `PYTHONPATH`, or a module in the project's folder. A project's hooks still run asink by name, since they're committed for everyone: [What it writes](#what-it-writes) says what asink does about a program named asink in a project.
+
+The path is quoted where each tool's shell needs it. On Windows, Claude Code, Gemini CLI and Grok Build run hooks through PowerShell or Git Bash, which read quotes differently, so if the path has a space or another character that needs quotes, their hooks run `asink sync --global` by name instead. Neither shell looks in the current folder. `asink check --global` reports hooks that still run asink by name, as before 0.15.1, or that run a Python asink has moved from, and `asink init --global` updates them. Codex then asks you to trust them again in `/hooks`, since their command changed.
+
 ## What it writes
 
 | Tool | In `config.toml` | Agents | Hooks |
@@ -142,7 +152,7 @@ In a project, asink changes files only inside it, and never in `.git`, and reads
 
 On Windows, cmd.exe, which Codex and Antigravity run hooks through, looks for a program in the folder it's in before it looks on your PATH. So a cloned repository could leave an `asink.cmd` in its folder to run in asink's place whenever a hook runs. If the project's folder or `.asink/` holds a program named asink, with any extension Windows runs, such as `asink.cmd`, `asink.exe` or `asink.js`, in any case, `asink sync`, `check` and `init` stop with an error that names it. To stop cmd.exe looking in the current folder at all, set the environment variable `NoDefaultCurrentDirectoryInExePath` to `1`, for example with `setx NoDefaultCurrentDirectoryInExePath 1`, then restart your tools.
 
-`asink init` adds hook entries that run `asink sync --hook <event>` to each settings file, or `asink sync --hook antigravity` for Antigravity, and keeps everything else in it. It changes a settings file only to add or take out its hooks, and then keeps the file's indentation and characters, though not always its line breaks. It only ever takes out hooks whose command is exactly one it adds, so a hook of yours that also runs `asink sync` stays. Running it again changes nothing. If a settings file isn't valid JSON, or `.asink/agents.toml` or a copy has a problem, it stops with an error before it changes any file. So does a number in a settings file that JSON can't hold: `NaN`, `Infinity`, or one so big it can only be read as infinity, such as `1e400`. Since the hooks run asink, everyone who works in the project with these tools should install it, as with pre-commit. Without asink, the copies still work, but each tool reports a failed hook.
+`asink init` adds hook entries that run `asink sync --hook <event>` to each settings file, or `asink sync --hook antigravity` for Antigravity, and keeps everything else in it. In your home folder, they run asink's Python instead, as [Agents for every project](#agents-for-every-project) explains. It changes a settings file only to add or take out its hooks, and then keeps the file's indentation and characters, though not always its line breaks. It only ever takes out hooks whose command is exactly one it adds, or one an earlier asink added, such as one that runs another Python, so a hook of yours that also runs `asink sync` stays. Running it again changes nothing. If a settings file isn't valid JSON, or `.asink/agents.toml` or a copy has a problem, it stops with an error before it changes any file. So does a number in a settings file that JSON can't hold: `NaN`, `Infinity`, or one so big it can only be read as infinity, such as `1e400`. Since the hooks run asink, everyone who works in the project with these tools should install it, as with pre-commit. Without asink, the copies still work, but each tool reports a failed hook.
 
 ## When something's wrong
 
@@ -200,7 +210,7 @@ With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`
 ```yaml
 repos:
   - repo: https://github.com/stevethetechguy/asink-cli
-    rev: v0.15.0
+    rev: v0.15.1
     hooks:
       - id: asink-check
 ```
@@ -214,6 +224,8 @@ uv tool uninstall asink-cli    # or: pipx uninstall asink-cli
 ```
 
 `asink upgrade` uses the tool that installed asink, uv or pipx. A version that doesn't exist is an error, and asink stays as it is. Plain `asink upgrade` never moves to an older version.
+
+If you ran `asink init --global` before 0.15.1, run it again after upgrading, so your global hooks name asink's Python by its full path.
 
 [Releases](https://github.com/stevethetechguy/asink-cli/releases) lists what changed in each version. Before uninstalling, remove the `asink sync` hook entries from each tool's settings file. The copies are ordinary files, so every tool keeps its agents.
 

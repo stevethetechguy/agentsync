@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -97,9 +98,13 @@ HOOK_FILES = {
 GROUPED_HOOK_FILE, HOOK_GROUP = ".agents/hooks.json", "asink"
 # The Agents Window's file has a version, and one command in each entry, with no "hooks" list around it.
 FLAT_HOOK_FILE = ".cursor/hooks.json"
-# Each hook runs "asink sync --hook <event>", or in your home folder "asink sync --global --hook
-# <event>": plain words, so it runs the same in sh, bash, cmd and PowerShell.
+# In a project, each hook runs "asink sync --hook <event>": plain words, so it runs the same in sh, bash,
+# cmd and PowerShell. In your home folder, it runs asink's Python by its full path (_hook_command).
 HOOK_COMMAND = "asink sync"
+# The settings of the tools that run hooks through cmd.exe on Windows: Codex and Antigravity. Claude Code,
+# Gemini CLI and Grok Build run them through PowerShell or Git Bash there. On macOS and Linux, every tool
+# runs them through sh, or a shell like it.
+CMD_HOOK_FILES = (".codex/hooks.json", ".agents/hooks.json")
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]*")  # the whole name, with fullmatch: $ would let a final newline through
 # A name YAML reads as text without quotes: not one that starts with a digit, as 123 or 2024-01-01 do,
@@ -483,9 +488,14 @@ def report(root: Path) -> tuple[list[str], bool]:
         problems = check(root)
     except (OSError, ValueError) as error:
         return lines + [f"error  {_message(error)}"], False
+    hooks = [  # which init --global updates, not sync, as Codex asks you to trust a hook again when it changes
+        f"error  {_named(rel)}: asink's hooks run asink by name, or by a Python it has moved from. Run {_command(root, 'init')} "
+        "to name its Python by its full path, so no tool can run a program named asink from a project's folder instead."
+        for rel in (_stale_hooks(root) if is_home(root) else [])
+    ]
     if problems:
-        return lines + [f"error  {problem}" for problem in problems] + [f"       Run {_command(root, 'sync')} to update them."], False
-    return lines + ["ok     The copies in each tool's folder are up to date."], True
+        return lines + [f"error  {problem}" for problem in problems] + [f"       Run {_command(root, 'sync')} to update them."] + hooks, False
+    return lines + ["ok     The copies in each tool's folder are up to date."] + hooks, not hooks
 
 
 def watch(root: Path, interval: float = 0.5, should_stop: Callable[[], bool] = lambda: False) -> None:
@@ -567,7 +577,7 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
             raise ValueError(f"{rel} isn't valid JSON: {_reason(error)}") from None
         if not isinstance(settings, dict):
             raise ValueError(f"{rel} must hold a JSON object, between {{ and }}.")
-        command = lambda event: {"type": "command", "command": f"{_command(root, 'sync')} --hook {event}"}
+        command = lambda event: {"type": "command", "command": _hook_command(root, setting, event)}
         if setting == GROUPED_HOOK_FILE:  # asink's hooks are a group of their own, with no "hooks" list around an event's
             settings.pop(HOOK_GROUP, None)
             if setting in hooked:  # "--hook antigravity", for a reply in Antigravity's format
@@ -618,19 +628,76 @@ def _number(text: str) -> float:
     return number
 
 
-def _without_asink(entry: object, event: str) -> object:
-    """The hook entry without asink's commands, or None if nothing else is left. Only the exact
-    commands asink adds for the event count, so a hook of yours that runs asink sync stays."""
+def _without_asink(entry: object, event: str, keep: str = "") -> object:
+    """The hook entry without asink's commands for the event, except keep, or None if nothing else
+    is left. Only the commands asink adds count, so a hook of yours that runs asink sync stays."""
     if not isinstance(entry, dict) or not isinstance(entry.get("hooks", []), list):
         return entry  # a shape asink never writes, so not asink's
-    ours = (f"{HOOK_COMMAND} --hook {event}", f"{HOOK_COMMAND} --global --hook {event}")  # a tuple, as a command may be a list
+    ours = lambda command: _ours(command, event) and command != keep
     if "hooks" not in entry:  # the Agents Window's format, with one command
-        return None if entry.get("command") in ours else entry
+        return None if ours(entry.get("command")) else entry
     hooks = entry["hooks"]
-    kept = [hook for hook in hooks if not isinstance(hook, dict) or hook.get("command") not in ours]
+    kept = [hook for hook in hooks if not isinstance(hook, dict) or not ours(hook.get("command"))]
     if len(kept) == len(hooks):
         return entry
     return {**entry, "hooks": kept} if kept else None
+
+
+def _ours(command: object, event: str) -> bool:
+    """Whether a hook's command is one asink adds for the event: in a project, asink sync by name, and in
+    your home folder, a Python by its full path, quoted for a shell or not, which may be one asink has
+    since moved from, or asink by name, as before 0.15.1. Not a list, which a command may be too."""
+    python = r"""(?:'[^']*'|"[^"]*"|[^\s'"])+ -I -m """  # a word, in or out of quotes
+    found = isinstance(command, str) and re.fullmatch(rf"{HOOK_COMMAND} --hook {re.escape(event)}|(?:{python})?{HOOK_COMMAND} --global --hook {re.escape(event)}", command)
+    return bool(found)
+
+
+def _hook_command(root: Path, setting: str, event: str) -> str:
+    """The command of asink's hook for the event, in a tool's settings file. In a project, asink by
+    name, since the file is committed. In your home folder, the Python asink runs on, by its full path,
+    so no tool looks asink up. On Windows, cmd.exe looks in the folder it's in first, the project's,
+    where a cloned repo can leave an asink.cmd, and Codex runs your hooks there even before you trust
+    the project. -I keeps that Python from reading PYTHONPATH, or a module in the current folder."""
+    if not is_home(root):
+        return f"{HOOK_COMMAND} --hook {event}"
+    python = _shell_word(sys.executable, setting)
+    if python is None:  # PowerShell and Git Bash, which read it differently in quotes, never look in the current folder
+        return f"{HOOK_COMMAND} --global --hook {event}"
+    return f"{python} -I -m asink sync --global --hook {event}"
+
+
+def _shell_word(path: str, setting: str, windows: bool = os.name == "nt") -> str | None:
+    """path, as one word of a command in the shell setting's tool runs hooks through, or None if no
+    quoting reads the same in every shell the tool may use. On Windows, cmd.exe takes / for the start
+    of a switch, and Git Bash takes \\ for an escape, and PowerShell runs a name in quotes only after &,
+    which cmd.exe and Git Bash read as something else."""
+    if not windows:
+        return shlex.quote(path)
+    if setting in CMD_HOOK_FILES:
+        path = path.replace("/", "\\")
+        return path if re.fullmatch(r"[\w\\.:-]+", path) else f'"{path}"'  # in quotes, cmd.exe reads only %NAME% as other than itself
+    path = path.replace("\\", "/")
+    return path if re.fullmatch(r"[\w/.:-]+", path) else None
+
+
+def _stale_hooks(root: Path) -> list[str]:
+    """The settings files in your home folder with a hook of asink's that runs asink other than as
+    asink init --global writes it now: by name, as before 0.15.1, or by a Python it has moved from."""
+    stale = []
+    for setting in HOOK_FILES:
+        rel = _at(root, setting)
+        try:
+            settings = json.loads(_read(root / rel) or "{}")
+        except (ValueError, RecursionError):
+            continue  # not JSON, which init explains
+        grouped = setting == GROUPED_HOOK_FILE
+        events = settings.get(HOOK_GROUP if grouped else "hooks") if isinstance(settings, dict) else None
+        for name, entries in (events.items() if isinstance(events, dict) else []):
+            event = "antigravity" if grouped else name
+            if isinstance(entries, list) and any(_without_asink(entry, event, keep=_hook_command(root, setting, event)) != entry for entry in entries):
+                stale.append(rel)
+                break
+    return stale
 
 
 def hook_reply(event: str, error: Exception) -> str:

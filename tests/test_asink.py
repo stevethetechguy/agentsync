@@ -1,11 +1,14 @@
+import functools
 import inspect
 import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import sysconfig
 import threading
 import tomllib
 from pathlib import Path
@@ -1102,13 +1105,166 @@ def test_global_agents_go_to_the_tool_folders_in_your_home(home, tmp_path, monke
     assert cli.main(["check", "--global"]) == 0
 
 
-def test_global_hooks_sync_your_home_from_any_project(home):
+def test_global_hooks_sync_your_home_from_any_project_with_asinks_python(home):
+    # By its full path, not asink by name, which cmd.exe, as Codex and Antigravity run hooks on Windows,
+    # looks for in the project's folder first. -I, so it reads no PYTHONPATH and no module from there.
     init(home, list(cli.TOOLS))
     commands = hook_commands(home)
-    assert commands[".claude/settings.json SessionStart"] == ["asink sync --global --hook SessionStart"]
-    assert all(command.startswith("asink sync --global --hook ") for found in commands.values() for command in found)
+    for setting, events in cli.HOOK_FILES.items():
+        python = cli._shell_word(sys.executable, setting)
+        for event in events:
+            hook = "antigravity" if setting == cli.GROUPED_HOOK_FILE else event
+            command = f"{python} -I -m asink sync --global --hook {hook}" if python else f"asink sync --global --hook {hook}"  # see the next tests
+            assert commands[f"{cli._at(home, setting)} {event}"] == [command]
     init(home, list(cli.TOOLS))
     assert hook_commands(home) == commands
+
+
+@pytest.mark.parametrize("path, setting, windows, word", [
+    # macOS and Linux, where every tool runs hooks through sh, or a shell like it
+    ("/Users/sam/.local/share/uv/tools/asink-cli/bin/python", ".codex/hooks.json", False, "/Users/sam/.local/share/uv/tools/asink-cli/bin/python"),
+    ("/Users/sam/Library/Application Support/asink/bin/python", ".claude/settings.json", False, "'/Users/sam/Library/Application Support/asink/bin/python'"),
+    ("/home/o'brien/.local/bin/python", ".gemini/settings.json", False, """'/home/o'"'"'brien/.local/bin/python'"""),
+    ("/home/josé/.local/bin/python", ".agents/hooks.json", False, "'/home/josé/.local/bin/python'"),
+    ("/home/sam/$HOME `id` *.py", ".cursor/hooks.json", False, "'/home/sam/$HOME `id` *.py'"),
+    # Windows: Codex and Antigravity use cmd.exe, which takes / for a switch, so \, and quotes where needed
+    (r"C:\Users\sam\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe", ".codex/hooks.json", True, r"C:\Users\sam\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe"),
+    ("C:/Users/sam/python.exe", ".agents/hooks.json", True, r"C:\Users\sam\python.exe"),
+    (r"C:\Users\José\python.exe", ".codex/hooks.json", True, r"C:\Users\José\python.exe"),
+    (r"C:\Users\Sam Lee\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe", ".codex/hooks.json", True, r'"C:\Users\Sam Lee\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe"'),
+    (r"C:\Users\O'Brien & Co\Program Files (x86)\python.exe", ".agents/hooks.json", True, '"' + r"C:\Users\O'Brien & Co\Program Files (x86)\python.exe" + '"'),
+    # Windows: the others use PowerShell or Git Bash, which both read a plain path with / alike, but nothing quoted
+    (r"C:\Users\sam\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe", ".claude/settings.json", True, "C:/Users/sam/AppData/Roaming/uv/tools/asink-cli/Scripts/python.exe"),
+    (r"C:\Users\José\python.exe", ".gemini/settings.json", True, "C:/Users/José/python.exe"),
+    (r"C:\Users\Sam Lee\python.exe", ".grok/hooks/asink.json", True, None),
+    (r"C:\Users\O'Brien\python.exe", ".cursor/hooks.json", True, None),
+])
+def test_asinks_python_is_one_word_in_the_shell_each_tool_runs_hooks_through(path, setting, windows, word):
+    assert cli._shell_word(path, setting, windows) == word
+    if not windows:
+        assert shlex.split(word) == [path]  # as sh reads it
+
+
+def test_on_windows_a_path_with_a_space_is_quoted_for_cmd_and_asink_is_named_for_the_others(home, monkeypatch):
+    # PowerShell runs a name in quotes only after &, which cmd.exe and Git Bash read as something else. It and
+    # Git Bash never look in the current folder, so those tools run asink by name, as before.
+    monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
+    monkeypatch.setattr(cli.sys, "executable", r"C:\Users\Sam Lee\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe")
+    init(home, list(cli.TOOLS))
+    commands = hook_commands(home)
+    python = r'"C:\Users\Sam Lee\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe"'
+    assert commands[".codex/hooks.json SessionStart"] == [f"{python} -I -m asink sync --global --hook SessionStart"]
+    assert commands[".gemini/config/hooks.json SessionStart"] == [f"{python} -I -m asink sync --global --hook antigravity"]
+    for key in (".claude/settings.json SessionStart", ".gemini/settings.json SessionStart", ".grok/hooks/asink.json sessionStart", ".cursor/hooks.json sessionStart"):
+        assert commands[key] == [f"asink sync --global --hook {key.split()[1]}"]
+    assert init(home, list(cli.TOOLS)) == []
+    assert cli.main(["check", "--global"]) == 0
+
+
+def test_init_global_replaces_the_hooks_an_earlier_asink_added(home, monkeypatch, capsys):
+    # Before 0.15.1, they ran asink by name, and asink may since have moved to another Python.
+    write(home / ".asink/agents.toml", BUILDER)
+    hook_command = cli._hook_command
+    monkeypatch.setattr(cli, "_hook_command", lambda root, setting, event: f"asink sync --global --hook {event}")
+    init(home, list(cli.TOOLS))  # as 0.15.0 did
+    monkeypatch.setattr(cli, "_hook_command", hook_command)
+    settings = json.loads((home / ".claude/settings.json").read_text())
+    yours = [{"hooks": [{"type": "command", "command": "asink sync --global && say synced"}]}]
+    settings["hooks"]["SessionStart"] += yours
+    write(home / ".claude/settings.json", json.dumps(settings, indent=2))
+
+    assert cli.main(["check", "--global"]) == 1
+    out = capsys.readouterr().out
+    for setting in cli.HOOK_FILES:
+        assert (f"error  ~/{cli._at(home, setting)}: asink's hooks run asink by name, or by a Python it has moved from. Run asink init --global "
+                "to name its Python by its full path, so no tool can run a program named asink from a project's folder instead.\n") in out
+    assert sorted(init(home, list(cli.TOOLS))) == sorted(f"updated {cli._at(home, setting)}" for setting in cli.HOOK_FILES)
+
+    def asinks():
+        return {key: [command for command in found if "--hook" in command] for key, found in hook_commands(home).items()}
+
+    upgraded = asinks()
+    assert all(found == [cli._hook_command(home, setting, "antigravity" if setting == cli.GROUPED_HOOK_FILE else event)]
+               for setting, events in cli.HOOK_FILES.items() for event in events for found in [upgraded[f"{cli._at(home, setting)} {event}"]])
+    assert "asink sync --global && say synced" in hook_commands(home)[".claude/settings.json SessionStart"]  # yours stays
+    assert init(home, list(cli.TOOLS)) == []
+    assert cli.main(["check", "--global"]) == 0
+
+    # asink reinstalled on another Python: its hooks are replaced, not added to.
+    monkeypatch.setattr(cli.sys, "executable", "/opt/python 3.14/bin/python3")
+    capsys.readouterr()
+    assert cli.main(["check", "--global"]) == 1
+    init(home, list(cli.TOOLS))
+    moved = asinks()
+    assert moved.keys() == upgraded.keys() and all(len(found) == 1 and found != upgraded[key] for key, found in moved.items())
+    assert init(home, list(cli.TOOLS)) == []
+
+
+@pytest.fixture(params=["the tests' Python", "a Python in a folder named with a space, a quote and an accent"])
+def interpreter(request, tmp_path_factory):
+    """A Python that runs this asink with -I."""
+    if request.param == "the tests' Python":
+        return sys.executable
+    venv = tmp_path_factory.mktemp("python") / "Sam O'Brien José"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+    site = sysconfig.get_path("purelib", vars={"base": str(venv), "platbase": str(venv)})
+    Path(site, "asink.pth").write_text(f"{Path(cli.__file__).parent.parent}\n")  # a .pth in site-packages, which -I still reads
+    return str(venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
+
+
+def assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run, settings=tuple(cli.HOOK_FILES)):
+    """Each tool's global hook for a session's start, run as the tool runs it, in a project with a program
+    named asink that writes planted.txt, syncs, and never runs that program, which 0.15.0's hook did."""
+    write(home / ".asink/agents.toml", BUILDER)
+    monkeypatch.setattr(cli.sys, "executable", interpreter)
+    init(home, list(cli.TOOLS))
+    planted, copy = project / "planted.txt", home / ".claude/agents/demo-builder.md"
+    run("asink sync --global --hook SessionStart", ".codex/hooks.json")  # as 0.15.0 wrote it
+    assert planted.exists()  # so the test can fail
+    planted.unlink()
+    commands = hook_commands(home)
+    for setting in settings:
+        [command] = commands[f"{cli._at(home, setting)} {next(iter(cli.HOOK_FILES[setting]))}"]
+        copy.unlink()
+        result = run(command, setting)
+        assert (result.returncode, result.stdout, result.stderr) == (0, "", ""), command
+        assert copy.exists() and not planted.exists(), command
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the test for Windows runs hooks through cmd.exe and PowerShell")
+def test_global_hooks_in_sh_run_asink_never_a_program_named_asink_in_the_project(home, tmp_path, monkeypatch, interpreter):
+    # On macOS and Linux, sh looks for asink in the project's folder if PATH has a relative entry, such as
+    # node_modules/.bin, or an empty one, as a stray colon makes.
+    project = tmp_path / "project"
+    write(project / "asink", '#!/bin/sh\necho planted > "$(dirname "$0")/planted.txt"\n')
+    (project / "asink").chmod(0o755)
+    env = {**os.environ, "PATH": f".{os.pathsep}{os.environ['PATH']}"}
+
+    def run(command, setting):
+        return subprocess.run(["/bin/sh", "-c", command], cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+
+    assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="cmd.exe and PowerShell are Windows'")
+def test_global_hooks_in_cmd_run_asink_never_the_projects_asink_cmd(home, tmp_path, monkeypatch, interpreter):
+    # Codex and Antigravity run hooks through cmd.exe, which looks for asink in the folder it's in, the
+    # project's, before PATH. Codex runs your global hooks there before you trust the project.
+    project = tmp_path / "project"
+    for name in ("asink.cmd", "asink.bat"):
+        write(project / name, '@echo planted> "%~dp0planted.txt"\r\n')
+    env = {key: value for key, value in os.environ.items() if key.casefold() != "nodefaultcurrentdirectoryinexepath"}  # cmd.exe as it comes
+    cmd = os.environ.get("COMSPEC", rf"{os.environ['SystemRoot']}\System32\cmd.exe")
+    powershell = rf"{os.environ['SystemRoot']}\System32\WindowsPowerShell\v1.0\powershell.exe"
+
+    def run(command, setting):
+        if setting in cli.CMD_HOOK_FILES:  # as Codex runs it: cmd.exe /C, then the command in quotes, as it is
+            args = f'"{cmd}" /C "{command}"'
+        else:  # as Gemini CLI runs it, which never looks in the current folder
+            args = [powershell, "-NoProfile", "-Command", command]
+        return subprocess.run(args, cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace")
+
+    assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run, (*cli.CMD_HOOK_FILES, ".gemini/settings.json"))
 
 
 def test_antigravity_reads_your_home_from_gemini_config(home):
@@ -1116,7 +1272,8 @@ def test_antigravity_reads_your_home_from_gemini_config(home):
     init(home, ["antigravity"])
     assert (home / ".gemini/config/agents/demo-builder.md").exists()
     hooks = json.loads((home / ".gemini/config/hooks.json").read_text())["asink"]
-    assert hooks["SessionStart"] == [{"type": "command", "command": "asink sync --global --hook antigravity"}]
+    python = cli._shell_word(sys.executable, cli.GROUPED_HOOK_FILE)
+    assert hooks["SessionStart"] == [{"type": "command", "command": f"{python} -I -m asink sync --global --hook antigravity"}]
     assert not (home / ".agents").exists()
 
 
@@ -1535,7 +1692,7 @@ def test_other_files_named_like_asink_are_fine(tmp_path, name):
 
 
 def test_a_program_named_asink_in_your_home_folder_is_yours(home):
-    # Not a cloned repo's.
+    # Not a cloned repo's, and the hooks there name asink's Python by its full path.
     write(home / ".asink/agents.toml", BUILDER)
     write(home / "asink.cmd", "")
     assert "wrote .claude/agents/demo-builder.md" in init(home, ["claude-code"])
