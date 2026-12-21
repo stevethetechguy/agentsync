@@ -1,0 +1,49 @@
+@startuml
+title Hooks (designed, not built): a before-tool hook, with its error branches
+
+participant "Coding tool" as tool
+participant "asink hook\n(Hook runner)" as runner
+participant "Source reader" as reader
+participant "Hook fingerprint" as fp
+participant "Hook table" as table
+participant "Your script\n(.asink/hooks/...)" as script
+
+tool -> runner : asink hook <tool> before-tool <fingerprint>\n(the tool's JSON on stdin)
+
+alt asink can't start, or the tool stops it at the entry's timeout
+  runner --> tool : no answer
+  note right of tool
+    Claude Code (onFailure: block) and Grok Build
+    (failClosed) block the call. Codex, Gemini CLI and
+    Antigravity let it through and report a failed hook.
+  end note
+else asink runs
+  runner -> runner : read stdin: one JSON object,\nwithin a size limit
+  alt Claude Code's entry, and the input marks Grok Build\n(cursor_version, workspace_roots, workspaceRoot,\nor a camelCase hookEventName)
+    runner --> tool : {} and exit 0: Grok Build's own entries run the hooks
+  else
+    runner -> reader : from where the tool ran it, upward: the nearest .asink/\nwhose [hooks] and .asink/hooks/ give the command's fingerprint
+    runner -> fp : every hook, and every file in .asink/hooks/
+    runner -> table : place the tool name in an action;\nfind the shell command
+    alt agents.toml isn't valid TOML, the fingerprint differs from the command's,\nthe input can't be read, or the tool name is in no action
+      runner --> tool : block, with what went wrong and the fix\n(exit 2 and the tool's deny; exit 0 in Antigravity)
+    else no hook matches this tool, event and action
+      runner --> tool : {} and exit 0: the tool's own rules decide
+    else hooks match
+      loop each matching hook, in the file's order
+        runner -> script : run, with no shell, in the folder that holds .asink/;\nstdin: the one JSON shape; stdout and stderr to temporary files
+        alt it crashes, exits other than 0 or 2, runs past its timeout,\nor answers what asink can't read
+          script --> runner : failure
+          runner --> tool : block, naming the hook and the failure
+        else {"block": reason}, or exit 2 with the reason on stderr
+          script --> runner : block
+          runner --> tool : block with the reason, in the tool's format.\nThe hooks after it don't run.
+        else nothing, or {}
+          script --> runner : nothing to say
+        end
+      end
+      runner --> tool : {} and exit 0, if no hook blocked.\nasink never answers allow, so the tool's prompts stay.
+    end
+  end
+end
+@enduml

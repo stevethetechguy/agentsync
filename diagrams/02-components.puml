@@ -19,6 +19,10 @@ package "src/asink/cli.py" {
   [Message guards\n_named, shown] as msg
   [Grant table\n(0.16.0)] as grants #EEEEEE
   [Limits table and check\n(0.16.0)] as limits #EEEEEE
+  [Hook entries\n_settings, in plan()\n(Hooks)] as entries #DDEEFF
+  [Hook fingerprint\nhook_fingerprint\n(Hooks)] as fingerprint #DDEEFF
+  [Hook table\nevents, matchers, input keys,\nanswers per tool (Hooks)] as table #DDEEFF
+  [Hook runner\nrun_hooks: asink hook\n(Hooks)] as runner #DDEEFF
 }
 
 main --> root
@@ -30,22 +34,35 @@ main --> init : init
 main --> upgrade : upgrade
 main --> reply : any error, in hook mode
 main --> msg : every line printed
+main ..> runner : asink hook
 init --> plan : with init's own files
 init --> writer
 watch --> plan
 watch --> writer
 report --> reader
 report --> plan
+report ..> fingerprint : the fingerprint line
 plan --> reader
 plan --> render
 plan --> owner
 plan --> guard : every change,\nbefore any is made
 plan ..> limits : before rendering
+plan ..> entries : each tool's settings
 render ..> grants
+entries ..> table
+entries ..> fingerprint
 reader --> guard : never through a symlink\nout of the project
 writer --> guard
+runner ..> reader : the [hooks] sections only
+runner ..> fingerprint : checked before\nany script runs
+runner ..> table : read the tool's input,\nwrite its answer
+runner ..> reply : report a failure where\nnothing can be blocked
+fingerprint ..> guard : .asink/hooks/
 
 note bottom of limits
   Grey: approved for 0.16.0, not built.
+  Blue: hooks, designed, not built.
+  The Hook installer's settings code moves
+  into Hook entries (hooks D2).
 end note
 @enduml
