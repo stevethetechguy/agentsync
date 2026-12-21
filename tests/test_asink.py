@@ -787,6 +787,23 @@ def test_hook_commands_work_in_every_shell(tmp_path):
     assert all(re.fullmatch(r"[a-z]+ [a-z]+ --[a-z]+ [A-Za-z]+", command) for command in commands), commands
 
 
+@pytest.mark.parametrize("break_it", [
+    lambda root: write(root / ".gemini/settings.json", '{"theme": "dark",'),
+    lambda root: write(root / ".asink/agents.toml", QA.replace("readonly", "readOnly")),
+    lambda root: write(root / ".claude/agents/demo-builder.md", (root / ".claude/agents/demo-builder.md").read_text() + "edited\n"),
+], ids=["settings file", "agents.toml", "copy edited by hand"])
+def test_a_failed_init_changes_nothing(tmp_path, break_it):
+    # Or every session would hear about the half that was done, such as hooks with no agents.toml.
+    root = make_project(tmp_path, BUILDER)
+    set_tools(root, "claude-code")
+    sync(root)
+    break_it(root)
+    before = snapshot(root)
+    with pytest.raises(ValueError):
+        init(root, ["claude-code", "gemini-cli"])
+    assert snapshot(root) == before
+
+
 def test_init_explains_a_broken_settings_file(tmp_path):
     root = make_project(tmp_path, BUILDER)
     (root / ".codex").mkdir()

@@ -328,13 +328,13 @@ def check_tools(tools: object, where: str) -> list[str]:
     return tools
 
 
-def plan(root: Path) -> tuple[dict[str, str], list[str]]:
-    """The copies to write, and the old copies to remove, including those of tools no
-    longer in config.toml or in an agent's tools. Only files asink generated are ever removed or
-    overwritten, so agents you make in a tool's folder are left alone. A copy edited by hand is
-    an error, never overwritten."""
+def plan(root: Path, tools: list[str] | None = None) -> tuple[dict[str, str], list[str]]:
+    """The copies to write, and the old copies to remove, including those of tools no longer in
+    config.toml, or in tools if given, or in an agent's tools. Only files asink generated are ever
+    removed or overwritten, so agents you make in a tool's folder are left alone. A copy edited by
+    hand is an error, never overwritten."""
     agents = load_agents(root)  # first, so a project without asink's files hears about agents.toml
-    tools = load_config(root)
+    tools = load_config(root) if tools is None else tools
     wanted = {}
     for agent in agents:
         # An agent's tools that aren't in config.toml are skipped, so dropping a tool removes all its copies.
@@ -475,13 +475,13 @@ def ask_tools(current: list[str]) -> list[str]:
 
 def init(root: Path, tools: list[str] | None = None) -> list[str]:
     """Save the tools in config.toml, and add a sync hook to each one's settings, keeping
-    everything else in them. A tool that was dropped loses asink's hook."""
-    changes = []
+    everything else in them. A tool that was dropped loses asink's hook. Every file is worked out
+    and checked before any is changed, so a broken one stops init with nothing half done."""
     tools = check_tools(tools, "--tools") if tools is not None else load_config(root, missing_ok=True)
+    files: dict[str, str | None] = {}  # each file init changes, and its new text, or None to remove it
     config = CONFIG_HEADER.format(init=_command(root, "init")) + f"tools = [{', '.join(json.dumps(tool) for tool in tools)}]\n"
     if _read(root / CONFIG) != config:
-        changes.append(f"{'updated' if (root / CONFIG).exists() else 'wrote'} {CONFIG}")
-        _write(root, CONFIG, config)
+        files[CONFIG] = config
     hooked = {setting for tool in tools for setting in TOOLS[tool][2]}
     for setting, events in HOOK_FILES.items():
         rel = _at(root, setting)
@@ -516,17 +516,23 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
                     settings = {"version": 1, **settings}
             if not hooks:
                 del settings["hooks"]
-        if not settings or (setting == FLAT_HOOK_FILE and set(settings) == {"version"}):
-            _inside(root, rel).unlink()
-            changes.append(f"removed {rel}")
-            continue
-        text = json.dumps(settings, indent=2) + "\n"
+        empty = not settings or (setting == FLAT_HOOK_FILE and set(settings) == {"version"})
+        text = None if empty else json.dumps(settings, indent=2) + "\n"
         if _read(path) != text:
-            changes.append(f"{'updated' if path.exists() else 'wrote'} {rel}")
+            files[rel] = text
+    if (root / SOURCE).exists():
+        plan(root, tools)  # so a problem in agents.toml or a copy stops init before it changes anything
+    else:
+        files[SOURCE] = STARTER.format(sync=_command(root, "sync"))
+    for rel in files:  # and so does a symlink out of the project
+        _inside(root, rel)
+    changes = []
+    for rel, text in files.items():
+        changes.append(f"{'removed' if text is None else 'updated' if (root / rel).exists() else 'wrote'} {rel}")
+        if text is None:
+            _inside(root, rel).unlink()
+        else:
             _write(root, rel, text)
-    if not (root / SOURCE).exists():
-        _write(root, SOURCE, STARTER.format(sync=_command(root, "sync")))
-        changes.append(f"wrote {SOURCE}")
     return changes + ([] if is_home(root) else ignore_local(root)) + sync(root)
 
 
