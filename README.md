@@ -15,11 +15,11 @@ Each coding tool reads its agents from its own folder, in its own format. asink 
 ```console
 $ asink sync
 wrote .claude/agents/reviewer.md
+wrote .codex/agents/reviewer.toml
+wrote .gemini/agents/reviewer.md
 wrote .cursor/agents/reviewer.md
 wrote .grok/agents/reviewer.md
-wrote .gemini/agents/reviewer.md
 wrote .agents/agents/reviewer.md
-wrote .codex/agents/reviewer.toml
 ```
 
 - **One file for all your agents.** Add a section to `.asink/agents.toml` for each one. Each tool gets its own format: Markdown with frontmatter, or TOML for Codex.
@@ -95,7 +95,7 @@ A local agent can't share its name with a project agent, and `.asink/agents.toml
 tools = ["claude-code", "codex"]
 ```
 
-asink writes copies and hooks only for those tools. To change them, run `asink init` again, or edit the list and run `asink sync`. The copies asink made for a tool you drop are removed, and `asink init` also takes out its hook. If `config.toml` is missing, `sync` and `check` stop with an error rather than guess. In scripts and CI, `asink init --tools claude-code,codex` skips the checkboxes.
+asink writes copies and hooks only for those tools. To change them, run `asink init` again. The copies asink made for a tool you drop are removed, and its hook is taken out. If you edit the list instead, `asink sync` adds and removes the copies, but not the hooks, until you run `asink init`. If `config.toml` is missing, `sync` and `check` stop with an error rather than guess. In scripts and CI, `asink init --tools claude-code,codex` skips the checkboxes. Outside a terminal, plain `asink init` doesn't ask: it keeps the tools in `config.toml`, or on a first run, chooses all five.
 
 To give an agent to only some of those tools, list them in its `tools` field:
 
