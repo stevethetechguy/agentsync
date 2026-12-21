@@ -1052,11 +1052,31 @@ def symlink(link, target):
         pytest.skip("can't make symlinks here")
 
 
+def long_symlink(link, target):
+    """link -> target, through a chain of short symlinks in five nested folders of 200 characters,
+    so the path they lead through is longer than macOS lets a program look up, about 1,000
+    characters, though the system follows each short link."""
+    deep = ["d" * 200] * 5
+    folder = os.open(link.parent, os.O_RDONLY)  # names relative to it, as the whole path is too long to give
+    try:
+        os.makedirs(link.parent / deep[0], exist_ok=True)
+        for depth in range(2, 6):
+            os.mkdir("/".join(deep[:depth]), dir_fd=folder)
+        os.symlink("../" * 5 + os.path.relpath(target, link.parent), "/".join([*deep, "out"]), dir_fd=folder)
+        for depth in range(1, 5):
+            os.symlink(f"{deep[0]}/{'out' if depth == 4 else 'j'}", "/".join([*deep[:depth], "j"]), dir_fd=folder)
+        os.symlink(f"{deep[0]}/j", link.name, dir_fd=folder)
+    except (OSError, NotImplementedError):
+        pytest.skip("can't make symlinks here")
+    finally:
+        os.close(folder)
+
+
 def snapshot(folder):
     return {str(path.relative_to(folder)): path.read_bytes() if path.is_file() else "folder" for path in sorted(folder.rglob("*"))}
 
 
-def linked_project(tmp_path, link, target=None):
+def linked_project(tmp_path, link, target=None, linked=symlink):
     """A project, as a cloned repo could be, with link pointing to the same place in another folder:
     one set up with asink, like your home folder."""
     other = make_project(tmp_path / "other", QA, BUILDER)
@@ -1067,7 +1087,7 @@ def linked_project(tmp_path, link, target=None):
     write(project / ".asink/agents.local.toml", NOTES)  # so sync writes .gitignore too
     if (project / link).is_dir():
         shutil.rmtree(project / link)
-    symlink(project / link, other / (target or link))
+    linked(project / link, other / (target or link))
     return project, other
 
 
@@ -1105,6 +1125,23 @@ def test_init_never_changes_files_through_a_symlink_out_of_the_project(tmp_path,
     assert snapshot(other) == before
 
 
+@pytest.mark.parametrize("python", ["3.12.11, 3.13.4 or later", "earlier"])
+def test_a_chain_of_symlinks_too_long_to_look_up_is_never_followed(tmp_path, monkeypatch, capsys, python):
+    # Python's lenient realpath takes a path it can't look up for a folder, and here for one inside the
+    # project, while the system follows the chain out of it, so sync deleted the copies there.
+    if python == "earlier":  # without os.path.ALLOW_MISSING, which those Pythons don't have
+        monkeypatch.setattr(cli, "ALLOW_MISSING", None)
+    project, other = linked_project(tmp_path, ".claude", linked=long_symlink)
+    before = snapshot(other)
+    refused = r"(leads to .*other.*, out of the project, through a symlink|leads through symlinks asink can't follow \(.+\)), so asink won't change it\."
+    for run in (sync, check, lambda root: init(root, ["claude-code"])):
+        with pytest.raises(ValueError, match=refused):
+            run(project)
+    reply = json.loads(run_hook(project, monkeypatch, capsys, "SessionStart").out)
+    assert re.search(refused, reply["hookSpecificOutput"]["additionalContext"])
+    assert snapshot(other) == before
+
+
 def test_symlinks_inside_the_project_keep_working(tmp_path):
     root = make_project(tmp_path, BUILDER)
     set_tools(root, "claude-code")
@@ -1113,6 +1150,8 @@ def test_symlinks_inside_the_project_keep_working(tmp_path):
     assert sync(root) == ["wrote .claude/agents/demo-builder.md"]
     assert (root / ".claude/agents").is_symlink()
     assert "You build things." in (root / "shared/demo-builder.md").read_text()
+    # The place asink checked, where it then writes or removes, rather than a path to follow again.
+    assert cli._inside(root, ".claude/agents/demo-builder.md") == root.resolve() / "shared/demo-builder.md"
     assert check(root) == []
 
 

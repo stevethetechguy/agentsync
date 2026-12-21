@@ -616,20 +616,43 @@ def _read_source(root: Path, rel: str) -> str | None:
         raise ValueError(f"{rel} isn't UTF-8 text, at byte {error.start}. Save it as UTF-8.") from None
 
 
+ALLOW_MISSING = getattr(os.path, "ALLOW_MISSING", None)  # from Python 3.12.11 and 3.13.4
+
+
+def _real(path: Path) -> Path:
+    """path with every symlink in it followed, or an error where one can't be, as for a loop, or a
+    chain of them too long for the system to look up, where Python's lenient realpath would guess.
+    Only the part that doesn't exist yet, as for a file asink is about to write, is taken as it is."""
+    if ALLOW_MISSING is not None:
+        return Path(os.path.realpath(path, strict=ALLOW_MISSING))
+    missing = []  # the same by hand: what's there, followed strictly, then what isn't
+    while True:
+        try:
+            os.lstat(path)
+            break
+        except FileNotFoundError:
+            missing.insert(0, path.name)
+            path = path.parent
+    return Path(os.path.realpath(path, strict=True), *missing)
+
+
 def _inside(root: Path, rel: str) -> Path:
-    """root / rel. In a project, an error if a symlink takes it out of the project, as one a cloned repo commits could."""
-    place = Path(os.path.realpath(root / rel))  # os.path, as Path.resolve() raises on a symlink loop in Python 3.12
-    if not (is_home(root) or place.is_relative_to(os.path.realpath(root))):
+    """Where root / rel really is, for asink to change it there and nowhere else. In a project, an
+    error if a symlink takes it out of the project, as one a cloned repo commits could."""
+    try:
+        place, project = _real(root / rel), _real(root)
+    except OSError as error:
+        raise ValueError(f"{rel} leads through symlinks asink can't follow ({error.strerror}), so asink won't change it.") from None
+    if not (is_home(root) or place.is_relative_to(project)):
         raise ValueError(f"{rel} leads to {place}, out of the project, through a symlink, so asink won't change it.")
-    return root / rel
+    return place
 
 
 def _write(root: Path, rel: str, text: str) -> None:
     """Write a new file beside the old one, then move it into place, so asink running in another
     hook never reads half a file. A symlink is followed, and stays one, as dotfiles need."""
-    path = _inside(root, rel)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    place = Path(os.path.realpath(path))
+    place = _inside(root, rel)
+    place.parent.mkdir(parents=True, exist_ok=True)
     new = place.with_name(f".{place.name}.{os.urandom(4).hex()}.tmp")  # starts with a dot, so plan() skips it
     try:
         # "x" never opens a symlink left there. surrogateescape writes back bytes that weren't UTF-8.
