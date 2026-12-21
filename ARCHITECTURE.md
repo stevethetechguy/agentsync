@@ -232,7 +232,7 @@ instructions = '''...'''
 | Reading (always) | `Read, Grep, Glob` | `read_file, read_many_files, list_directory, glob, grep_search` | always on |
 | `edit` | `Edit, Write, NotebookEdit` | `write_file, replace` | only with `shell`: no `readonly` line |
 | `shell` | `Bash, PowerShell` | `run_shell_command` | only with `edit`: no `readonly` line |
-| `web` | `WebFetch, WebSearch` | `google_web_search, web_fetch` | always on |
+| `web` | `WebFetch, WebSearch` | `google_web_search, web_fetch` | on in the Terminal UI. Off for every subagent in the desktop app, limited or not, which is stricter than asked and never weaker. |
 | `mcp = ["github"]` | `mcp__github__*` | `mcp_github_*` | can't |
 | How it's written | `tools:`, an exact list | `tools:`, an exact list | `readonly: true` in both copies |
 
@@ -242,7 +242,7 @@ instructions = '''...'''
 |---|---|---|
 | Claude Code | every limit | Exact tool lists |
 | Gemini CLI | every limit, except an `mcp` name containing `_` | It reads `mcp_github_x_*` as server `github`, so such a server can't be granted (read in its code) |
-| Grok Build | no limits; or `readonly`, or `can = ["web"]` written as `readonly`, with `mcp` absent or `[]` | `readonly` refuses edits, commands (even `touch`) and MCP calls, with no prompt, and web search still runs (tested in the Terminal UI). The Agents Window is **pending T2** ([Open questions](#open-questions)). |
+| Grok Build | no limits; or `readonly`, or `can = ["web"]` written as `readonly`, with `mcp` absent or `[]` | `readonly` refuses edits, commands (even `touch`) and MCP calls, with no prompt. Tested on 2026-12-21 in the Terminal UI (2.0.25) and in the desktop app's local agent panel (Cursor 3.35.11 base, test T2), where the MCP call never reached the server. The cloud Agents Window view is untested ([Open questions](#open-questions)). |
 | Codex | no limits only | It can't keep an agent off MCP servers, and can't withhold `edit` or `web` |
 | Antigravity | no limits only | With any MCP server set up, it gives every agent every server, whatever `tools` says (tested) |
 
@@ -293,7 +293,7 @@ asink: .asink/agents.toml: [agents.reviewer]: Codex can't keep an agent from edi
 | A limit a tool can't enforce (0.16.0) | An error that names the fix | Skip the tool; warn | Loud, one code path, and `agents.toml` says exactly where each agent goes. Skipping Grok would expose the Claude copy to it. | Restricted agents need `tools` lists whenever Codex or Antigravity is in `config.toml` |
 | What `readonly` and `can` cover (0.16.0) | MCP servers too: only those `mcp` names | Each tool's own tools only; check the machine for configured servers | One line means the same in every tool, and `check` gives the same answer on every machine | Codex and Antigravity take only agents with no limits. Antigravity loses the `readonly` agents 0.15.0 gave it. |
 | Meaning of `readonly` (0.16.0) | Each tool's read-only mode | Exactly `can = []` | Keeps 0.15.0's copies for Claude Code, Gemini CLI and Grok Build, and keeps Grok Build in | Whether a `readonly` agent can use the web differs per tool |
-| The Agents Window (0.16.0) | The user runs T2 before release. Assume it enforces `readonly` as the Terminal UI does, as a fallback only. | Treat it as unable to withhold MCP now | A 5-minute test settles it, and either result is a limits-row change with no new code | 0.16.0 waits on a manual test |
+| The Agents Window (0.16.0) | Test it before relying on it. T2 showed that `readonly` refuses edits, commands and MCP calls in the desktop app, so nothing changed. | Ship on an assumption; treat it as unable to withhold MCP | A 5-minute test settled it, and the limits table stands as designed | A manual test before release. The cloud view is still untested. |
 | How models are set (0.16.0) | A per-tool table in each agent | Tiers mapped in `config.toml`; one value for every tool | No change to `config.toml`, which `init` rewrites. Each tool's value is in plain sight. | The table repeats across agents |
 | Grok Build's model (0.16.0) | One value for both copies | A key for each form | `config.toml` names tools, not forms | The value must be valid in both catalogs (assumed) |
 | MCP servers (0.16.0) | Names only, from every file | Definitions in `~/.asink/agents.toml` | No file asink writes can start a program. Claude Code starts agent-file servers with folder trust alone, a weaker gate than `.mcp.json`'s per-server approval. | Servers are set up in each tool's own settings |
@@ -355,13 +355,15 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 - **Mixed asink versions in a team.** They fail safe: an older asink errors on a field it doesn't know.
   - A 0.15.0 asink still writes a Codex copy for a `readonly` agent with no `tools` list, which 0.16.0 refuses. Both agree once the `tools` list is added.
 - **0.16.0, Gemini CLI's underscore limit** rests on reading its code, not a run. Google refused the account the check needed.
+- **0.16.0, Grok Build's cloud Agents Window view is untested.** A cloud agent could load the committed `.cursor/agents` copies. The same harness refused the same way on the two surfaces tested, so a leak is unlikely, but it isn't shown.
 - **0.16.0, Gemini CLI users moving to Antigravity** lose `can` agents. Antigravity takes none until it honours `tools` for MCP.
 
 ## Open questions
 
 | # | Question | Who, and when | What it changes |
 |---|---|---|---|
-| T2 | In Grok Build's desktop Agents Window, does `readonly` refuse edits, commands and MCP calls, as the Terminal UI does? | The user, before 0.16.0 ships | Yes: nothing changes. MCP calls go through: Grok Build's limits row becomes "no limits only", and its README sentence changes. If it can't be run: assume yes, and say in the README that MCP in the Agents Window is untested. |
+| Cloud view | In Grok Build's cloud Agents Window view, on a pushed repository: does a cloud agent load `.cursor/agents`, and does `readonly` refuse there too? | Optional, when convenient | Nothing, unless it shows a leak. Then Grok Build's limits row becomes "no limits only". The Terminal UI and the desktop app's local agent panel refuse the same way (T1, T2). |
+| Naming | The README calls the `.cursor` form "the Agents Window". In the desktop app tested, the view by that name offered only GitHub and cloud repositories, and the local `.cursor` agents ran in an editor window's agent panel. | With 0.16.0's README | The README's wording |
 | T4 | Does Gemini CLI really refuse an MCP server whose name has `_`, and match `mcp_github_*` exactly? | When a Google account Gemini CLI still serves is available | Whether the underscore row stays |
 | T8 | Does Grok's `readonly` let through an MCP tool its server marks `readOnlyHint: true`? | Before 0.16.0, if cheap | The README's Grok sentence |
 | T3b | Does Antigravity still give restricted agents MCP tools? | On each asink release | Whether Antigravity can take restricted agents |
