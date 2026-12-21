@@ -1,11 +1,14 @@
 # Once a week, one pull request updates the actions the workflows use: the commit each is pinned to,
-# and the version in the comment beside it.
+# and the version in the comment beside it. A new version waits a week before it's proposed, so a bad
+# release has time to be found first.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /  # Dependabot finds the workflows in .github/workflows from here
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]
