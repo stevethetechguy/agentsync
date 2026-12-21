@@ -902,7 +902,7 @@ def hook_commands(root):
     found = {}
     for setting in cli.HOOK_FILES:
         rel = cli._at(root, setting)
-        settings = json.loads((root / rel).read_text())
+        settings = json.loads((root / rel).read_text(encoding="utf-8"))  # as asink writes it, not in Windows' own encoding
         for event, entries in (settings[cli.HOOK_GROUP] if setting == cli.GROUPED_HOOK_FILE else settings["hooks"]).items():
             for entry in entries:
                 for hook in entry.get("hooks", [entry]):
