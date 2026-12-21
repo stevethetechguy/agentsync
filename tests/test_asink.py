@@ -1708,11 +1708,14 @@ def test_every_write_and_removal_goes_through_the_symlink_check():
 def stand_in_message(names):
     one = len(names) == 1
     return (f"{', '.join(names)} {'is' if one else 'are'} in the project. On Windows, cmd.exe, which Codex and Antigravity run hooks through, "
-            f"runs a program named asink from the folder it's in before the asink on your PATH, so {'it' if one else 'they'} could run in asink's place. "
-            f"Delete {'it' if one else 'them'}, then run asink sync.")
+            f"runs a program named asink from the current folder before the asink on your PATH, so {'it' if one else 'they'} could run in asink's place. "
+            f"Rename or delete {'it' if one else 'them'}, then run asink sync.")
 
 
-@pytest.mark.parametrize("name", ["asink.cmd", "asink.bat", "asink.exe", "asink.com", "asink.ps1", "asink.js", "ASINK.CMD", "Asink.Bat", ".asink/asink.cmd"])
+@pytest.mark.parametrize("name", [
+    "asink.cmd", "asink.bat", "asink.exe", "asink.com", "asink.ps1", "asink.js", "ASINK.CMD", "Asink.Bat", ".asink/asink.cmd",
+    "asink.py", "ASINK.PYW", ".agents/asink.cmd",  # .py and .pyw, which Python's installer can add to PATHEXT, and Antigravity's folder
+])
 def test_a_program_named_asink_in_the_project_stops_sync_init_check_and_hooks(tmp_path, monkeypatch, capsys, name):
     # On Windows, cmd.exe, which Codex and Antigravity run hooks through, looks for asink in the folder
     # it's in before PATH, so a cloned repo's asink.cmd would run when a hook runs asink sync.
@@ -1743,13 +1746,33 @@ def test_check_names_every_program_named_asink_even_when_asinks_files_are_broken
     assert lines[1].startswith("error  .asink/agents.toml: [agents.demo-qa]: unknown field 'readOnly'.")
 
 
-@pytest.mark.parametrize("name", ["asink", "asink.txt", "asink.py", "asink.cmd.txt", "my-asink.cmd", "docs/asink.cmd", ".claude/asink.bat"])
+@pytest.mark.parametrize("name", ["asink", "asink.txt", "asink.rb", "asink.cmd.txt", "my-asink.cmd", "docs/asink.cmd", ".claude/asink.bat"])
 def test_other_files_named_like_asink_are_fine(tmp_path, name):
     # cmd.exe runs only a program in the folder it's in with an extension in PATHEXT.
     root = make_project(tmp_path, BUILDER)
     write(root / name, "")
     (root / ".asink/asink.exe").mkdir()  # a folder, which nothing runs
     assert sync(root)
+    assert check(root) == []
+
+
+@pytest.mark.parametrize("pathext, found", [
+    (".COM;.EXE;.BAT;.CMD;.RB", ["asink.rb"]),  # Ruby's installer can add .RB
+    (".COM;.EXE;;.Rb;", ["asink.rb"]),  # in any case, and with empty entries
+    (".COM;.EXE;.BAT;.CMD", []),
+])
+def test_on_windows_an_extension_in_your_pathext_counts_too(tmp_path, monkeypatch, pathext, found):
+    root = make_project(tmp_path, BUILDER)
+    write(root / "asink.rb", "")
+    monkeypatch.setattr(cli, "_stand_ins", functools.partial(cli._stand_ins, windows=True))
+    monkeypatch.setenv("PATHEXT", pathext)
+    if found:
+        with pytest.raises(ValueError, match=re.escape(stand_in_message(found))):
+            sync(root)
+    else:
+        assert sync(root)
+    monkeypatch.setattr(cli, "_stand_ins", functools.partial(cli._stand_ins, windows=False))
+    sync(root)  # elsewhere, PATHEXT means nothing
     assert check(root) == []
 
 

@@ -116,8 +116,12 @@ TOML_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 # What JSON leaves as it is but YAML can't hold: DEL, C1 controls, U+FFFE and U+FFFF, and a BOM past
 # a file's start. NEL, U+2028 and U+2029 too, which YAML reads as line breaks.
 YAML_UNSAFE = re.compile(r"[\x7f-\x9f\u2028\u2029\ufeff\ufffe\uffff]")
-# Programs that cmd.exe runs for the word asink: the extensions in Windows' PATHEXT, as it comes, and .ps1.
-STAND_INS = {f"asink{extension}" for extension in (".com", ".exe", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msc", ".cpl", ".ps1")}
+# Programs that cmd.exe runs for the word asink: the extensions in Windows' PATHEXT, as it comes, .py and .pyw,
+# which Python's installer can add to it, and .ps1. On Windows, those in your own PATHEXT too (_stand_ins).
+STAND_INS = {
+    f"asink{extension}"
+    for extension in (".com", ".exe", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msc", ".cpl", ".py", ".pyw", ".ps1")
+}
 # Git's <<<<<<< and >>>>>>> lines. "=======" alone is left out: Markdown uses it under headings.
 # Inside an instructions block, these lines would still be valid TOML, so they're checked first.
 CONFLICT_MARKER = re.compile(r"^(<{7}|>{7})( |$)", re.MULTILINE)
@@ -420,25 +424,31 @@ def _copy_folders(root: Path) -> tuple[str, ...]:
 
 
 def _no_stand_ins(root: Path) -> None:
-    """An error if the project's folder or its .asink/ holds a program named asink, such as asink.cmd,
-    which a cloned repo could leave there. On Windows, cmd.exe, which Codex and Antigravity run hooks
-    through, runs one in the folder it's in before the asink on your PATH. Its name counts in any case,
-    as Windows' does."""
+    """An error if the project's folder, its .asink/ or its .agents/ holds a program named asink, such
+    as asink.cmd, which a cloned repo could leave there. On Windows, cmd.exe, which Codex and Antigravity
+    run hooks through, runs one in the current folder before the asink on your PATH. Its name counts in
+    any case, as Windows' does. This finds one, as in CI, but can't stop cmd.exe running it first."""
     if is_home(root):
         return
-    found = []
-    for folder in ("", ".asink/"):
+    found, names = [], _stand_ins()
+    for folder in ("", ".asink/", ".agents/"):
         try:
-            found += sorted(f"{folder}{path.name}" for path in (root / folder).iterdir() if path.name.casefold() in STAND_INS and path.is_file())
-        except OSError:  # no .asink/
+            found += sorted(f"{folder}{path.name}" for path in (root / folder).iterdir() if path.name.casefold() in names and path.is_file())
+        except OSError:  # no such folder
             pass
     if found:
         one = len(found) == 1
         raise ValueError(
             f"{', '.join(map(_named, found))} {'is' if one else 'are'} in the project. On Windows, cmd.exe, which Codex and Antigravity run hooks through, "
-            f"runs a program named asink from the folder it's in before the asink on your PATH, so {'it' if one else 'they'} could run in asink's place. "
-            f"Delete {'it' if one else 'them'}, then run {_command(root, 'sync')}."
+            f"runs a program named asink from the current folder before the asink on your PATH, so {'it' if one else 'they'} could run in asink's place. "
+            f"Rename or delete {'it' if one else 'them'}, then run {_command(root, 'sync')}."
         )
+
+
+def _stand_ins(windows: bool = os.name == "nt") -> set[str]:
+    """STAND_INS, and on Windows, asink with each extension in your PATHEXT, which cmd.exe reads."""
+    extensions = os.environ.get("PATHEXT", "").split(";") if windows else []
+    return STAND_INS | {f"asink{extension}".casefold() for extension in extensions if extension}
 
 
 def sync(root: Path) -> list[str]:
