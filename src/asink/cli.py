@@ -284,7 +284,7 @@ def shown(text: str, root: Path) -> str:
 def read_agents(root: Path, local: bool = False) -> list[Agent]:
     """The agents in agents.toml, or with local, in agents.local.toml, which can be left out."""
     rel = LOCAL_SOURCE if local else SOURCE
-    text = _read(root / rel)
+    text = _read_source(root, rel)
     if text is None and local:
         return []
     if text is None:
@@ -304,7 +304,7 @@ def load_agents(root: Path) -> list[Agent]:
 def load_config(root: Path, missing_ok: bool = False) -> list[str]:
     """The tools in .asink/config.toml. Without the file, an error, or with missing_ok, as for
     a first asink init, every tool."""
-    text = _read(root / CONFIG)
+    text = _read_source(root, CONFIG)
     if text is None:
         if missing_ok:
             return list(TOOLS)
@@ -603,6 +603,17 @@ def _read(path: Path) -> str | None:
         return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
     except FileNotFoundError:  # a hook running at the same time has just removed it
         return None
+
+
+def _read_source(root: Path, rel: str) -> str | None:
+    """One of asink's TOML files, or None if it's missing. Text that isn't UTF-8 is an error, not
+    characters lost, and a BOM at the start, as Notepad and PowerShell can write, is left out."""
+    if not (root / rel).is_file():
+        return None
+    try:
+        return (root / rel).read_bytes().decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{rel} isn't UTF-8 text, at byte {error.start}. Save it as UTF-8.") from None
 
 
 def _inside(root: Path, rel: str) -> Path:

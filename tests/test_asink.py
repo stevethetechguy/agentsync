@@ -462,6 +462,29 @@ def test_a_missing_agents_toml_is_an_error_even_with_local_agents(tmp_path):
     assert all((root / rel).exists() for rel in copies("demo-builder"))  # nothing removed
 
 
+@pytest.mark.parametrize("rel, text", [
+    (".asink/agents.toml", "[agents.x]\ndescription = 'Café'\ninstructions = 'i'\n"),
+    (".asink/agents.local.toml", "[agents.y]\ndescription = 'Café'\ninstructions = 'i'\n"),
+    (".asink/config.toml", "# Café\ntools = ['codex']\n"),
+])
+def test_a_file_that_isnt_utf8_is_an_error_not_changed_text(tmp_path, rel, text):
+    # Read any other way, é would reach the copies as the replacement character, U+FFFD.
+    root = make_project(tmp_path, "")
+    (root / rel).write_bytes(text.encode("latin-1"))
+    for run in (sync, check):
+        with pytest.raises(ValueError, match=rf"^{re.escape(rel)} isn't UTF-8 text"):
+            run(root)
+    assert not (root / ".codex").exists()
+
+
+@pytest.mark.parametrize("rel", [".asink/agents.toml", ".asink/config.toml"])
+def test_a_bom_at_the_start_of_a_file_is_fine(tmp_path, rel):
+    # As Notepad's "UTF-8 with BOM" and PowerShell 5.1's Set-Content -Encoding UTF8 write.
+    root = make_project(tmp_path, BUILDER)
+    (root / rel).write_bytes(b"\xef\xbb\xbf" + (root / rel).read_bytes())
+    assert len(sync(root)) == 6
+
+
 def test_toml_errors_stay_on_one_line(tmp_path):
     root = make_project(tmp_path, "[agents.x]\ndescription = 'an open quote\ninstructions = 'i'\n")
     with pytest.raises(ValueError) as error:
