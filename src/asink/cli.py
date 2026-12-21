@@ -4,6 +4,7 @@ format each coding tool reads."""
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -586,7 +587,7 @@ def hook_reply(event: str, error: Exception) -> str:
     if event == "antigravity":  # each Antigravity hook runs --hook antigravity, and is told its event on stdin
         try:
             given = {} if sys.stdin.isatty() else json.load(sys.stdin)
-        except (OSError, ValueError, RecursionError):  # no input, or not JSON, or nested too deeply to read
+        except Exception:  # no input, not JSON, nested too deeply to read, or no stdin at all
             given = {}
         message = f"asink couldn't update the agent copies: {error}"
         if isinstance(given, dict) and given.get("hookEventName") == "PostToolUse" and isinstance(given.get("result"), str):
@@ -637,7 +638,10 @@ def _real(path: Path) -> Path:
     """path with every symlink in it followed, or an error where one can't be, as for a loop, or a
     chain of them too long for the system to look up, where Python's lenient realpath would guess.
     Only the part that doesn't exist yet, as for a file asink is about to write, is taken as it is."""
-    return Path(os.path.realpath(path, strict=os.path.ALLOW_MISSING))  # from Python 3.12.11 and 3.13.4
+    try:
+        return Path(os.path.realpath(path, strict=os.path.ALLOW_MISSING))  # from Python 3.12.11 and 3.13.4
+    except RecursionError:  # Python 3.12's follows each link one call deeper, so 1,100 in a chain run out of stack
+        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path)) from None
 
 
 def _inside(root: Path, rel: str) -> Path:
@@ -788,7 +792,11 @@ def main(argv: list[str] | None = None) -> int:
                     print(shown(change, root))
     except KeyboardInterrupt:
         return 130
-    except (OSError, ValueError) as error:
+    except Exception as error:
+        if not isinstance(error, (OSError, ValueError)):
+            if not getattr(args, "hook", None):
+                raise  # a bug in asink, with its traceback
+            error = f"{type(error).__name__}: {error}"  # which a hook still replies with, so it never fails
         error = ValueError(shown(str(error), root))
         if getattr(args, "hook", None):
             print(hook_reply(args.hook, error))

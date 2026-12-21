@@ -1276,6 +1276,25 @@ def test_a_chain_of_symlinks_too_long_to_look_up_is_never_followed(tmp_path, mon
     assert snapshot(project / ".asink") == project_before and sorted(path.name for path in project.iterdir()) == [".asink", ".claude", "d" * 200]
 
 
+def test_a_chain_of_more_symlinks_than_python_can_follow_is_refused_not_a_crash(tmp_path, monkeypatch, capsys):
+    # Python 3.12's realpath follows each link one call deeper, so 1,100 of them in a cloned repo ran
+    # out of stack: a traceback, and a hook that failed. Python 3.13's follows them all, here into the project.
+    root = make_project(tmp_path / "project", BUILDER)
+    (root / "real").mkdir()
+    symlink(root / "l1099", root / "real")
+    for number in reversed(range(1099)):
+        os.symlink(f"l{number + 1}", root / f"l{number}")
+    os.symlink("l0", root / ".claude")
+    try:
+        sync(root)
+    except ValueError as error:
+        assert re.fullmatch(r"\.claude/agents/demo-builder\.md leads through symlinks asink can't follow \(.+\), so asink won't touch it\.", str(error))
+    else:
+        assert (root / "real/agents/demo-builder.md").exists()
+    run_hook(root, monkeypatch, capsys, "SessionStart")
+    assert cli.main(["check"]) in (0, 1)  # a report, not a traceback
+
+
 def test_agents_are_never_read_through_a_symlink_out_of_the_project(tmp_path, monkeypatch, capsys):
     # Such as your global agents, which would land in a cloned repo's folders, for a git add -A to push.
     project, other = linked_project(tmp_path, ".asink")
@@ -1417,6 +1436,18 @@ def test_hook_prints_nothing_when_all_is_well(tmp_path, monkeypatch, capsys):
     root = make_project(tmp_path, BUILDER)
     assert run_hook(root, monkeypatch, capsys) == ("", "")
     assert check(root) == []
+
+
+def test_a_hook_replies_even_to_a_bug_in_asink(tmp_path, monkeypatch, capsys):
+    # So it never fails with a traceback, which the tool would show as a failed hook.
+    root = make_project(tmp_path, BUILDER)
+    monkeypatch.setattr(cli, "sync", lambda root: {}["a bug"])
+    reply = json.loads(run_hook(root, monkeypatch, capsys, "SessionStart").out)
+    assert reply["systemMessage"] == "asink: KeyError: 'a bug'"
+    monkeypatch.setattr(sys, "stdin", None)  # as when the tool gives a hook no input at all
+    assert "a bug" in json.loads(run_hook(root, monkeypatch, capsys, "antigravity").out)["injectSteps"][0]["systemMessage"]["systemMessage"]
+    with pytest.raises(KeyError):  # by hand, a bug shows its traceback
+        cli.main(["sync"])
 
 
 def test_hook_tells_the_ai_and_you_about_a_broken_file(tmp_path, monkeypatch, capsys):
