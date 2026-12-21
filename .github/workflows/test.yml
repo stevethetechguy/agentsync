@@ -10,6 +10,10 @@ jobs:
   test:
     name: test (${{ matrix.os }}, ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    env:
+      # uv's own build of the newest patch release, never an older Python already on the runner, such as
+      # Ubuntu 24.04's 3.12.3, which uv would otherwise take for 3.12 though asink needs 3.12.11 or later.
+      UV_PYTHON_PREFERENCE: only-managed
     strategy:
       fail-fast: false
       matrix:

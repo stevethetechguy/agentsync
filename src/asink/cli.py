@@ -633,24 +633,11 @@ def _read_source(root: Path, rel: str) -> str | None:
         raise ValueError(f"{rel} isn't UTF-8 text, at byte {error.start}. Save it as UTF-8.") from None
 
 
-ALLOW_MISSING = getattr(os.path, "ALLOW_MISSING", None)  # from Python 3.12.11 and 3.13.4
-
-
 def _real(path: Path) -> Path:
     """path with every symlink in it followed, or an error where one can't be, as for a loop, or a
     chain of them too long for the system to look up, where Python's lenient realpath would guess.
     Only the part that doesn't exist yet, as for a file asink is about to write, is taken as it is."""
-    if ALLOW_MISSING is not None:
-        return Path(os.path.realpath(path, strict=ALLOW_MISSING))
-    missing = []  # the same by hand: what's there, followed strictly, then what isn't
-    while True:
-        try:
-            os.lstat(path)
-            break
-        except FileNotFoundError:
-            missing.insert(0, path.name)
-            path = path.parent
-    return Path(os.path.realpath(path, strict=True), *missing)
+    return Path(os.path.realpath(path, strict=os.path.ALLOW_MISSING))  # from Python 3.12.11 and 3.13.4
 
 
 def _inside(root: Path, rel: str) -> Path:

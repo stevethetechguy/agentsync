@@ -1260,12 +1260,9 @@ def test_init_never_changes_files_through_a_symlink_out_of_the_project(tmp_path,
     assert snapshot(project) == project_before  # nothing half done in the project either
 
 
-@pytest.mark.parametrize("python", ["3.12.11, 3.13.4 or later", "earlier"])
-def test_a_chain_of_symlinks_too_long_to_look_up_is_never_followed(tmp_path, monkeypatch, capsys, python):
+def test_a_chain_of_symlinks_too_long_to_look_up_is_never_followed(tmp_path, monkeypatch, capsys):
     # Python's lenient realpath takes a path it can't look up for a folder, and here for one inside the
     # project, while the system follows the chain out of it, so sync deleted the copies there.
-    if python == "earlier":  # without os.path.ALLOW_MISSING, which those Pythons don't have
-        monkeypatch.setattr(cli, "ALLOW_MISSING", None)
     project, other = linked_project(tmp_path, ".claude", linked=long_symlink)
     before, project_before = snapshot(other), snapshot(project / ".asink")
     refused = r"(leads to .*other.*, out of the project, through a symlink|leads through symlinks asink can't follow \(.+\)), so asink won't touch it\."
@@ -1322,6 +1319,15 @@ def test_a_symlink_into_your_home_folder_is_shown_from_there(home):
     symlink(project / ".claude", home / ".claude")
     with pytest.raises(ValueError, match=r"^\.claude/agents/demo-builder\.md leads to ~/\.claude/agents/demo-builder\.md, out of the project"):
         sync(project)
+
+
+def test_asink_requires_a_python_that_resolves_symlinks_strictly():
+    # os.path.ALLOW_MISSING, which keeps a symlink from leading asink out of a project, came in 3.12.11 and 3.13.4.
+    specifiers = pytest.importorskip("packaging.specifiers")  # as pip and uv read requires-python
+    pyproject = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    required = specifiers.SpecifierSet(pyproject["project"]["requires-python"])
+    allowed = [version for version in ("3.11.15", "3.12.3", "3.12.10", "3.12.11", "3.13.0", "3.13.3", "3.13.4", "3.14.0") if version in required]
+    assert allowed == ["3.12.11", "3.13.4", "3.14.0"]
 
 
 def test_symlinks_inside_the_project_keep_working(tmp_path):

@@ -44,7 +44,7 @@ pipx install asink-cli
 
 The package is `asink-cli`, since PyPI doesn't allow the name `asink`. The command it installs is `asink`.
 
-asink runs on macOS, Linux and Windows, with Python 3.12 or later. uv downloads a suitable Python for you if you don't have one.
+asink runs on macOS, Linux and Windows, with Python 3.12.11 or later, or 3.13.4 or later in 3.13, the first releases that can follow symlinks as strictly as asink needs. uv downloads a suitable Python for you if you don't have one. With pipx and an older system Python, such as Ubuntu 24.04's 3.12.3, install with `pipx install --python python3.13 asink-cli`, or use uv, which fetches a suitable Python by itself.
 
 ## Quick start
 
