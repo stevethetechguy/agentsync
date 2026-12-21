@@ -274,10 +274,11 @@ def _command(root: Path, name: str) -> str:
 
 
 def shown(text: str, root: Path) -> str:
-    """A line of text for you or the AI. Control characters are escaped, so a file name can't add
-    a line or send your terminal escape codes. Paths in your home folder are written from ~/, so
-    neither you nor the AI takes ~/.asink/agents.toml for a project's .asink/agents.toml."""
-    text = re.sub(r"[\x00-\x1f\x7f-\x9f]", lambda control: ascii(control.group())[1:-1], text)
+    """A line of text for you or the AI. Characters that aren't printable, such as control
+    characters and every kind of line break, are escaped, so a file name can't add a line or send
+    your terminal escape codes. Paths in your home folder are written from ~/, so neither you
+    nor the AI takes ~/.asink/agents.toml for a project's .asink/agents.toml."""
+    text = "".join(char if char.isprintable() else ascii(char)[1:-1] for char in text)
     return re.sub(r"(?<![\w/~])\.(?=[a-z])", "~/.", text) if is_home(root) else text
 
 
@@ -363,14 +364,14 @@ def plan(root: Path, tools: list[str] | None = None) -> tuple[dict[str, str], li
     if theirs:  # such as your own agent with the same name, or a copy whose header was lost
         one = len(theirs) == 1
         raise ValueError(
-            f"{', '.join(theirs)} {'has' if one else 'have'} no asink header, so asink won't overwrite {'it' if one else 'them'}. "
+            f"{', '.join(map(_named, theirs))} {'has' if one else 'have'} no asink header, so asink won't overwrite {'it' if one else 'them'}. "
             f"Rename the agent in {SOURCE}, or delete {'the file' if one else 'those files'}, then run {_command(root, 'sync')}."
         )
     edited = [rel for rel in [*writes, *stale] if generated(current.get(rel)) and edited_by_hand(current[rel])]
     if edited:
         one = len(edited) == 1
         raise ValueError(
-            f"{', '.join(edited)} {'was' if one else 'were'} edited by hand, so asink won't overwrite {'it' if one else 'them'}. "
+            f"{', '.join(map(_named, edited))} {'was' if one else 'were'} edited by hand, so asink won't overwrite {'it' if one else 'them'}. "
             f"Make the change in {SOURCE}{'' if is_home(root) else f' or {LOCAL_SOURCE}'}, then delete {'the copy' if one else 'those copies'} and run {_command(root, 'sync')}."
         )
     return writes, stale
@@ -385,12 +386,12 @@ def sync(root: Path) -> list[str]:
         _inside(root, rel).unlink(missing_ok=True)  # missing_ok: a hook running at the same time may have removed it
     for rel, text in writes.items():
         _write(root, rel, text)
-    return ignored + [f"wrote {rel}" for rel in writes] + [f"removed {rel}" for rel in stale]
+    return ignored + [f"wrote {rel}" for rel in writes] + [f"removed {_named(rel)}" for rel in stale]
 
 
 def check(root: Path) -> list[str]:
     writes, stale = plan(root)
-    return [f"out of date: {rel}" for rel in writes] + [f"should be removed: {rel}" for rel in stale]
+    return [f"out of date: {rel}" for rel in writes] + [f"should be removed: {_named(rel)}" for rel in stale]
 
 
 def report(root: Path) -> tuple[list[str], bool]:
@@ -593,6 +594,12 @@ def _quoted(value: str, quote: str = "'") -> str:
     return f"{quote}{value}{quote}" if re.fullmatch(r"[A-Za-z0-9_-]+", value) else json.dumps(value)
 
 
+def _named(path: str) -> str:
+    """A path for a message, as names are shown: as it is if it's plain, or else in JSON's quotes,
+    so a file name or symlink a cloned repo chose can't pass for asink's own words."""
+    return path if re.fullmatch(r"[A-Za-z0-9_./~-]+", path) else json.dumps(path, ensure_ascii=False)
+
+
 def _one_line(error: Exception) -> str:
     """The TOML reader's message, which can quote a newline as it is, on one line."""
     return str(error).replace("\n", "\\n")
@@ -645,13 +652,13 @@ def _inside(root: Path, rel: str) -> Path:
     try:
         place, project = _real(root / rel), _real(root)
     except OSError as error:
-        raise ValueError(f"{rel} leads through symlinks asink can't follow ({error.strerror}), so asink won't touch it.") from None
+        raise ValueError(f"{_named(rel)} leads through symlinks asink can't follow ({error.strerror}), so asink won't touch it.") from None
     if is_home(root):
         return place
     if not place.is_relative_to(project):
-        raise ValueError(f"{rel} leads to {place}, out of the project, through a symlink, so asink won't touch it.")
+        raise ValueError(f"{_named(rel)} leads to {_named(place.as_posix())}, out of the project, through a symlink, so asink won't touch it.")
     if ".git" in (part.casefold() for part in place.relative_to(project).parts):  # .GIT too, where it's the same folder
-        raise ValueError(f"{rel} leads to {place.relative_to(project).as_posix()}, among git's own files, through a symlink, so asink won't touch it.")
+        raise ValueError(f"{_named(rel)} leads to {_named(place.relative_to(project).as_posix())}, among git's own files, through a symlink, so asink won't touch it.")
     return place
 
 
