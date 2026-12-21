@@ -177,7 +177,7 @@ asink watch     sync on every change to .asink/agents.toml until Ctrl+C
 asink upgrade   upgrade asink to the newest version, or to VERSION
 ```
 
-Add `--global` to `init`, `sync`, `check` or `watch` for the agents in your home folder. `asink help`, `asink --help` or `-h` lists the commands, and `asink --version` or `-V` shows the version. Run the commands anywhere in the project. asink works from the nearest folder above with `.git` or `.asink/`, usually the root of the git repository. That's never your home folder, unless you're in it, so a `.git` there for your dotfiles doesn't turn a project's commands into `--global` ones. `sync` prints nothing when everything is already in sync.
+Add `--global` to `init`, `sync`, `check` or `watch` for the agents in your home folder. `asink help`, `asink --help` or `-h` lists the commands, and `asink --version` or `-V` shows the version. Run the commands anywhere in the project. asink works from the nearest folder above with a `.git` or `.asink/` of yours, usually the root of the git repository. That's never your home folder, unless you're in it, so a `.git` there for your dotfiles doesn't turn a project's commands into `--global` ones. On macOS and Linux, a `.git` or `.asink/` another account owns doesn't count, as with git's `safe.directory`, so another user can't leave one in a shared folder such as `/tmp` for you to work under. `sync` prints nothing when everything is already in sync.
 
 ## CI and pre-commit
 

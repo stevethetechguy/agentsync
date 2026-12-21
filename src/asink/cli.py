@@ -250,16 +250,26 @@ def _string(value: str) -> str:
 
 
 def find_root(start: Path) -> Path:
-    """The project around start, so asink works from any subfolder: the nearest folder with .git or
-    .asink/, below your home folder. Its .asink/ holds the agents for every project, and its .git may
-    hold your dotfiles, so your home folder is the project only when you're in it."""
+    """The project around start, so asink works from any subfolder: the nearest folder with a .git or
+    .asink/ of yours, below your home folder. Its .asink/ holds the agents for every project, and its
+    .git may hold your dotfiles, so your home folder is the project only when you're in it."""
     start, home = start.resolve(), Path.home().resolve()
     for folder in (start, *start.parents):
         if folder == home:
             return start
-        if (folder / ".git").exists() or (folder / ".asink").is_dir():
+        if _yours(folder / ".git") or ((folder / ".asink").is_dir() and _yours(folder / ".asink")):
             return folder
     return start
+
+
+def _yours(path: Path) -> bool:
+    """Whether path is there, and on macOS and Linux, owned by you, as git's safe.directory asks, so
+    another account can't make a shared folder such as /tmp your project by leaving a .git or .asink/ there."""
+    try:
+        owner = path.stat().st_uid
+    except OSError:  # not there
+        return False
+    return os.name == "nt" or owner == os.getuid()  # Windows gives files no owner id
 
 
 def is_home(root: Path) -> bool:

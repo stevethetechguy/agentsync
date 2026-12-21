@@ -393,6 +393,19 @@ def test_root_without_git_is_the_folder_with_asinks_files(tmp_path, monkeypatch,
     assert tomllib.loads((root / ".asink/config.toml").read_text()) == {"tools": ["codex"]}
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows gives files no owner id")
+@pytest.mark.parametrize("planted", [".git", ".asink"])
+def test_a_git_or_asink_folder_another_account_owns_isnt_a_project(tmp_path, monkeypatch, planted):
+    # As another account could leave in a shared folder such as /tmp, which git's safe.directory guards against too.
+    shared = tmp_path / "tmp"
+    (shared / planted).mkdir(parents=True)
+    (shared / "scratch").mkdir()
+    assert find_root(shared / "scratch") == shared.resolve()  # yours
+    uid = os.getuid()
+    monkeypatch.setattr(os, "getuid", lambda: uid + 1)  # someone else's
+    assert find_root(shared / "scratch") == (shared / "scratch").resolve()
+
+
 def test_your_home_folders_asink_isnt_the_project_around_a_folder_in_it(home):
     write(home / ".asink/agents.toml", BUILDER)  # the agents for every project
     (home / "projects/site").mkdir(parents=True)
