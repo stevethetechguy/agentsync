@@ -6,10 +6,16 @@ on:
   pull_request:
   workflow_call:  # the release workflow runs these tests first
 
+# Each job gets only the permissions it lists. The tests can read the repo, and nothing else. When the
+# release workflow calls this one, its test job must grant at least contents: read.
+permissions: {}
+
 jobs:
   test:
     name: test (${{ matrix.os }}, ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     env:
       # uv's own build of the newest patch release, never an older Python already on the runner, such as
       # Ubuntu 24.04's 3.12.3, which uv would otherwise take for 3.12 though asink needs 3.12.11 or later.
