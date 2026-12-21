@@ -1262,6 +1262,95 @@ def test_init_global_replaces_the_hooks_an_earlier_asink_added(home, monkeypatch
     assert init(home, list(cli.TOOLS)) == []
 
 
+def old_global_hooks(home, monkeypatch, python=""):
+    """asink's global hooks as an earlier asink wrote them: by name, as 0.15.0 did, or with the Python given."""
+    write(home / ".asink/agents.toml", BUILDER)
+    hook_command = cli._hook_command
+    monkeypatch.setattr(cli, "_hook_command", lambda root, setting, event: f"{python}asink sync --global --hook {event}")
+    init(home, list(cli.TOOLS))
+    monkeypatch.setattr(cli, "_hook_command", hook_command)
+    return {rel: (home / rel).read_text() for rel in (cli._at(home, setting) for setting in cli.HOOK_FILES)}
+
+
+@pytest.mark.parametrize("python, how", [
+    ("", "run asink by name, as before 0.15.1"),
+    ("/opt/old/bin/python -E -P -m ", "run a Python other than this asink's"),
+])
+def test_a_global_hook_tells_you_not_the_ai_when_asinks_global_hooks_are_out_of_date(home, tmp_path, monkeypatch, capsys, python, how):
+    # The AI isn't told to fix it: run in a project, asink could name that project's Python in every global hook.
+    old = old_global_hooks(home, monkeypatch, python)
+    monkeypatch.chdir(make_project(tmp_path / "project"))
+    for event in ("SessionStart", "sessionStart"):  # as a session starts, in Claude Code, Codex and Gemini CLI, and in Grok Build
+        (home / ".claude/agents/demo-builder.md").unlink()
+        assert cli.main(["sync", "--global", "--hook", event]) == 0
+        assert json.loads(capsys.readouterr().out) == {
+            "systemMessage": f"asink: your global hooks {how}. Run asink sync --global in a terminal, outside any project, to update them."
+        }
+        assert (home / ".claude/agents/demo-builder.md").exists()  # synced as ever
+    assert run_hook(tmp_path / "project", monkeypatch, capsys, "SessionStart") == ("", "")  # a project's own hooks say nothing of it
+    for event in ("PostToolUse", "postToolUse", "AfterTool", "antigravity"):  # after an edit, and in Antigravity, which has no line for you only
+        assert cli.main(["sync", "--global", "--hook", event]) == 0
+        assert capsys.readouterr() == ("", "")
+    assert {rel: (home / rel).read_text() for rel in old} == old  # a hook never rewrites them
+    write(home / ".codex/hooks.json", "{")  # a file asink can't read, which check --global explains
+    assert cli.main(["sync", "--global", "--hook", "SessionStart"]) == 0
+    assert json.loads(capsys.readouterr().out)["systemMessage"].startswith(f"asink: your global hooks {how}.")
+    write(home / ".claude/settings.json", "[")
+    write(home / ".grok/hooks/asink.json", "[")
+    write(home / ".cursor/hooks.json", "[")
+    (home / ".gemini/settings.json").unlink()
+    (home / ".gemini/config/hooks.json").unlink()
+    assert cli.main(["sync", "--global", "--hook", "SessionStart"]) == 0
+    assert capsys.readouterr() == ("", "")
+
+
+def test_a_global_hook_says_nothing_when_asinks_global_hooks_are_up_to_date(home, tmp_path, monkeypatch, capsys):
+    write(home / ".asink/agents.toml", BUILDER)
+    init(home, list(cli.TOOLS))
+    monkeypatch.chdir(make_project(tmp_path / "project"))
+    assert cli.main(["sync", "--global", "--hook", "SessionStart"]) == 0
+    assert capsys.readouterr() == ("", "")
+
+
+def test_sync_global_by_hand_rewrites_asinks_global_hooks_where_they_are(home, monkeypatch, capsys):
+    old = old_global_hooks(home, monkeypatch)
+    settings = json.loads(old[".claude/settings.json"])
+    del settings["hooks"]["PostToolUse"]  # which sync leaves out, as you did: adding it is init's job
+    settings["hooks"]["SessionStart"].insert(0, {"hooks": [{"type": "command", "command": "asink sync --global && say synced"}]})
+    write(home / ".claude/settings.json", json.dumps(settings, indent=4))
+    capsys.readouterr()
+    assert cli.main(["sync", "--global"]) == 0
+    assert sorted(capsys.readouterr().out.splitlines()) == sorted(f"updated ~/{rel}" for rel in old)
+    commands = hook_commands(home)
+    assert commands[".claude/settings.json SessionStart"] == ["asink sync --global && say synced", cli._hook_command(home, ".claude/settings.json", "SessionStart")]
+    assert ".claude/settings.json PostToolUse" not in commands
+    assert (home / ".claude/settings.json").read_text().startswith('{\n    "hooks"')  # your indentation
+    assert commands[".codex/hooks.json PostToolUse"] == [cli._hook_command(home, ".codex/hooks.json", "PostToolUse")]
+    assert commands[".gemini/config/hooks.json PostToolUse"] == [cli._hook_command(home, cli.GROUPED_HOOK_FILE, "antigravity")]
+    assert cli.main(["sync", "--global"]) == 0
+    assert capsys.readouterr() == ("", "")
+    assert cli.main(["check", "--global"]) == 1  # for the hook you took out, which init adds back
+    assert capsys.readouterr().out.splitlines()[-1].startswith("error  asink's hooks in ~/.claude/settings.json aren't the ones asink init --global adds")
+
+
+def test_sync_global_by_hand_leaves_asinks_global_hooks_if_its_python_wont_do(home, tmp_path, monkeypatch, capsys):
+    old = old_global_hooks(home, monkeypatch)
+    (home / ".claude/agents/demo-builder.md").unlink()
+    monkeypatch.setattr(cli.sys, "prefix", str(tmp_path / ".cache/uv/archive-v0/x1Yz"))  # as uvx runs asink
+    capsys.readouterr()
+    assert cli.main(["sync", "--global"]) == 1
+    out, err = capsys.readouterr()
+    assert out == "wrote ~/.claude/agents/demo-builder.md\n"  # the copies are synced all the same
+    files = ", ".join(f"~/{rel}" for rel in old)
+    assert err == (
+        f"asink: didn't update asink's hooks in {files}: asink is running from uv's cache, as uvx runs it, and uv deletes it when it "
+        f"cleans the cache, so your global hooks would stop working. {INSTALL}.\n"
+    )
+    assert {rel: (home / rel).read_text() for rel in old} == old
+    assert cli.sync(home) == []  # as watch syncs, which never rewrites them either
+    assert {rel: (home / rel).read_text() for rel in old} == old
+
+
 def test_check_global_names_settings_files_without_the_hooks_for_your_tools(home, capsys):
     write(home / ".asink/agents.toml", BUILDER)
     init(home, ["claude-code", "codex"])

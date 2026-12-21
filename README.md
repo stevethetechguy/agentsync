@@ -134,9 +134,11 @@ The path is quoted where each tool's shell needs it. On Windows, Claude Code, Ge
 
 The exception is Grok Build's Terminal UI with the environment variable `GROK_SHELL` set to `cmd`: it then runs hooks through cmd.exe, its own and those in `~/.claude/settings.json` and `~/.cursor/hooks.json`. `asink init --global` reads `GROK_SHELL` as it runs, and if it's `cmd`, names the path in Grok Build's hooks with `\`, which cmd.exe and PowerShell both run, and in Claude Code's with `/`, for Git Bash, which cmd.exe doesn't run, so Grok Build reports those as failed. If the path needs quotes, which Grok Build can't pass to cmd.exe, it stops with an error instead.
 
-`asink check --global` names the settings files whose hooks `asink init --global` would change, and why: their hooks still run asink by name, as before 0.15.1, or run another Python, such as one asink was installed on before, or don't match the tools in `~/.asink/config.toml`. `asink init --global` updates them. Codex then asks you to trust them again in `/hooks`, since their command changed.
+`asink check --global` names the settings files whose hooks `asink init --global` would change, and why: their hooks still run asink by name, as before 0.15.1, or run another Python, such as one asink was installed on before, or don't match the tools in `~/.asink/config.toml`. `asink init --global` updates them. So does `asink sync --global`, when you run it yourself, for hooks that run asink by name or another Python: it rewrites them where they are, but never adds or takes out a hook, which is `init`'s job. Codex then asks you to trust them again in `/hooks`, since their command changed.
 
-Run `asink init --global` with asink installed by uv or pipx, as in [Installation](#installation), or with `pip install --user`. Before it changes any file, it stops with an error if asink is running from uv's cache, as `uvx` runs it, since uv deletes that when it cleans its cache, or on a Python inside the project you're in, such as the project's `.venv`, since that project's code would then run in every project. It also runs the command once, as `<python> -E -P -m asink --version`, and stops if that doesn't print its own version.
+A hook never rewrites them, since in a session, the asink that runs could be a project's own. Instead, as a session starts, a global hook that finds them out of date tells you, not the AI: `asink: your global hooks run asink by name, as before 0.15.1. Run asink sync --global in a terminal, outside any project, to update them.` Claude Code, Codex, Gemini CLI and Grok Build's Terminal UI show that line to you. Antigravity and Grok Build's Agents Window have no line for you alone at a session's start, so there the hook says nothing, and `asink check --global` is the way to find out.
+
+Run `asink init --global` and `asink sync --global` with asink installed by uv or pipx, as in [Installation](#installation), or with `pip install --user`. Before `init` changes any file, or `sync` rewrites a hook, each stops with an error if asink is running from uv's cache, as `uvx` runs it, since uv deletes that when it cleans its cache, or on a Python inside the project you're in, such as the project's `.venv`, since that project's code would then run in every project. It also runs the command once, as `<python> -E -P -m asink --version`, and stops if that doesn't print its own version.
 
 ## What it writes
 
@@ -233,7 +235,7 @@ uv tool uninstall asink-cli    # or: pipx uninstall asink-cli
 
 `asink upgrade` uses the tool that installed asink, uv or pipx. A version that doesn't exist is an error, and asink stays as it is. Plain `asink upgrade` never moves to an older version.
 
-If you ran `asink init --global` before 0.15.1, run it again after upgrading, so your global hooks name asink's Python by its full path.
+If you ran `asink init --global` before 0.15.1, run `asink sync --global` or `asink init --global` in a terminal, outside any project, after upgrading, so your global hooks name asink's Python by its full path. Until you do, each session tells you so as it starts, in most tools, as [Agents for every project](#agents-for-every-project) explains.
 
 [Releases](https://github.com/stevethetechguy/asink-cli/releases) lists what changed in each version. Before uninstalling, remove the `asink sync` hook entries from each tool's settings file. The copies are ordinary files, so every tool keeps its agents.
 

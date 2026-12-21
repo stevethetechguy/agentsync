@@ -625,14 +625,8 @@ def _hook_files(root: Path, tools: list[str]) -> dict[str, tuple[str | None, lis
         path = root / rel
         if setting not in hooked and HOOK_COMMAND not in (_read(path) or ""):
             continue  # a tool you don't use, with no asink hook to take out
-        try:
-            raw = path.read_text(encoding="utf-8") if path.exists() else "{}"
-            read = lambda: json.loads(raw, parse_float=_number, parse_constant=_number)
-            settings, before = read(), read()  # before, to see whether init changes anything
-        except (ValueError, RecursionError) as error:
-            raise ValueError(f"{rel} isn't valid JSON: {_reason(error)}") from None
-        if not isinstance(settings, dict):
-            raise ValueError(f"{rel} must hold a JSON object, between {{ and }}.")
+        raw = path.read_text(encoding="utf-8") if path.exists() else "{}"
+        settings, before = _settings(raw, rel), _settings(raw, rel)  # before, to see whether init changes anything
         command = lambda event: {"type": "command", "command": _hook_command(root, setting, event)}
         taken: list[tuple[str, str]] = []  # asink's commands in the file, and the event of each
         if setting == GROUPED_HOOK_FILE:  # asink's hooks are a group of their own, with no "hooks" list around an event's
@@ -667,13 +661,85 @@ def _hook_files(root: Path, tools: list[str]) -> dict[str, tuple[str | None, lis
             if not hooks and before.get("hooks") != {}:  # an empty one of yours stays
                 del settings["hooks"]
         if settings != before:  # so a file init has nothing to change in stays exactly as it was
-            indent = re.search(r"\n([ \t]+)\S", raw)  # yours, or 2 spaces
-            text = json.dumps(settings, indent=indent.group(1) if indent else 2, ensure_ascii=False, allow_nan=False) + "\n"
             empty = not settings or (setting == FLAT_HOOK_FILE and set(settings) == {"version"})
-            # Characters as they are, except a lone surrogate, from an escape such as \ud800, which UTF-8 can't hold.
-            text = None if empty else re.sub("[\ud800-\udfff]", lambda found: f"\\u{ord(found.group()):04x}", text)
-            changes[rel] = text, [ours for ours, event in taken if setting in hooked and ours != _hook_command(root, setting, event)]
+            stale = [ours for ours, event in taken if setting in hooked and ours != _hook_command(root, setting, event)]
+            changes[rel] = None if empty else _settings_text(settings, raw), stale
     return changes
+
+
+def _hook_rewrites(root: Path) -> dict[str, tuple[str, list[str]]]:
+    """The settings files whose hooks of asink's run asink otherwise than this asink writes them, such as
+    by name, as before 0.15.1: each one's text with those commands rewritten where they are, and the
+    commands. Nothing is added or taken out, which init does. For sync --global, and a hook's notice."""
+    rewrites = {}
+    for setting in HOOK_FILES:
+        rel = _at(root, setting)
+        path = root / rel
+        raw = path.read_text(encoding="utf-8") if path.exists() else ""
+        if HOOK_COMMAND not in raw:
+            continue  # no hook of asink's
+        settings, grouped, stale = _settings(raw, rel), setting == GROUPED_HOOK_FILE, []
+        events = settings.get(HOOK_GROUP if grouped else "hooks")
+        for name, entries in events.items() if isinstance(events, dict) else []:
+            event = "antigravity" if grouped else name
+            for entry in entries if isinstance(entries, list) else []:
+                hooks = entry.get("hooks", [entry]) if isinstance(entry, dict) else []  # the Agents Window's has no "hooks" list
+                for hook in hooks if isinstance(hooks, list) else []:
+                    command = hook.get("command") if isinstance(hook, dict) else None
+                    if _ours(command, event) and command != (now := _hook_command(root, setting, event)):
+                        stale.append(command)
+                        hook["command"] = now
+        if stale:
+            rewrites[rel] = _settings_text(settings, raw), stale
+    return rewrites
+
+
+def _sync_hooks(root: Path) -> list[str]:
+    """What sync --global run by hand does after the copies: rewrite asink's hooks in your home folder that
+    run asink otherwise than this asink writes them, once the checks init --global makes pass, and say so.
+    Never from a hook, since in a session, asink may be a project's own. A hook is never added or taken out."""
+    rewrites = _hook_rewrites(root)
+    if not rewrites:
+        return []
+    try:
+        _check_python()
+    except ValueError as error:
+        raise ValueError(f"didn't update asink's hooks in {', '.join(map(_named, rewrites))}: {error}") from None
+    return _apply(root, {rel: text for rel, (text, _) in rewrites.items()})
+
+
+def _hook_notice(root: Path) -> str | None:
+    """A line for you, from a global hook as a session starts, when asink's global hooks run asink
+    otherwise than this asink writes them. Not for the AI, which shouldn't fix it: run in a project,
+    asink could name that project's Python in every hook. None if all is well, or a settings file
+    can't be read, which check --global explains."""
+    try:
+        stale = [command for _, commands in _hook_rewrites(root).values() for command in commands]
+    except (OSError, ValueError):
+        return None
+    if not stale:
+        return None
+    how = "run asink by name, as before 0.15.1" if any(command.startswith(HOOK_COMMAND) for command in stale) else "run a Python other than this asink's"
+    return f"asink: your global hooks {how}. Run asink sync --global in a terminal, outside any project, to update them."
+
+
+def _settings(raw: str, rel: str) -> dict:
+    """A settings file's JSON object, or an error that says what's wrong with it."""
+    try:
+        settings = json.loads(raw, parse_float=_number, parse_constant=_number)
+    except (ValueError, RecursionError) as error:
+        raise ValueError(f"{rel} isn't valid JSON: {_reason(error)}") from None
+    if not isinstance(settings, dict):
+        raise ValueError(f"{rel} must hold a JSON object, between {{ and }}.")
+    return settings
+
+
+def _settings_text(settings: dict, raw: str) -> str:
+    """settings as JSON, indented as raw is, or with 2 spaces, and with its characters as they are, except
+    a lone surrogate, from an escape such as \\ud800, which UTF-8 can't hold."""
+    indent = re.search(r"\n([ \t]+)\S", raw)
+    text = json.dumps(settings, indent=indent.group(1) if indent else 2, ensure_ascii=False, allow_nan=False) + "\n"
+    return re.sub("[\ud800-\udfff]", lambda found: f"\\u{ord(found.group()):04x}", text)
 
 
 def _number(text: str) -> float:
@@ -733,10 +799,10 @@ def _python() -> str:
 
 
 def _check_python() -> None:
-    """An error, before init --global changes any file, if your global hooks can't count on the Python
-    asink runs on: one in uv's cache, as uvx runs asink, which uv deletes when it cleans the cache, or
-    one inside the project you're in, such as its .venv, which would run that project's code in every
-    project, or one that doesn't run this asink when the hooks run it."""
+    """An error, before init --global changes any file, or sync --global any hook, if your global hooks
+    can't count on the Python asink runs on: one in uv's cache, as uvx runs asink, which uv deletes
+    when it cleans the cache, or one inside the project you're in, such as its .venv, which would run
+    that project's code in every project, or one that doesn't run this asink when the hooks run it."""
     python, prefix = _python(), Path(sys.prefix).resolve()
     install = f"Install asink with uv tool install asink-cli or pipx install asink-cli, then run {_command(Path.home(), 'init')}"
     if prefix.parent.name == "archive-v0":
@@ -1036,6 +1102,12 @@ def main(argv: list[str] | None = None) -> int:
             if not args.hook:  # a hook prints only JSON, which some tools insist on
                 for change in changes:
                     print(shown(change, root))
+                for change in _sync_hooks(root) if is_home(root) else []:  # by hand only, never from a hook
+                    print(shown(change, root))
+            elif is_home(root) and args.hook in ("SessionStart", "sessionStart") and (notice := _hook_notice(root)):
+                # systemMessage, which these tools show you, not the AI. Antigravity has nothing like it, and the
+                # Agents Window shows nothing at a session's start, so they say nothing.
+                print(json.dumps({"systemMessage": notice}))
     except KeyboardInterrupt:
         return 130
     except Exception as error:
