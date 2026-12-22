@@ -287,7 +287,7 @@ With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`
 ```yaml
 repos:
   - repo: https://github.com/stevethetechguy/asink-cli
-    rev: v0.15.1
+    rev: v0.16.0
     hooks:
       - id: asink-check
 ```
