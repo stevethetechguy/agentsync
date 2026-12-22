@@ -581,7 +581,7 @@ instructions = '''...'''
 
 **Two gaps in Grok Build,** both seen on 2026-12-22 in the Terminal UI (2.0.25), run headless, not in its interactive screen:
 - **A `readonly` agent can message another agent.** Grok Build's `SendToAgent` tool stays on. An agent without limits that got a message then acted, on its own standing instructions. So `readonly` holds for what the agent does itself, not for what it can set off in an unlimited agent.
-- **Grok Build loads `.claude/agents/` too.** A `readonly` agent that goes only to Claude Code was loaded from there, and could call an MCP tool. Sending the agent to Grok Build as well gives it a copy with `readonly: true` too. Which of the two Grok Build then uses isn't recorded here ([Open questions](#open-questions)).
+- **Grok Build loads `.claude/agents/` too.** A `readonly` agent that goes only to Claude Code was loaded from there, and could call an MCP tool. An agent that goes to both tools keeps `readonly`: with both copies there, the limits of the `.grok`/`.cursor` copy applied, not those of the `.claude/agents` one. That's from one setup, run headless. The interactive screen and the desktop app weren't tested with both ([Open questions](#open-questions)).
 
 Grok Build keeps its place in the table, with both gaps documented here and to be documented in the README. The owner can still change that before 0.16.0 is released.
 
@@ -888,7 +888,7 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 | T4 | Gemini CLI's MCP names, in a live run. Its code (0.71.1) settles the question: it matches a server's name exactly, and reads `mcp_my_server_*` as server `my`. | Optional, with an account Gemini CLI serves | Nothing, unless a run disagrees with the code |
 | T8 | Answered on 2026-12-22, in Grok Build 2.0.25, run headless: `readonly` refuses an MCP tool its server marks `readOnlyHint: true` too. | On each asink release | Grok Build's row in the limits table |
 | `SendToAgent` | Does Grok Build still let a `readonly` agent message an agent without limits? And in its interactive screen and the Agents Window? | On each asink release | The gap documented for Grok Build |
-| Two copies in Grok Build | When an agent has both a Claude Code copy and a Grok Build copy, which does each form of Grok Build use? | Before 0.16.0 | If it's ever the Claude Code copy, a `readonly` agent in both tools has no limits in Grok Build, and its row in the limits table is wrong |
+| Two copies in Grok Build | Answered on 2026-12-22 for the Terminal UI (2.0.25), run headless, in one setup: with a Claude Code copy and a Grok Build copy, the limits of the `.grok`/`.cursor` one applied. Not tested in the interactive screen or the desktop app. | On each asink release | If it's ever the Claude Code copy, a `readonly` agent in both tools loses its limits in Grok Build, and its row in the limits table is wrong |
 | Gemini CLI's subfolders | Does Gemini CLI read subfolders of its agents folder yet? At 0.71.1 its source reads only the top. | On each asink release | The link check's exemption for them. If it does, the exemption lets limited copies through. |
 | T3b | Does Antigravity still give restricted agents MCP tools? | On each asink release | Whether Antigravity can take restricted agents |
 | Q3 | Rename asink's own `tools` field, since every tool uses `tools` for a tool allowlist? | A later breaking release | The schema. Hooks use the same field. |
