@@ -1265,6 +1265,10 @@ def _real(path: Path) -> Path:
     """path with every symlink in it followed, or an error where one can't be, as for a loop, or a
     chain of them too long for the system to look up, where Python's lenient realpath would guess.
     Only the part that doesn't exist yet, as for a file asink is about to write, is taken as it is."""
+    if os.name == "nt" and path != path.parent and not path.exists():
+        # There, realpath takes a relative link to nothing from the path it was given, not from where the link
+        # really is, which differs if a folder on the way is a link too. So that folder is followed first.
+        path = _real(path.parent) / path.name
     try:
         return Path(os.path.realpath(path, strict=os.path.ALLOW_MISSING))  # from Python 3.12.11 and 3.13.4
     except RecursionError:  # Python 3.12's follows each link one call deeper, so 1,100 in a chain run out of stack

@@ -2304,6 +2304,14 @@ def test_links_that_lead_to_no_other_tools_limited_copy_are_fine(tmp_path, links
     assert all("readonly: true" in (root / f"{folder}/agents/x.md").read_text() for folder in (".cursor", ".grok"))
 
 
+def test_a_link_to_nothing_yet_in_a_linked_folder_is_followed_from_where_it_is(tmp_path):
+    # Python on Windows would take it from .cursor/, and so out of the project.
+    (tmp_path / "deep/shared").mkdir(parents=True)
+    link_to(tmp_path / ".cursor", tmp_path / "deep/shared")
+    link_to(tmp_path / "deep/shared/agents", tmp_path / "elsewhere/agents")
+    assert cli._inside(tmp_path, ".cursor/agents/x.md") == tmp_path.resolve() / "elsewhere/agents/x.md"
+
+
 def test_a_link_to_more_files_than_asink_will_look_through_is_an_error(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "MOST_ENTRIES", 5)  # a sync runs in hooks, so it can't walk a whole disk
     root = make_project(tmp_path, agent_with("readonly = true"))
