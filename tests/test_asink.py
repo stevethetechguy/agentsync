@@ -21,11 +21,12 @@ from asink.cli import ask_tools, check, find_root, init, parse_agents, render_co
 QA = """
 [agents.demo-qa]
 description = "Answers questions. Use when: you want answers, not edits."
-readonly = true
 instructions = '''
 You answer questions about `docs/`. Never edit.
 '''
 """
+
+TYPO = QA.replace("description", "readOnly = true\ndescription", 1)  # an unknown field, so asink can't sync
 
 BUILDER = """
 [agents.demo-builder]
@@ -75,7 +76,8 @@ def test_sync_writes_a_marked_copy_for_every_tool(tmp_path):
 
 
 def test_readonly_maps_to_each_tools_restriction(tmp_path):
-    root = make_project(tmp_path, QA)
+    root = make_project(tmp_path, QA.replace("description", "readonly = true\ndescription", 1))
+    set_tools(root, "claude-code", "gemini-cli", "grok-build")
     sync(root)
     assert frontmatter_value((root / ".claude/agents/demo-qa.md").read_text(), "tools") == "Read, Grep, Glob"
     assert frontmatter_value((root / ".cursor/agents/demo-qa.md").read_text(), "readonly") == "true"
@@ -83,7 +85,197 @@ def test_readonly_maps_to_each_tools_restriction(tmp_path):
     # Gemini CLI's tools of kind Read and Search: https://geminicli.com/docs/reference/tools.md
     gemini = "tools:\n  - read_file\n  - read_many_files\n  - list_directory\n  - glob\n  - grep_search\nmodel"
     assert gemini in (root / ".gemini/agents/demo-qa.md").read_text()
-    assert "tools:\n  - read_file\nmodel" in (root / ".agents/agents/demo-qa.md").read_text()
+
+
+@pytest.mark.parametrize("fields, tools, fingerprints", [
+    ("", list(cli.TOOLS), {
+        ".claude/agents/x.md": "617a7057f3a9", ".cursor/agents/x.md": "617a7057f3a9", ".grok/agents/x.md": "617a7057f3a9",
+        ".agents/agents/x.md": "617a7057f3a9", ".gemini/agents/x.md": "cf0e66c8c6c9", ".codex/agents/x.toml": "e76eb8cc032f",
+    }),
+    ("readonly = true\n", ["claude-code", "gemini-cli", "grok-build"], {
+        ".claude/agents/x.md": "7689cc1493f7", ".cursor/agents/x.md": "4273a93c0544", ".grok/agents/x.md": "4273a93c0544",
+        ".gemini/agents/x.md": "b173c3571498",
+    }),
+])
+def test_an_agent_without_the_new_fields_gets_the_copies_0_15_1_wrote(tmp_path, fields, tools, fingerprints):
+    # Fingerprints from 0.15.1. Each covers its whole copy, so an upgrade changes no copy already committed.
+    root = make_project(tmp_path, f"[agents.x]\n{fields}description = 'Use when: \"asked\".'\ninstructions = '''\nDo it.\n'''\n")
+    set_tools(root, *tools)
+    sync(root)
+    written = {rel: (root / rel).read_text() for rel in copies("x") if (root / rel).exists()}
+    assert {rel: cli.HEADER.search(text).group(1) for rel, text in written.items()} == fingerprints
+    assert not any(map(cli.edited_by_hand, written.values()))
+
+
+def agent_with(fields, name="x"):
+    return f"[agents.{name}]\ndescription = 'd'\n{fields}\ninstructions = 'i'\n"
+
+
+@pytest.mark.parametrize("fields, claude, gemini", [
+    ("can = []", "Read, Grep, Glob", ""),
+    ("can = ['read']", "Read, Grep, Glob", ""),
+    ("can = ['edit']", "Read, Grep, Glob, Edit, Write, NotebookEdit", "write_file replace"),
+    ("can = ['shell']", "Read, Grep, Glob, Bash, PowerShell", "run_shell_command"),
+    ("can = ['web']", "Read, Grep, Glob, WebFetch, WebSearch", "google_web_search web_fetch"),
+    ("can = ['web', 'read', 'edit', 'web']", "Read, Grep, Glob, Edit, Write, NotebookEdit, WebFetch, WebSearch",
+     "write_file replace google_web_search web_fetch"),  # in one order, each once, however it's written
+    ("readonly = true\nmcp = ['github', 'my-Server2', 'github']", "Read, Grep, Glob, mcp__github__*, mcp__my-Server2__*", "mcp_github_* mcp_my-Server2_*"),
+    ("can = ['shell']\nmcp = ['github']", "Read, Grep, Glob, Bash, PowerShell, mcp__github__*", "run_shell_command mcp_github_*"),
+    ("readonly = true\nmcp = []", "Read, Grep, Glob", ""),
+])
+def test_limits_become_exact_tool_lists(tmp_path, fields, claude, gemini):
+    root = make_project(tmp_path, agent_with(fields))
+    set_tools(root, "claude-code", "gemini-cli")
+    sync(root)
+    assert frontmatter_value((root / ".claude/agents/x.md").read_text(), "tools") == claude
+    names = ["read_file", "read_many_files", "list_directory", "glob", "grep_search", *gemini.split()]
+    assert "\ntools:\n" + "".join(f"  - {name}\n" for name in names) + "model: inherit\n" in (root / ".gemini/agents/x.md").read_text()
+    assert sync(root) == []
+
+
+def test_each_tool_gets_its_own_model(tmp_path):
+    root = make_project(tmp_path, agent_with(
+        "model = { claude-code = 'opus[1m]', codex = 'gpt \"x\"', gemini-cli = 'gemini-3-pro', grok-build = 'grok: 5', antigravity = 'flash' }"
+    ))
+    sync(root)
+    models = {rel: frontmatter_value((root / rel).read_text(), "model") for rel in copies("x") if rel.endswith(".md")}
+    assert models == {
+        ".claude/agents/x.md": '"opus[1m]"', ".gemini/agents/x.md": '"gemini-3-pro"', ".agents/agents/x.md": "flash",
+        ".cursor/agents/x.md": '"grok: 5"', ".grok/agents/x.md": '"grok: 5"',
+    }
+    codex = (root / ".codex/agents/x.toml").read_text()
+    assert tomllib.loads(codex)["model"] == 'gpt "x"'
+    assert codex.index("\ndescription = ") < codex.index("\nmodel = ") < codex.index("\ndeveloper_instructions = ")
+
+
+def test_a_tool_without_a_model_keeps_the_sessions(tmp_path):
+    root = make_project(tmp_path, agent_with("model = { claude-code = 'haiku' }"))
+    sync(root)
+    assert frontmatter_value((root / ".gemini/agents/x.md").read_text(), "model") == "inherit"
+    assert "model" not in tomllib.loads((root / ".codex/agents/x.toml").read_text())
+
+
+# What each tool can't enforce.
+
+
+@pytest.mark.parametrize("tool, allowed, refused", [
+    ("claude-code", ["readonly = true", "can = []", "can = ['edit']", "can = ['shell']", "can = ['web']", "can = ['edit', 'shell', 'web']",
+                     "readonly = true\nmcp = ['github', 'my_server']"], {}),
+    ("gemini-cli", ["readonly = true", "can = []", "can = ['edit']", "can = ['shell']", "can = ['web']", "can = ['edit', 'shell', 'web']",
+                    "readonly = true\nmcp = ['github']"], {
+        "can = []\nmcp = ['github', 'my_server']": "keep an agent to an MCP server with _ in its name",
+    }),
+    ("grok-build", ["readonly = true", "can = ['web']", "can = ['web', 'read']", "readonly = true\nmcp = []", "can = ['web']\nmcp = []"], {
+        "can = []": "keep an agent off the web",
+        "can = ['edit']": "let an agent edit files or run commands and still keep it off your MCP servers",
+        "can = ['shell']": "let an agent edit files or run commands and still keep it off your MCP servers",
+        "can = ['edit', 'shell', 'web']": "let an agent edit files or run commands and still keep it off your MCP servers",
+        "readonly = true\nmcp = ['github']": "keep an agent to the MCP servers it names",
+        "can = ['web']\nmcp = ['github']": "keep an agent to the MCP servers it names",
+    }),
+    ("codex", [], {
+        "readonly = true": "keep an agent from editing files",
+        "can = []": "keep an agent from editing files",
+        "can = ['web']": "keep an agent from editing files",
+        "can = ['edit']": "keep an agent off the web",
+        "can = ['edit', 'shell', 'web']": "keep an agent off your MCP servers",
+        "can = ['edit', 'shell', 'web']\nmcp = ['github']": "keep an agent off your MCP servers",
+    }),
+    ("antigravity", [], {
+        fields: "keep an agent off your MCP servers"
+        for fields in ("readonly = true", "can = []", "can = ['web']", "can = ['edit', 'shell', 'web']", "readonly = true\nmcp = ['github']")
+    }),
+])
+def test_each_tool_takes_only_the_limits_it_can_enforce(tmp_path, tool, allowed, refused):
+    root = make_project(tmp_path)
+    set_tools(root, tool)
+    for fields in ["", *allowed]:
+        write(root / ".asink/agents.toml", agent_with(fields))
+        assert cli.plan(root), fields
+    for fields, reason in refused.items():
+        write(root / ".asink/agents.toml", agent_with(fields))
+        with pytest.raises(ValueError) as error:
+            sync(root)
+        assert str(error.value).startswith(f".asink/agents.toml: [agents.x]: {cli.TOOLS[tool][0]} can't {reason}, so x can't "), fields
+    assert not any((root / folder).exists() for folder in cli._copy_folders(root))
+
+
+def test_grok_builds_copies_of_a_limited_agent_are_readonly(tmp_path):
+    root = make_project(tmp_path, agent_with("can = ['web']"))
+    set_tools(root, "grok-build")
+    sync(root)
+    for folder in (".cursor", ".grok"):
+        assert "\nreadonly: true\nmodel: inherit\n" in (root / f"{folder}/agents/x.md").read_text()
+
+
+@pytest.mark.parametrize("fields, tools, message", [
+    ("readonly = true", list(cli.TOOLS),
+     "Codex can't keep an agent from editing files, and Antigravity can't keep one off your MCP servers, so x can't be readonly there. "
+     'Leave them out with tools = ["claude-code", "gemini-cli", "grok-build"], or drop readonly.'),
+    ("readonly = true", ["codex", "antigravity"],
+     "Codex can't keep an agent from editing files, and Antigravity can't keep one off your MCP servers, so x can't be readonly there. Drop readonly."),
+    ("can = ['web', 'edit']", ["codex", "claude-code"],
+     "Codex can't keep an agent off your MCP servers, so x can't be held to can = [\"edit\", \"web\"] there. "
+     'Leave it out with tools = ["claude-code"], or drop can.'),
+    ("can = ['web']\nmcp = ['github']", ["claude-code", "grok-build"],
+     "Grok Build can't keep an agent to the MCP servers it names, so x can't have mcp = [\"github\"] there. "
+     'Leave it out with tools = ["claude-code"], or drop mcp.'),
+    ("readonly = true\nmcp = ['a_b']", ["codex", "gemini-cli", "grok-build"],
+     "Codex can't keep an agent from editing files, Gemini CLI can't keep one to an MCP server with _ in its name, and Grok Build can't "
+     "keep one to the MCP servers it names, so x can't be readonly with mcp = [\"a_b\"] there. Drop readonly and mcp."),
+    # The list keeps an agent's tools that aren't in config.toml, but only those that could take it.
+    ("readonly = true\ntools = ['antigravity', 'gemini-cli', 'codex', 'claude-code']", ["claude-code", "codex"],
+     "Codex can't keep an agent from editing files, so x can't be readonly there. Leave it out with tools = [\"gemini-cli\", \"claude-code\"], or drop readonly."),
+])
+def test_a_limit_a_tool_cant_enforce_names_the_tools_and_the_fix(tmp_path, fields, tools, message):
+    root = make_project(tmp_path, agent_with(fields))
+    set_tools(root, *tools)
+    with pytest.raises(ValueError) as error:
+        sync(root)
+    assert str(error.value) == f".asink/agents.toml: [agents.x]: {message}"
+
+
+def test_every_agent_a_tool_cant_hold_is_named_at_once(tmp_path):
+    root = make_project(tmp_path, agent_with("readonly = true", "one"), BUILDER)
+    write(root / ".asink/agents.local.toml", agent_with("can = []", "two"))
+    set_tools(root, "claude-code", "codex")
+    with pytest.raises(ValueError) as error:
+        sync(root)
+    assert ".asink/agents.toml: [agents.one]: Codex can't" in str(error.value)
+    assert ".asink/agents.local.toml: [agents.two]: Codex can't" in str(error.value)
+    assert "demo-builder" not in str(error.value)
+
+
+def test_nothing_is_written_when_a_tool_cant_enforce_a_limit(tmp_path, monkeypatch, capsys):
+    def files():
+        return {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+    root = make_project(tmp_path, BUILDER, agent_with(""))
+    sync(root)
+    # A new agent, a changed one, a removed one, and one agent whose limit Codex and Antigravity can't enforce.
+    write(root / ".asink/agents.toml", QA + agent_with("readonly = true"))
+    before = files()
+    monkeypatch.chdir(root)
+    for command in (["sync"], ["check"], ["init"], ["init", "--tools", "claude-code,codex"]):
+        assert cli.main(command) == 1, command
+        printed = capsys.readouterr()
+        assert "Codex can't keep an agent from editing files" in printed.out + printed.err, command
+    assert cli.main(["sync", "--hook", "SessionStart"]) == 0
+    assert "Codex can't keep an agent from editing files" in json.loads(capsys.readouterr().out)["systemMessage"]
+    assert files() == before
+
+
+def test_the_fix_the_error_names_removes_the_copies_that_werent_limited(tmp_path):
+    # Moving past 0.16.0's breaking change: 0.15.1 gave a readonly agent copies in Codex and Antigravity.
+    root = make_project(tmp_path, agent_with(""))
+    sync(root)
+    write(root / ".asink/agents.toml", agent_with("readonly = true"))
+    with pytest.raises(ValueError) as error:
+        sync(root)
+    tools = re.search(r"tools = \[.*?\]", str(error.value)).group()
+    write(root / ".asink/agents.toml", agent_with(f"readonly = true\n{tools}"))
+    assert [change for change in sync(root) if change.startswith("removed")] == ["removed .agents/agents/x.md", "removed .codex/agents/x.toml"]
+    assert check(root) == []
 
 
 def test_description_with_colon_and_quotes_stays_valid(tmp_path):
@@ -173,6 +365,30 @@ def test_instructions_get_a_final_newline():
     ("[agents.x]\ndescription = 'd'\ninstructions = 'i'\ntools = 'codex'\n", r"\[agents\.x\]: tools must be a list of names"),
     ("[agents.x]\ndescription = 'd'\ninstructions = 'i'\ntools = ['cursor']\n", "unknown tool 'cursor'"),
     ("[agents.x]\ndescription = 'd'\ninstructions = 'i'\ntools = []\n", "choose at least one tool"),
+    *((f"[agents.x]\ndescription = 'd'\ninstructions = 'i'\n{fields}\n", rf"^\.asink/agents\.toml: \[agents\.x\]: {re.escape(message)}$") for fields, message in [
+        ("can = 'edit'", 'can must be a list of words, such as ["edit", "shell"]'),
+        ("can = [1]", 'can must be a list of words, such as ["edit", "shell"]'),
+        ("can = ['write']", 'can has "write". The words are edit, shell and web, and reading is always allowed.'),
+        ("can = ['a\"b']", r'can has "a\"b". The words are edit, shell and web, and reading is always allowed.'),
+        ("readonly = true\ncan = []", "has both readonly and can. Use one: readonly = true, or can with the words it needs."),
+        ("readonly = false\ncan = []", "has both readonly and can. Use one: readonly = true, or can with the words it needs."),
+        ("can = []\nmcp = 'github'", 'mcp must be a list of MCP server names, such as ["github"]'),
+        ("can = []\nmcp = [1]", 'mcp must be a list of MCP server names, such as ["github"]'),
+        *((f"can = []\n{mcp}", "mcp has a server definition. asink doesn't set up MCP servers: add the server in each tool's own settings, then list its name here.")
+          for mcp in ("mcp = [{ command = 'npx' }]", "mcp = { github = { command = 'npx' } }", "[agents.x.mcp.github]\ncommand = 'npx'")),
+        *((f"can = []\nmcp = ['{name}']", f"\"{name}\" isn't an MCP server name asink can use. Names are letters, digits, hyphens and single underscores.")
+          for name in ("linear tools", "a__b", "_a", "a_", "*", "a, Bash", "")),
+        ("can = []\nmcp = [\"a\\nb\"]", r'"a\nb" isn' + "'t an MCP server name asink can use. Names are letters, digits, hyphens and single underscores."),
+        *((f"{fields}mcp = {mcp}", "mcp needs readonly or can. Without either, the agent already has every MCP server you've set up.")
+          for fields in ("", "readonly = false\n") for mcp in ("[]", "['github']")),
+        ("model = 'haiku'", 'model must be a table of tools and models, such as model = { claude-code = "haiku", codex = "gpt-6-luna" }'),
+        ("model = { claude = 'haiku' }", "model has unknown tool 'claude'. The tools are claude-code, codex, gemini-cli, grok-build, antigravity."),
+        *((f"model = {{ codex = {name} }}", "model for codex must be a model name on one line")
+          for name in ("1", "' '", '"a\\nb"', '"a\\u001bb"', '"a\\u2028b"')),
+        *((f"model = {{ antigravity = {name} }}", "model for antigravity must be inherit, flash or pro") for name in ("'gemini-3-pro'", "['pro']")),
+    ]),
+    ("[mcp.github]\ncommand = 'npx'\n", r"^\.asink/agents\.toml: unknown section 'mcp'\. asink doesn't set up MCP servers: "
+     r"add them in each tool's own settings, and list their names in an agent's mcp\.$"),
     ("[agent.x]\ndescription = 'd'\n", "unknown section 'agent'"),
     ("agents = 'x'\n", r"agents must be \[agents\.<name>\] sections"),
     ("[agents]\nx = 'd'\n", "must be a section"),
@@ -594,7 +810,7 @@ def test_json_nested_too_deeply_is_an_error_and_a_hook_still_replies(tmp_path, m
     with pytest.raises(ValueError, match=r"^\.claude/settings\.json (isn't valid JSON: nested too deeply to read|must hold a JSON object, between \{ and \}\.)$"):
         init(root, ["claude-code"])
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(DEEP.encode())))  # as Antigravity's input
-    write(root / ".asink/agents.toml", QA.replace("readonly", "readOnly"))
+    write(root / ".asink/agents.toml", TYPO)
     assert "injectSteps" in json.loads(run_hook(root, monkeypatch, capsys, "antigravity").out)
 
 
@@ -1003,10 +1219,10 @@ def test_hook_commands_work_in_every_shell(tmp_path):
 
 @pytest.mark.parametrize("break_it", [
     lambda root: write(root / ".gemini/settings.json", '{"theme": "dark",'),
-    lambda root: write(root / ".asink/agents.toml", QA.replace("readonly", "readOnly")),
+    lambda root: write(root / ".asink/agents.toml", TYPO),
     lambda root: write(root / ".claude/agents/demo-builder.md", (root / ".claude/agents/demo-builder.md").read_text() + "edited\n"),
     # With no agents.toml, which init then starts, so nothing was checked before.
-    lambda root: [(root / ".asink/agents.toml").unlink(), write(root / ".asink/agents.local.toml", QA.replace("readonly", "readOnly"))],
+    lambda root: [(root / ".asink/agents.toml").unlink(), write(root / ".asink/agents.local.toml", TYPO)],
     lambda root: [(root / ".asink/agents.toml").unlink(), write(root / ".claude/agents/demo-builder.md", (root / ".claude/agents/demo-builder.md").read_text() + "edited\n")],
 ], ids=["settings file", "agents.toml", "copy edited by hand", "agents.local.toml", "copy edited by hand, no agents.toml"])
 def test_a_failed_init_changes_nothing(tmp_path, break_it):
@@ -1598,7 +1814,7 @@ def test_global_paths_start_at_your_home(home, tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(make_project(tmp_path / "project"))
     assert cli.main(["init", "--global", "--tools", "claude-code"]) == 0
     assert "wrote ~/.claude/settings.json\n" in capsys.readouterr().out
-    write(home / ".asink/agents.toml", QA.replace("readonly", "readOnly"))
+    write(home / ".asink/agents.toml", TYPO)
     assert cli.main(["sync", "--global", "--hook", "SessionStart"]) == 0
     assert json.loads(capsys.readouterr().out)["systemMessage"].startswith("asink: ~/.asink/agents.toml: [agents.demo-qa]: unknown field 'readOnly'.")
     assert cli.main(["check", "--global"]) == 1
@@ -1921,7 +2137,7 @@ def test_a_program_named_asink_in_the_project_stops_sync_init_check_and_hooks(tm
 
 
 def test_check_names_every_program_named_asink_even_when_asinks_files_are_broken(tmp_path, monkeypatch, capsys):
-    root = make_project(tmp_path, QA.replace("readonly", "readOnly"))
+    root = make_project(tmp_path, TYPO)
     write(root / "asink.bat", "")
     write(root / ".asink/asink.exe", "")
     monkeypatch.chdir(root)
@@ -1996,7 +2212,7 @@ def test_a_hook_replies_even_to_a_bug_in_asink(tmp_path, monkeypatch, capsys):
 
 
 def test_hook_tells_the_ai_and_you_about_a_broken_file(tmp_path, monkeypatch, capsys):
-    root = make_project(tmp_path, QA.replace("readonly", "readOnly"))
+    root = make_project(tmp_path, TYPO)
     reply = json.loads(run_hook(root, monkeypatch, capsys, "SessionStart").out)
     problem = "unknown field 'readOnly'"
     assert problem in reply["systemMessage"]
@@ -2006,7 +2222,7 @@ def test_hook_tells_the_ai_and_you_about_a_broken_file(tmp_path, monkeypatch, ca
 
 @pytest.mark.parametrize("event", ["sessionStart", "postToolUse"])
 def test_grok_build_hooks_reply_for_both_its_forms(tmp_path, monkeypatch, capsys, event):
-    root = make_project(tmp_path, QA.replace("readonly", "readOnly"))
+    root = make_project(tmp_path, TYPO)
     reply = json.loads(run_hook(root, monkeypatch, capsys, event).out)
     problem = "unknown field 'readOnly'"
     assert problem in reply["additional_context"]  # for the Agents Window's AI
@@ -2014,7 +2230,7 @@ def test_grok_build_hooks_reply_for_both_its_forms(tmp_path, monkeypatch, capsys
 
 
 def test_antigravity_hooks_reply_in_its_format(tmp_path, monkeypatch, capsys):
-    root = make_project(tmp_path, QA.replace("readonly", "readOnly"))
+    root = make_project(tmp_path, TYPO)
     [step] = json.loads(run_hook(root, monkeypatch, capsys, "antigravity").out)["injectSteps"]
     assert "unknown field 'readOnly'" in step["systemMessage"]["systemMessage"]  # for the AI, which can fix it
 
@@ -2028,11 +2244,11 @@ def antigravity_gives(monkeypatch, encoding="utf-8", **fields):
 
 def test_antigravity_hooks_add_a_problem_to_the_edits_output(tmp_path, monkeypatch, capsys):
     # After an edit, Antigravity's AI reads only the tool's output, which a hook can replace.
-    root = make_project(tmp_path, QA.replace("readonly", "readOnly"))
+    root = make_project(tmp_path, TYPO)
     antigravity_gives(monkeypatch, hookEventName="PostToolUse", toolCall={"name": "edit_file"}, result="Edited .asink/agents.toml.")
     reply = json.loads(run_hook(root, monkeypatch, capsys, "antigravity").out)
     assert reply == {"overwriteResult": "Edited .asink/agents.toml.\n\nasink couldn't update the agent copies: "
-                                        ".asink/agents.toml: [agents.demo-qa]: unknown field 'readOnly'. The fields are description, readonly, tools, instructions."}
+                                        ".asink/agents.toml: [agents.demo-qa]: unknown field 'readOnly'. The fields are description, readonly, can, mcp, model, tools, instructions."}
     # An older Antigravity, which doesn't pass the output, keeps it: the next session reports the problem.
     antigravity_gives(monkeypatch, hookEventName="PostToolUse", toolCall={"name": "edit_file"})
     assert "injectSteps" in json.loads(run_hook(root, monkeypatch, capsys, "antigravity").out)
@@ -2043,7 +2259,7 @@ def test_antigravity_hooks_add_a_problem_to_the_edits_output(tmp_path, monkeypat
 
 def test_antigravity_gets_its_output_back_exactly_in_any_system_encoding(tmp_path, monkeypatch, capsys):
     # Python on Windows reads a pipe in the ANSI code page, such as cp1252, not the UTF-8 Antigravity sends.
-    root = make_project(tmp_path, QA.replace("readonly", "readOnly"))
+    root = make_project(tmp_path, TYPO)
     output = "Edited café.md ✓ 日本 — naïve"
     antigravity_gives(monkeypatch, "cp1252", hookEventName="PostToolUse", toolCall={"name": "edit_file"}, result=output)
     reply = run_hook(root, monkeypatch, capsys, "antigravity").out
@@ -2149,7 +2365,7 @@ def test_cli_version_check_and_sync(tmp_path, monkeypatch, capsys):
 
 
 def test_check_reports_every_broken_file_at_once(tmp_path, monkeypatch, capsys):
-    root = make_project(tmp_path, QA.replace("readonly", "readOnly"))
+    root = make_project(tmp_path, TYPO)
     write(root / ".asink/agents.local.toml", NOTES)
     (root / ".asink/config.toml").unlink()
     monkeypatch.chdir(root)
