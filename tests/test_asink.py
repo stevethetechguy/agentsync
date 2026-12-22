@@ -1204,6 +1204,14 @@ def test_init_starts_an_agents_toml_with_an_example(tmp_path):
     assert parse_one(uncommented[uncommented.index("[agents."):]).name == "reviewer"
 
 
+def test_the_examples_you_start_from_sync_to_every_tool(tmp_path):
+    starter = "\n".join(line.removeprefix("#").removeprefix(" ") for line in cli.STARTER.splitlines())
+    quick_start = (REPO_ROOT / "README.md").read_text(encoding="utf-8").split("## Quick start")[1].split("```toml\n")[1].split("```")[0]
+    for example in (starter[starter.index("[agents."):], quick_start):
+        assert len(sync(make_project(tmp_path, example))) == 6
+        shutil.rmtree(tmp_path)
+
+
 def test_init_keeps_an_existing_agents_toml(tmp_path):
     root = make_project(tmp_path, BUILDER)
     init(root)
@@ -2508,3 +2516,21 @@ def test_upgrade_says_what_to_run_when_it_cant(pypi, tmp_path, monkeypatch, caps
     monkeypatch.setattr(cli.subprocess, "run", lambda command: subprocess.CompletedProcess(command, 1))  # uv failed
     assert cli.main(["upgrade"]) == 1
     assert "Run it yourself: uv tool install --refresh-package asink-cli asink-cli@latest" in capsys.readouterr().err
+
+
+def test_the_readmes_table_of_limits_is_what_each_tool_takes(tmp_path):
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    header, _, *rows = readme.split("### What each tool can enforce")[1].split("\n\n|")[1].split("\n\n")[0].splitlines()
+    tools = [next(tool for tool, (shown_as, _, _) in cli.TOOLS.items() if shown_as == name.strip()) for name in header.split("|")[1:-1]]
+    assert sorted(tools) == sorted(cli.TOOLS) and rows
+    for row in rows:
+        limits, *cells = (cell.strip() for cell in row.strip("|").split("|"))
+        root = make_project(tmp_path, agent_with("\n".join(re.findall(r"`([^`]* = [^`]*)`", limits))))
+        for tool, cell in zip(tools, cells, strict=True):
+            set_tools(root, tool)
+            try:
+                cli.plan(root)
+                taken = "yes"
+            except ValueError:
+                taken = "no"
+            assert cell == taken, (tool, limits)
