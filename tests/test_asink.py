@@ -219,7 +219,7 @@ def test_grok_builds_copies_of_a_limited_agent_are_readonly(tmp_path):
      'Leave it out with tools = ["claude-code"], or drop can.'),
     ("can = ['web']\nmcp = ['github']", ["claude-code", "grok-build"],
      "Grok Build can't keep an agent to the MCP servers it names, so x can't have mcp = [\"github\"] there. "
-     'Leave it out with tools = ["claude-code"], or drop mcp. If you leave it out, Grok Build can still load x\'s Claude Code copy, without its limits.'),
+     'Leave it out with tools = ["claude-code"], or drop mcp. If you leave it out, Grok Build can still load x\'s Claude Code copy, without all its limits.'),
     ("can = []\nmcp = ['github']", ["gemini-cli", "grok-build"],
      "Grok Build can't keep an agent to the MCP servers it names, so x can't be held to can = [] with mcp = [\"github\"] there. "
      'Leave it out with tools = ["gemini-cli"], or drop can and mcp.'),

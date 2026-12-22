@@ -590,7 +590,7 @@ def _check_limits(agents: list[Agent], tools: list[str]) -> None:
         rest = [tool for tool in dict.fromkeys(agent.tools or tools) if not _unmet(tool, agent)]
         fix = f"Leave {'it' if len(unmet) == 1 else 'them'} out with tools = {json.dumps(rest)}, or {drop}." if rest else f"{drop.capitalize()}."
         if "grok-build" in unmet and "claude-code" in rest and "claude-code" in tools:  # it reads .claude/agents/ too
-            fix += f" If you leave it out, Grok Build can still load {agent.name}'s Claude Code copy, without its limits."
+            fix += f" If you leave it out, Grok Build can still load {agent.name}'s Claude Code copy, without all its limits."
         problems.append(f"{LOCAL_SOURCE if agent.local else SOURCE}: [agents.{agent.name}]: {reason}, so {agent.name} can't {limit} there. {fix}")
     if problems:
         raise ValueError(" ".join(problems))
