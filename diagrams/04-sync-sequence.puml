@@ -26,7 +26,7 @@ else the files hold
   group 0.16.0
     plan -> plan : limits check: can every tool the agent\ngoes to enforce its readonly, can and mcp?
     note right of plan
-      If not: one ValueError for the agent, naming each
+      If not: one ValueError, naming each such agent, each
       tool that can't, why, and a tools list without them.
       asink reads no tool's settings for this, so the
       answer is the same on every machine and in CI.
@@ -36,8 +36,8 @@ else the files hold
   render --> plan : copy text, fingerprinted
   plan -> files : read every copy folder
   plan -> guard : every write and removal
-  group 0.16.0, in review
-    plan -> files : does a link lead a tool to another tool's copy with limits,\nor two copies that differ to one file? Then a ValueError that names it
+  group 0.16.0
+    plan -> files : does a link lead a tool to another tool's copy with limits,\nor two copies that differ to one file, or is an old copy\nwith limits left where a tool reads it? Then a ValueError that names it
   end
   alt a symlink takes a change out of the project or into .git
     guard --> plan : ValueError
