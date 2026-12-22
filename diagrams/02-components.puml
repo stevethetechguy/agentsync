@@ -73,7 +73,7 @@ runner ..> resolver : run[0]
 fingerprint ..> guard : .asink/hooks/
 
 note bottom of limits
-  Green: 0.15.1, merged, not released yet (-I: in review, #39).
+  Green: 0.15.1, not released yet (-I comes with #39).
   Grey: 0.16.0, built, in review (#35).
   Blue: hooks, approved 2026-12-21, not built.
   The Hook installer's settings code moves
