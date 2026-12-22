@@ -141,14 +141,15 @@ FLAT_HOOK_FILE = ".cursor/hooks.json"
 # In a project, each hook runs "asink sync --hook <event>": plain words, so it runs the same in sh, bash,
 # cmd and PowerShell. In your home folder, it runs asink's Python by its full path (_hook_command).
 HOOK_COMMAND = "asink sync"
-# The shells that may run each settings file's hooks on Windows. Codex and Antigravity use cmd.exe, and hand
-# it the command as it is. Gemini CLI and Grok Build's Agents Window use PowerShell, and Claude Code uses Git
-# Bash, or PowerShell without it. Neither looks in the current folder, as cmd.exe does. Grok Build's Terminal
-# UI, "grok" here, reads ~/.claude/settings.json and .cursor/hooks.json as well as its own (_hook_shells).
+# The shells that may run each settings file's hooks on Windows. Codex uses PowerShell, or cmd.exe without it,
+# and Antigravity uses cmd.exe. Both hand cmd.exe the command as it is. Gemini CLI and Grok Build's Agents
+# Window use PowerShell, and Claude Code uses Git Bash, or PowerShell without it. Neither looks in the current
+# folder, as cmd.exe does. Grok Build's Terminal UI, "grok" here, reads ~/.claude/settings.json and
+# .cursor/hooks.json as well as its own (_hook_shells).
 # On macOS and Linux, every tool runs hooks through sh, or a shell like it.
 HOOK_SHELLS = {
     ".claude/settings.json": ("git-bash", "powershell", "grok"),
-    ".codex/hooks.json": ("cmd",),
+    ".codex/hooks.json": ("powershell", "cmd"),
     ".gemini/settings.json": ("powershell",),
     ".grok/hooks/asink.json": ("grok",),
     ".cursor/hooks.json": ("powershell", "grok"),
@@ -585,8 +586,8 @@ def _copy_folders(root: Path) -> tuple[str, ...]:
 
 def _no_stand_ins(root: Path) -> None:
     """An error if the project's folder, its .asink/ or its .agents/ holds a program named asink, such
-    as asink.cmd, which a cloned repo could leave there. On Windows, cmd.exe, which Codex and Antigravity
-    run hooks through, runs one in the current folder before the asink on your PATH. Its name counts in
+    as asink.cmd, which a cloned repo could leave there. On Windows, cmd.exe, which Antigravity runs hooks
+    through, and Codex may, runs one in the current folder before the asink on your PATH. Its name counts in
     any case, as Windows' does. This finds one, as in CI, but can't stop cmd.exe running it first."""
     if is_home(root):
         return
@@ -599,7 +600,7 @@ def _no_stand_ins(root: Path) -> None:
     if found:
         one = len(found) == 1
         raise ValueError(
-            f"{', '.join(map(_named, found))} {'is' if one else 'are'} in the project. On Windows, cmd.exe, which Codex and Antigravity run hooks through, "
+            f"{', '.join(map(_named, found))} {'is' if one else 'are'} in the project. On Windows, cmd.exe, which Antigravity runs hooks through, and Codex may, "
             f"runs a program named asink from the current folder before the asink on your PATH, so {'it' if one else 'they'} could run in asink's place. "
             f"Rename or delete {'it' if one else 'them'}, then run {_command(root, 'sync')}."
         )
@@ -782,18 +783,19 @@ def _hook_files(root: Path, tools: list[str]) -> dict[str, tuple[str | None, lis
         taken: list[tuple[str, str]] = []  # asink's commands in the file, and the event of each
         if setting == GROUPED_HOOK_FILE:  # asink's hooks are a group of their own, with no "hooks" list around an event's
             group = settings.pop(HOOK_GROUP, None)
-            for entries in group.values() if isinstance(group, dict) else []:
-                for entry in entries if isinstance(entries, list) else []:
-                    _without_asink(entry, "antigravity", taken)
+            group = group if isinstance(group, dict) else {}
+            for entries in group.values():
+                taken += [(hook["command"], "antigravity") for _, hook in _asinks_hooks(entries, "antigravity")]
             if setting in hooked:  # "--hook antigravity", for a reply in Antigravity's format
+                ours = lambda matcher: {"matcher": matcher, "hooks": [command("antigravity")]} if matcher else command("antigravity")
                 settings[HOOK_GROUP] = {
-                    event: [{"matcher": matcher, "hooks": [command("antigravity")]}] if matcher else [command("antigravity")]
-                    for event, matcher in events.items()
+                    event: _updated(group.get(event), "antigravity", ours(matcher)) or [ours(matcher)] for event, matcher in events.items()
                 }
         else:
             hooks = settings.setdefault("hooks", {})
             if not isinstance(hooks, dict) or not all(isinstance(entries, list) for entries in hooks.values()):
                 raise ValueError(f'{rel}: "hooks" must be an object with a list of hooks for each event, such as {{"Stop": [...]}}.')
+            was = dict(hooks)  # each event's hooks before init
             for event in list(hooks):  # take out asink's hooks first, so running it again adds nothing
                 hooks[event] = [kept for entry in hooks[event] if (kept := _without_asink(entry, event, taken))]
                 if not hooks[event]:
@@ -802,11 +804,7 @@ def _hook_files(root: Path, tools: list[str]) -> dict[str, tuple[str | None, lis
                 for event, matcher in events.items():
                     entry = command(event) if setting == FLAT_HOOK_FILE else {"hooks": [command(event)]}
                     ours = {"matcher": matcher, **entry} if matcher else entry
-                    was = before.get("hooks", {}).get(event, [])  # the event's hooks before init
-                    if was.count(ours) == 1 and [kept for kept in was if kept != ours] == hooks.get(event, []):
-                        hooks[event] = was  # asink's hook is there already, and stays where it is
-                    else:
-                        hooks.setdefault(event, []).append(ours)
+                    hooks[event] = _updated(was.get(event), event, ours) or [*hooks.get(event, []), ours]
                 if setting == FLAT_HOOK_FILE:
                     settings = {"version": 1, **settings}
             if not hooks and before.get("hooks") != {}:  # an empty one of yours stays
@@ -833,13 +831,10 @@ def _hook_rewrites(root: Path) -> dict[str, tuple[str, list[str]]]:
         events = settings.get(HOOK_GROUP if grouped else "hooks")
         for name, entries in events.items() if isinstance(events, dict) else []:
             event = "antigravity" if grouped else name
-            for entry in entries if isinstance(entries, list) else []:
-                hooks = entry.get("hooks", [entry]) if isinstance(entry, dict) else []  # the Agents Window's has no "hooks" list
-                for hook in hooks if isinstance(hooks, list) else []:
-                    command = hook.get("command") if isinstance(hook, dict) else None
-                    if _ours(command, event) and command != (now := _hook_command(root, setting, event)):
-                        stale.append(command)
-                        hook["command"] = now
+            for _, hook in _asinks_hooks(entries, event):
+                if hook["command"] != (now := _hook_command(root, setting, event)):
+                    stale.append(hook["command"])
+                    hook["command"] = now
         if stale:
             rewrites[rel] = _settings_text(settings, raw), stale
     return rewrites
@@ -916,11 +911,35 @@ def _without_asink(entry: object, event: str, taken: list[tuple[str, str]]) -> o
     return {**entry, "hooks": kept} if kept and "hooks" in entry else None
 
 
+def _asinks_hooks(entries: object, event: str) -> list[tuple[dict, dict]]:
+    """asink's hooks for the event among its entries in a settings file, each with the entry it's in."""
+    found = []
+    for entry in entries if isinstance(entries, list) else []:
+        hooks = entry.get("hooks", [entry]) if isinstance(entry, dict) else []  # the Agents Window's has no "hooks" list
+        found += [(entry, hook) for hook in (hooks if isinstance(hooks, list) else []) if isinstance(hook, dict) and _ours(hook.get("command"), event)]
+    return found
+
+
+def _updated(entries: object, event: str, ours: dict) -> list | None:
+    """The event's entries, with asink's hook where it is, now running the command in ours, the entry asink
+    adds, and any field you added to it, such as a timeout, kept. None if it isn't there once, for the same
+    tool calls, for init to add it."""
+    found = _asinks_hooks(entries, event)
+    if len(found) != 1:
+        return None
+    [(entry, hook)], [command] = found, ours.get("hooks", [ours])
+    if entry.get("matcher") != ours.get("matcher") or ("hooks" in entry) != ("hooks" in ours) or hook.get("type") != command["type"]:
+        return None
+    hook["command"] = command["command"]
+    return entries
+
+
 def _ours(command: object, event: str) -> bool:
     """Whether a hook's command is one asink adds for the event: in a project, asink sync by name, and in
     your home folder, a Python by its full path, quoted for a shell or not, which may be one asink has
     since moved from, or asink by name, as before 0.15.1. Not a list, which a command may be too."""
-    python = r"""(?:'[^']*'|"[^"]*"|[^\s'"])+ -E -P -m """  # a word, in or out of quotes
+    word = r"""(?:'[^']*'|"[^"]*"|[^\s'";&|])+"""  # in or out of quotes, and only one command
+    python = rf"(?:{word} /d /c )?{word} -E -P -m "  # on Windows, Codex's may start with cmd.exe (_shell_word)
     found = isinstance(command, str) and re.fullmatch(rf"{HOOK_COMMAND} --hook {re.escape(event)}|(?:{python})?{HOOK_COMMAND} --global --hook {re.escape(event)}", command)
     return bool(found)
 
@@ -938,8 +957,8 @@ def _hook_command(root: Path, setting: str, event: str) -> str:
     if python is None:  # PowerShell and Git Bash, which read it differently in quotes, never look in the current folder
         return f"{HOOK_COMMAND} --global --hook {event}"
     # Neither flag stops PYTHONEXECUTABLE, or on macOS __PYVENV_LAUNCHER__, from pointing Python at another
-    # virtualenv's asink. They'd come from the tool's own environment, which no project sets, so it's trusted,
-    # as its PATH is: whoever sets it could set DYLD_INSERT_LIBRARIES or LD_PRELOAD as well.
+    # virtualenv's asink. A project can set those for a tool, as with env in Claude Code's settings, but that's for
+    # the tool's own trust step to stop: such a project could set DYLD_INSERT_LIBRARIES or LD_PRELOAD, or add a hook.
     return f"{python} -E -P -m asink sync --global --hook {event}"
 
 
@@ -951,13 +970,14 @@ def _python() -> str:
 
 def _check_python() -> None:
     """An error, before init --global changes any file, or sync --global any hook, if your global hooks
-    can't count on the Python asink runs on: one in uv's cache, as uvx runs asink, which uv deletes
-    when it cleans the cache, or one inside the project you're in, such as its .venv, which would run
+    can't count on the Python asink runs on: one in uv's cache, as uvx and uv run --with run asink, which
+    uv deletes when the command ends or it cleans the cache, or one inside the project you're in, such as its .venv, which would run
     that project's code in every project, or one that doesn't run this asink when the hooks run it."""
     python, prefix = _python(), Path(sys.prefix).resolve()
     install = f"Install asink with uv tool install asink-cli or pipx install asink-cli, then run {_command(Path.home(), 'init')}"
-    if prefix.parent.name == "archive-v0":
-        raise ValueError(f"asink is running from uv's cache, as uvx runs it, and uv deletes it when it cleans the cache, so your global hooks would stop working. {install}.")
+    # uv's cache has a CACHEDIR.TAG, and folders such as archive-v0 and builds-v0 in it. A virtualenv uv makes has the tag too.
+    if any(re.fullmatch(r"[a-z]+-v\d+", folder.name) and (folder.parent / "CACHEDIR.TAG").is_file() for folder in prefix.parents):
+        raise ValueError(f"asink is running from uv's cache, as uvx and uv run --with run it, and uv deletes it when it cleans the cache or sooner, so your global hooks would stop working. {install}.")
     project = find_root(Path.cwd())
     if not is_home(project) and _is_project(project) and prefix.is_relative_to(project):
         raise ValueError(
@@ -980,17 +1000,28 @@ def _check_python() -> None:
 
 
 def _shell_word(path: str, setting: str, windows: bool = os.name == "nt") -> str | None:
-    """path, as one word of a command in every shell that may run the setting's hooks, or None for asink
+    """path, as a command starts with it in every shell that may run the setting's hooks, or None for asink
     by name, where only shells that never look in the current folder run them, and no quoting reads the
     same in each. On Windows, Git Bash takes \\ for an escape, and PowerShell runs a name in quotes only
-    after &, which cmd.exe and Git Bash read as something else. An error if cmd.exe may run them and the
-    path needs quotes it can't be given."""
+    after &, which cmd.exe and Git Bash read as something else. An error if cmd.exe may run them and there's
+    no way to give it the path."""
     if not windows:
         return shlex.quote(path)
     shells, plain = _hook_shells(setting), re.fullmatch(r"[\w\\/.:-]+", path)
-    if shells == {"cmd"}:
+    if "cmd" in shells:
         path = path.replace("/", "\\")
-        return path if plain else f'"{path}"'  # in quotes, cmd.exe reads only %NAME% as other than itself
+        if plain:
+            return path
+        if "powershell" not in shells:
+            return f'"{path}"'  # in quotes, cmd.exe reads only %NAME% as other than itself
+        # PowerShell and cmd.exe both run cmd.exe by its own full path, which needs no quotes, and hand it the path in
+        # quotes. It keeps those only around a path with no symbols (cmd /?). /d skips the commands AutoRun sets.
+        if not re.fullmatch(r"[\w\\.:' -]+", path):
+            raise ValueError(
+                f"on Windows, Codex runs the hooks in {setting} through PowerShell or cmd.exe, and there's no way to write a path such as "
+                f"{_named(_from_home(Path(path)))} that both run. Install asink where its path has no symbols, then run {_command(Path.home(), 'init')}."
+            )
+        return rf'{os.environ.get("SystemRoot", r"C:\Windows")}\System32\cmd.exe /d /c "{path}"'
     if "cmd-escaped" not in shells:
         return path.replace("\\", "/") if plain else None
     if not plain:
@@ -999,9 +1030,8 @@ def _shell_word(path: str, setting: str, windows: bool = os.name == "nt") -> str
             f"as {_named(_from_home(Path(path)))} does, since Grok Build escapes them, and which would look for asink in the project's folder first. "
             f"Install asink where its path has no spaces or symbols, or set GROK_SHELL to powershell, then run {_command(Path.home(), 'init')}."
         )
-    # cmd.exe and PowerShell run a path with backslashes, and one with /, which is what Git Bash needs where
-    # Claude Code runs the hook too.
-    return path.replace("\\", "/") if "git-bash" in shells else path.replace("/", "\\")
+    # With /, as without GROK_SHELL=cmd, so hooks stay up to date where only init, or only the session, has it.
+    return path.replace("\\", "/")
 
 
 def _hook_shells(setting: str) -> set[str]:

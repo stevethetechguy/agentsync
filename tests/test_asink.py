@@ -1166,6 +1166,21 @@ def test_init_takes_out_only_the_hooks_it_adds(tmp_path):
     assert json.loads((root / ".claude/settings.json").read_text()) == yours
 
 
+@pytest.mark.parametrize("command, asinks", [
+    ("/x/python -E -P -m asink sync --global --hook SessionStart", True),
+    (r"C:\Users\José\python.exe -E -P -m asink sync --global --hook SessionStart", True),
+    (r'C:\Windows\System32\cmd.exe /d /c "C:\Users\Sam Lee\python.exe" -E -P -m asink sync --global --hook SessionStart', True),
+    (r'"C:\Users\Tom & Co\python.exe" -E -P -m asink sync --global --hook SessionStart', True),
+    ("'/home/o'\"'\"'brien; x/python' -E -P -m asink sync --global --hook SessionStart", True),
+    ("cd&&/x/python -E -P -m asink sync --global --hook SessionStart", False),
+    ("say;/x/python -E -P -m asink sync --global --hook SessionStart", False),
+    ("say|/x/python -E -P -m asink sync --global --hook SessionStart", False),
+    ("say&/x/python -E -P -m asink sync --global --hook SessionStart", False),
+])
+def test_only_one_program_by_its_path_is_asinks_command(command, asinks):
+    assert cli._ours(command, "SessionStart") == asinks
+
+
 @pytest.mark.parametrize("setting", [".claude/settings.json", ".cursor/hooks.json"])
 def test_running_init_again_keeps_your_hook_after_asinks(tmp_path, setting):
     root = make_project(tmp_path, BUILDER)
@@ -1331,7 +1346,7 @@ def test_global_agents_go_to_the_tool_folders_in_your_home(home, tmp_path, monke
 
 
 def test_global_hooks_sync_your_home_from_any_project_with_asinks_python(home):
-    # By its full path, not asink by name, which cmd.exe, as Codex and Antigravity run hooks on Windows,
+    # By its full path, not asink by name, which cmd.exe, as Antigravity runs hooks on Windows, and Codex may,
     # looks for in the project's folder first. -E -P, so it reads no PYTHONPATH and no module from there.
     init(home, list(cli.TOOLS))
     commands = hook_commands(home)
@@ -1352,11 +1367,14 @@ def test_global_hooks_sync_your_home_from_any_project_with_asinks_python(home):
     ("/home/o'brien/.local/bin/python", ".gemini/settings.json", False, """'/home/o'"'"'brien/.local/bin/python'"""),
     ("/home/josé/.local/bin/python", ".agents/hooks.json", False, "'/home/josé/.local/bin/python'"),
     ("/home/sam/$HOME `id` *.py", ".cursor/hooks.json", False, "'/home/sam/$HOME `id` *.py'"),
-    # Windows: Codex and Antigravity use cmd.exe, so \, Windows' own, and quotes where needed
+    # Windows: Codex uses PowerShell or cmd.exe, which both run a plain path with \. Neither quoting works in both, so
+    # a path that needs it goes through cmd.exe by its own full path, which has no need of quotes. Antigravity uses cmd.exe.
     (r"C:\Users\sam\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe", ".codex/hooks.json", True, r"C:\Users\sam\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe"),
     ("C:/Users/sam/python.exe", ".agents/hooks.json", True, r"C:\Users\sam\python.exe"),
     (r"C:\Users\José\python.exe", ".codex/hooks.json", True, r"C:\Users\José\python.exe"),
-    (r"C:\Users\Sam Lee\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe", ".codex/hooks.json", True, r'"C:\Users\Sam Lee\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe"'),
+    (r"C:\Users\Sam Lee\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe", ".codex/hooks.json", True, r'C:\Windows\System32\cmd.exe /d /c "C:\Users\Sam Lee\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe"'),
+    (r"C:\Users\Sam O'Brien José\python.exe", ".codex/hooks.json", True, r'''C:\Windows\System32\cmd.exe /d /c "C:\Users\Sam O'Brien José\python.exe"'''),
+    (r"C:\Users\Sam Lee\python.exe", ".agents/hooks.json", True, r'"C:\Users\Sam Lee\python.exe"'),
     (r"C:\Users\O'Brien & Co\Program Files (x86)\python.exe", ".agents/hooks.json", True, '"' + r"C:\Users\O'Brien & Co\Program Files (x86)\python.exe" + '"'),
     # Windows: the others use PowerShell or Git Bash, which both read a plain path with / alike, but nothing quoted
     (r"C:\Users\sam\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe", ".claude/settings.json", True, "C:/Users/sam/AppData/Roaming/uv/tools/asink-cli/Scripts/python.exe"),
@@ -1366,25 +1384,26 @@ def test_global_hooks_sync_your_home_from_any_project_with_asinks_python(home):
 ])
 def test_asinks_python_is_one_word_in_the_shell_each_tool_runs_hooks_through(monkeypatch, path, setting, windows, word):
     monkeypatch.delenv("GROK_SHELL", raising=False)  # see the next tests
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
     assert cli._shell_word(path, setting, windows) == word
     if not windows:
         assert shlex.split(word) == [path]  # as sh reads it
 
 
 @pytest.mark.parametrize("path, setting, word", [
-    # Grok Build's Terminal UI runs .grok/ and .cursor/hooks.json through cmd.exe, which the Agents Window
-    # runs through PowerShell, so the path with \, which both run
-    (r"C:\Users\sam\uv\Scripts\python.exe", ".grok/hooks/asink.json", r"C:\Users\sam\uv\Scripts\python.exe"),
-    ("C:/Users/José/uv/Scripts/python.exe", ".cursor/hooks.json", r"C:\Users\José\uv\Scripts\python.exe"),
-    # and ~/.claude/settings.json, which Claude Code runs through Git Bash, so the path with /, which cmd.exe runs too
+    # Grok Build's Terminal UI runs these through cmd.exe, which runs a full path with / too, as Git Bash needs, so
+    # they're the same with GROK_SHELL and without
+    (r"C:\Users\sam\uv\Scripts\python.exe", ".grok/hooks/asink.json", "C:/Users/sam/uv/Scripts/python.exe"),
+    ("C:/Users/José/uv/Scripts/python.exe", ".cursor/hooks.json", "C:/Users/José/uv/Scripts/python.exe"),
     (r"C:\Users\sam\uv\Scripts\python.exe", ".claude/settings.json", "C:/Users/sam/uv/Scripts/python.exe"),
     # but not the others
-    (r"C:\Users\Sam Lee\python.exe", ".codex/hooks.json", r'"C:\Users\Sam Lee\python.exe"'),
+    (r"C:\Users\Sam Lee\python.exe", ".codex/hooks.json", r'C:\Windows\System32\cmd.exe /d /c "C:\Users\Sam Lee\python.exe"'),
     (r"C:\Users\Sam Lee\python.exe", ".gemini/settings.json", None),
 ])
 @pytest.mark.parametrize("grok_shell", ["cmd", " CMD.exe "])
 def test_with_grok_shell_cmd_grok_builds_hooks_name_a_path_cmd_runs(monkeypatch, path, setting, word, grok_shell):
     monkeypatch.setenv("GROK_SHELL", grok_shell)  # which Grok Build reads trimmed, in any case
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
     assert cli._shell_word(path, setting, windows=True) == word
 
 
@@ -1407,6 +1426,28 @@ def test_with_grok_shell_cmd_a_path_that_needs_quotes_stops_init_global(home, mo
     assert list(home.iterdir()) == []
 
 
+@pytest.mark.parametrize("path", [r"C:\Users\Tom & Co\python.exe", r"C:\Program Files (x86)\python.exe", r"C:\Users\$sam\python.exe", r"C:\Users\100% Sam\python.exe"])
+def test_a_path_no_quoting_gives_codexs_shells_alike_stops_asink_with_nothing_half_written(home, monkeypatch, capsys, path):
+    # PowerShell expands $ in quotes, and cmd.exe %, and it drops the quotes around a path with & or (. Never asink by name instead.
+    old = old_global_hooks(home, monkeypatch)
+    monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
+    monkeypatch.setattr(cli, "_python", lambda: path)
+    monkeypatch.setattr(cli, "_check_python", lambda: None)  # which would run that Python
+    message = (
+        "on Windows, Codex runs the hooks in .codex/hooks.json through PowerShell or cmd.exe, and there's no way to write a path such as "
+        f"{cli._named(cli._from_home(Path(path)))} that both run. Install asink where its path has no symbols, then run asink init --global."
+    )
+    capsys.readouterr()
+    for command in (["init", "--global"], ["sync", "--global"]):
+        assert cli.main(command) == 1
+        assert capsys.readouterr() == ("", f"asink: {cli.shown(message, home)}\n")
+    assert cli.main(["check", "--global"]) == 1
+    assert capsys.readouterr().out.splitlines()[-1] == f"error  {cli.shown(message, home)}"
+    assert {rel: (home / rel).read_text() for rel in old} == old  # no tool's hooks, not only Codex's
+    init(home, ["antigravity"])  # the others don't need Codex's
+    assert cli.main(["check", "--global"]) == 0
+
+
 @pytest.mark.parametrize("grok_shell", ["", "cmd"])
 @pytest.mark.parametrize("python", [r"C:\Users\sam\python.exe", r"C:\Users\Sam Lee\python.exe", r"C:\Users\O'Brien & Co\python.exe", "C:/Users/José/python.exe"])
 def test_on_windows_no_global_hook_cmd_may_run_names_asink(home, monkeypatch, grok_shell, python):
@@ -1424,16 +1465,17 @@ def test_on_windows_no_global_hook_cmd_may_run_names_asink(home, monkeypatch, gr
                 assert not command.startswith(cli.HOOK_COMMAND), (setting, command)
 
 
-def test_on_windows_a_path_with_a_space_is_quoted_for_cmd_and_asink_is_named_for_the_others(home, monkeypatch):
+def test_on_windows_a_path_with_a_space_is_quoted_where_cmd_may_run_it_and_asink_is_named_for_the_others(home, monkeypatch):
     # PowerShell runs a name in quotes only after &, which cmd.exe and Git Bash read as something else. It and
     # Git Bash never look in the current folder, so those tools run asink by name, as before.
     monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
     monkeypatch.setattr(cli, "_python", lambda: r"C:\Users\Sam Lee\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe")
     monkeypatch.setattr(cli, "_check_python", lambda: None)  # which would run that Python
     init(home, list(cli.TOOLS))
     commands = hook_commands(home)
     python = r'"C:\Users\Sam Lee\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe"'
-    assert commands[".codex/hooks.json SessionStart"] == [f"{python} -E -P -m asink sync --global --hook SessionStart"]
+    assert commands[".codex/hooks.json SessionStart"] == [rf"C:\Windows\System32\cmd.exe /d /c {python} -E -P -m asink sync --global --hook SessionStart"]
     assert commands[".gemini/config/hooks.json SessionStart"] == [f"{python} -E -P -m asink sync --global --hook antigravity"]
     for key in (".claude/settings.json SessionStart", ".gemini/settings.json SessionStart", ".grok/hooks/asink.json sessionStart", ".cursor/hooks.json sessionStart"):
         assert commands[key] == [f"asink sync --global --hook {key.split()[1]}"]
@@ -1528,6 +1570,20 @@ def test_a_global_hook_tells_you_not_the_ai_when_asinks_global_hooks_are_out_of_
     assert capsys.readouterr() == ("", "")
 
 
+@pytest.mark.parametrize("at_init, in_session", [("", "cmd"), ("cmd", "")])
+def test_grok_shell_set_only_in_the_session_or_only_for_init_doesnt_make_global_hooks_out_of_date(home, monkeypatch, capsys, at_init, in_session):
+    monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
+    monkeypatch.setattr(cli, "_python", lambda: r"C:\Users\sam\python.exe")
+    monkeypatch.setattr(cli, "_check_python", lambda: None)  # which would run that Python
+    monkeypatch.setenv("GROK_SHELL", at_init)
+    init(home, list(cli.TOOLS))
+    monkeypatch.setenv("GROK_SHELL", in_session)
+    capsys.readouterr()
+    assert cli.main(["sync", "--global", "--hook", "sessionStart"]) == 0
+    assert capsys.readouterr() == ("", "")
+    assert cli.main(["check", "--global"]) == 0
+
+
 def test_a_global_hook_says_nothing_when_asinks_global_hooks_are_up_to_date(home, tmp_path, monkeypatch, capsys):
     write(home / ".asink/agents.toml", BUILDER)
     init(home, list(cli.TOOLS))
@@ -1560,6 +1616,7 @@ def test_sync_global_by_hand_rewrites_asinks_global_hooks_where_they_are(home, m
 def test_sync_global_by_hand_leaves_asinks_global_hooks_if_its_python_wont_do(home, tmp_path, monkeypatch, capsys):
     old = old_global_hooks(home, monkeypatch)
     (home / ".claude/agents/demo-builder.md").unlink()
+    write(tmp_path / ".cache/uv/CACHEDIR.TAG", "")
     monkeypatch.setattr(cli.sys, "prefix", str(tmp_path / ".cache/uv/archive-v0/x1Yz"))  # as uvx runs asink
     capsys.readouterr()
     assert cli.main(["sync", "--global"]) == 1
@@ -1567,12 +1624,44 @@ def test_sync_global_by_hand_leaves_asinks_global_hooks_if_its_python_wont_do(ho
     assert out == "wrote ~/.claude/agents/demo-builder.md\n"  # the copies are synced all the same
     files = ", ".join(f"~/{rel}" for rel in old)
     assert err == (
-        f"asink: didn't update asink's hooks in {files}: asink is running from uv's cache, as uvx runs it, and uv deletes it when it "
-        f"cleans the cache, so your global hooks would stop working. {INSTALL}.\n"
+        f"asink: didn't update asink's hooks in {files}: asink is running from uv's cache, as uvx and uv run --with run it, and uv deletes it when it "
+        f"cleans the cache or sooner, so your global hooks would stop working. {INSTALL}.\n"
     )
     assert {rel: (home / rel).read_text() for rel in old} == old
     assert cli.sync(home) == []  # as watch syncs, which never rewrites them either
     assert {rel: (home / rel).read_text() for rel in old} == old
+
+
+def test_fields_you_add_to_asinks_global_hooks_are_yours(home, monkeypatch, capsys):
+    # asink owns a hook's command and the tool calls it matches. A timeout, or a hook of yours beside it, is yours.
+    old_global_hooks(home, monkeypatch, "/opt/old/bin/python -E -P -m ")
+
+    expected = {}
+    for setting in cli.HOOK_FILES:
+        rel = cli._at(home, setting)
+        settings = json.loads((home / rel).read_text())
+        for entries in settings[cli.HOOK_GROUP if setting == cli.GROUPED_HOOK_FILE else "hooks"].values():
+            for hook in entries[0].get("hooks", entries):
+                hook["timeout"] = 5
+            if "hooks" in entries[0]:
+                entries[0]["hooks"].append({"type": "command", "command": "say synced"})
+            entries.append({"hooks": [{"type": "command", "command": "say done"}]})
+        write(home / rel, json.dumps(settings, indent=2))
+        python = cli._shell_word(cli._python(), setting)
+        now = json.dumps(f"{python} -E -P -m " if python else "", ensure_ascii=False)[1:-1]
+        expected[rel] = json.loads(json.dumps(settings).replace("/opt/old/bin/python -E -P -m ", now))
+    init(home, list(cli.TOOLS))  # names this asink's Python, where the hooks are
+    assert {rel: json.loads((home / rel).read_text(encoding="utf-8")) for rel in expected} == expected
+    capsys.readouterr()
+    assert cli.main(["check", "--global"]) == 0
+    assert init(home, list(cli.TOOLS)) == []
+
+    settings = expected[".claude/settings.json"]
+    settings["hooks"]["PostToolUse"][0]["matcher"] = "Write"  # but the tool calls it matches are asink's
+    write(home / ".claude/settings.json", json.dumps(settings, indent=2))
+    assert cli.main(["check", "--global"]) == 1
+    assert init(home, list(cli.TOOLS)) == ["updated .claude/settings.json"]
+    assert cli.main(["check", "--global"]) == 0
 
 
 def test_check_global_names_settings_files_without_the_hooks_for_your_tools(home, capsys):
@@ -1606,19 +1695,21 @@ def test_init_global_names_asinks_python_with_no_dot_dot(home, monkeypatch):
 INSTALL = "Install asink with uv tool install asink-cli or pipx install asink-cli, then run asink init --global"
 
 
-@pytest.mark.parametrize("where", ["uv's cache", "the project's .venv"])
+@pytest.mark.parametrize("where", ["archive-v0/x1Yz", "builds-v0/.tmpgQ38hg", "environments-v2/s-9b5fbedf3cc6968a", "the project's .venv"])
 def test_init_global_refuses_a_python_your_hooks_cant_count_on(home, tmp_path, monkeypatch, where):
     project = make_project(tmp_path / "project")
     (project / ".git").mkdir()
     monkeypatch.chdir(project / ".asink")  # a subfolder of the project
-    prefix = tmp_path / ".cache/uv/archive-v0/x1Yz" if where == "uv's cache" else project / ".venv"
+    cached = where != "the project's .venv"  # as uvx, uv run --with and uv run <script> run asink
+    prefix = tmp_path / ".cache/uv" / where if cached else project / ".venv"
+    write(tmp_path / ".cache/uv/CACHEDIR.TAG", "")
     monkeypatch.setattr(cli.sys, "prefix", str(prefix))
     with pytest.raises(ValueError) as raised:
         init(home, ["codex"])
     assert list(home.iterdir()) == []  # before it changes any file
-    if where == "uv's cache":
+    if cached:
         assert str(raised.value) == (
-            "asink is running from uv's cache, as uvx runs it, and uv deletes it when it cleans the cache, so your global hooks would stop "
+            "asink is running from uv's cache, as uvx and uv run --with run it, and uv deletes it when it cleans the cache or sooner, so your global hooks would stop "
             f"working. {INSTALL}."
         )
     else:
@@ -1628,6 +1719,14 @@ def test_init_global_refuses_a_python_your_hooks_cant_count_on(home, tmp_path, m
         )
         monkeypatch.chdir(tmp_path)  # outside the project, it's a Python like any other
         assert "wrote .asink/config.toml" in init(home, ["codex"])
+
+
+@pytest.mark.parametrize("where", ["tools-v2/asink", "uv/tools/asink-cli"])
+def test_init_global_takes_a_python_outside_uvs_cache(home, tmp_path, monkeypatch, where):
+    # uv marks its cache with CACHEDIR.TAG, but every virtualenv it makes too.
+    write(tmp_path / where / "CACHEDIR.TAG", "")
+    monkeypatch.setattr(cli.sys, "prefix", str(tmp_path / where))
+    assert "wrote .asink/config.toml" in init(home, ["codex"])
 
 
 def test_init_global_refuses_a_python_that_doesnt_run_this_asink(home, tmp_path, monkeypatch):
@@ -1684,7 +1783,7 @@ def assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run, 
             copy.unlink(missing_ok=True)
             result = run(command, shell)
             assert (result.returncode, result.stdout) == (0, ""), (shell, command, result.stderr)
-            assert result.stderr == "" or shell == "powershell", (shell, command)  # which may write its progress there
+            assert result.stderr == "" or shell in ("powershell", "pwsh"), (shell, command)  # which may write its progress there
             assert copy.exists() and not planted.exists(), (shell, command)
 
 
@@ -1706,9 +1805,9 @@ def test_global_hooks_in_sh_run_asink_never_a_program_named_asink_in_the_project
 @pytest.mark.skipif(os.name != "nt", reason="cmd.exe, PowerShell and Git Bash are Windows'")
 @pytest.mark.parametrize("grok_shell", ["", "cmd"])
 def test_global_hooks_on_windows_run_asink_never_the_projects_asink_cmd(home, tmp_path, monkeypatch, interpreter, grok_shell):
-    # Codex and Antigravity run hooks through cmd.exe, as Grok Build's Terminal UI does with GROK_SHELL=cmd, and
-    # cmd.exe looks for asink in the folder it's in, the project's, before PATH. Codex runs your global hooks there
-    # before you trust the project. The others run them through PowerShell or Git Bash, which don't look there.
+    # Antigravity runs hooks through cmd.exe, as Grok Build's Terminal UI does with GROK_SHELL=cmd, and Codex does without
+    # PowerShell. cmd.exe looks for asink in the folder it's in, the project's, before PATH. Codex runs your global hooks
+    # there before you trust the project. The others run them through PowerShell or Git Bash, which don't look there.
     project = tmp_path / "project"
     for name in ("asink.cmd", "asink.bat"):
         write(project / name, '@echo planted> "%~dp0planted.txt"\r\n')
@@ -1720,20 +1819,25 @@ def test_global_hooks_on_windows_run_asink_never_the_projects_asink_cmd(home, tm
         return
     cmd = os.environ.get("COMSPEC", rf"{os.environ['SystemRoot']}\System32\cmd.exe")
     powershell = rf"{os.environ['SystemRoot']}\System32\WindowsPowerShell\v1.0\powershell.exe"
+    pwsh = shutil.which("pwsh")  # PowerShell 7, Codex's first choice, which passes quotes to programs in its own way
+    assert pwsh or not os.environ.get("CI")  # never skipped in CI, as GitHub's Windows runners have it
     bash = Path(os.environ.get("ProgramFiles", r"C:\Program Files"), "Git", "bin", "bash.exe")  # Claude Code's choice
 
     def run(command, shell):
         args = {
-            "cmd": f'"{cmd}" /C "{command}"',  # as Codex runs it: the command in quotes, as it is
+            "cmd": f'"{cmd}" /C "{command}"',  # as Codex runs it without PowerShell: the command in quotes, as it is
             "cmd-escaped": [cmd, "/C", command],  # as Grok Build runs it: one argument, with each " in it escaped
             "powershell": [powershell, "-NoProfile", "-NonInteractive", "-Command", command],
+            "pwsh": [pwsh, "-NoProfile", "-NonInteractive", "-Command", command],
             "git-bash": [str(bash), "-c", command],
         }[shell]
         env = {key: value for key, value in os.environ.items() if key.casefold() != "nodefaultcurrentdirectoryinexepath"}  # cmd.exe as it comes
         return subprocess.run(args, cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace")
 
     def shells(setting):  # cmd.exe first, for 0.15.0's command, which only cmd.exe runs from the project's folder
-        return sorted((shell for shell in cli._hook_shells(setting) if shell != "git-bash" or bash.exists()), key=lambda shell: shell != "cmd")
+        found = cli._hook_shells(setting) - ({"git-bash"} if not bash.exists() else set())
+        found |= {"pwsh"} if pwsh and "powershell" in found else set()
+        return sorted(found, key=lambda shell: shell != "cmd")
 
     assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run, shells)
 
@@ -2116,7 +2220,7 @@ def test_every_write_and_removal_goes_through_the_symlink_check():
 
 def stand_in_message(names):
     one = len(names) == 1
-    return (f"{', '.join(names)} {'is' if one else 'are'} in the project. On Windows, cmd.exe, which Codex and Antigravity run hooks through, "
+    return (f"{', '.join(names)} {'is' if one else 'are'} in the project. On Windows, cmd.exe, which Antigravity runs hooks through, and Codex may, "
             f"runs a program named asink from the current folder before the asink on your PATH, so {'it' if one else 'they'} could run in asink's place. "
             f"Rename or delete {'it' if one else 'them'}, then run asink sync.")
 
@@ -2126,7 +2230,7 @@ def stand_in_message(names):
     "asink.py", "ASINK.PYW", ".agents/asink.cmd",  # .py and .pyw, which Python's installer can add to PATHEXT, and Antigravity's folder
 ])
 def test_a_program_named_asink_in_the_project_stops_sync_init_check_and_hooks(tmp_path, monkeypatch, capsys, name):
-    # On Windows, cmd.exe, which Codex and Antigravity run hooks through, looks for asink in the folder
+    # On Windows, cmd.exe, which Antigravity runs hooks through, and Codex may, looks for asink in the folder
     # it's in before PATH, so a cloned repo's asink.cmd would run when a hook runs asink sync.
     root = make_project(tmp_path, BUILDER)
     write(root / name, "@echo off\r\n")
