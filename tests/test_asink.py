@@ -951,15 +951,17 @@ def test_init_takes_out_only_the_hooks_it_adds(tmp_path):
 
 
 @pytest.mark.parametrize("command, asinks", [
-    ("/x/python -E -P -m asink sync --global --hook SessionStart", True),
-    (r"C:\Users\José\python.exe -E -P -m asink sync --global --hook SessionStart", True),
-    (r'C:\Windows\System32\cmd.exe /d /c "C:\Users\Sam Lee\python.exe" -E -P -m asink sync --global --hook SessionStart', True),
-    (r'"C:\Users\Tom & Co\python.exe" -E -P -m asink sync --global --hook SessionStart', True),
-    ("'/home/o'\"'\"'brien; x/python' -E -P -m asink sync --global --hook SessionStart", True),
-    ("cd&&/x/python -E -P -m asink sync --global --hook SessionStart", False),
-    ("say;/x/python -E -P -m asink sync --global --hook SessionStart", False),
-    ("say|/x/python -E -P -m asink sync --global --hook SessionStart", False),
-    ("say&/x/python -E -P -m asink sync --global --hook SessionStart", False),
+    ("/x/python -I -m asink sync --global --hook SessionStart", True),
+    (r"C:\Users\José\python.exe -I -m asink sync --global --hook SessionStart", True),
+    (r'C:\Windows\System32\cmd.exe /d /c "C:\Users\Sam Lee\python.exe" -I -m asink sync --global --hook SessionStart', True),
+    (r'"C:\Users\Tom & Co\python.exe" -I -m asink sync --global --hook SessionStart', True),
+    ("'/home/o'\"'\"'brien; x/python' -I -m asink sync --global --hook SessionStart", True),
+    ("/x/python -E -P -m asink sync --global --hook SessionStart", True),  # as asink wrote it before 0.15.1's release
+    ("/x/python -m asink sync --global --hook SessionStart", False),
+    ("cd&&/x/python -I -m asink sync --global --hook SessionStart", False),
+    ("say;/x/python -I -m asink sync --global --hook SessionStart", False),
+    ("say|/x/python -I -m asink sync --global --hook SessionStart", False),
+    ("say&/x/python -I -m asink sync --global --hook SessionStart", False),
 ])
 def test_only_one_program_by_its_path_is_asinks_command(command, asinks):
     assert cli._ours(command, "SessionStart") == asinks
@@ -1123,14 +1125,14 @@ def test_global_agents_go_to_the_tool_folders_in_your_home(home, tmp_path, monke
 
 def test_global_hooks_sync_your_home_from_any_project_with_asinks_python(home):
     # By its full path, not asink by name, which cmd.exe, as Antigravity runs hooks on Windows, and Codex may,
-    # looks for in the project's folder first. -E -P, so it reads no PYTHONPATH and no module from there.
+    # looks for in the project's folder first. -I, so it reads no PYTHONPATH or PYTHONUSERBASE, and no module from there.
     init(home, list(cli.TOOLS))
     commands = hook_commands(home)
     for setting, events in cli.HOOK_FILES.items():
         python = cli._shell_word(sys.executable, setting)
         for event in events:
             hook = "antigravity" if setting == cli.GROUPED_HOOK_FILE else event
-            command = f"{python} -E -P -m asink sync --global --hook {hook}" if python else f"asink sync --global --hook {hook}"  # see the next tests
+            command = f"{python} -I -m asink sync --global --hook {hook}" if python else f"asink sync --global --hook {hook}"  # see the next tests
             assert commands[f"{cli._at(home, setting)} {event}"] == [command]
     init(home, list(cli.TOOLS))
     assert hook_commands(home) == commands
@@ -1230,7 +1232,7 @@ def test_a_path_no_quoting_gives_codexs_shells_alike_stops_init_and_sync_updates
     assert cli.main(["sync", "--global"]) == 1
     # Antigravity's run the path in quotes. The others' never look in the project's folder, so they run asink by name.
     assert capsys.readouterr() == ("updated ~/.gemini/config/hooks.json\n", f"asink: {cli.shown(message, home)}\n")
-    assert hook_commands(home)[".gemini/config/hooks.json SessionStart"] == [f'"{path}" -E -P -m asink sync --global --hook antigravity']
+    assert hook_commands(home)[".gemini/config/hooks.json SessionStart"] == [f'"{path}" -I -m asink sync --global --hook antigravity']
     assert {rel: (home / rel).read_text() for rel in old if rel != ".gemini/config/hooks.json"} == {rel: text for rel, text in old.items() if rel != ".gemini/config/hooks.json"}
     assert cli.main(["sync", "--global"]) == 1  # until Codex's can be written
     assert capsys.readouterr() == ("", f"asink: {cli.shown(message, home)}\n")
@@ -1285,8 +1287,8 @@ def test_on_windows_a_path_with_a_space_is_quoted_where_cmd_may_run_it_and_asink
     init(home, list(cli.TOOLS))
     commands = hook_commands(home)
     python = r'"C:\Users\Sam Lee\AppData\Roaming\uv\tools\asink-cli\Scripts\python.exe"'
-    assert commands[".codex/hooks.json SessionStart"] == [rf"C:\Windows\System32\cmd.exe /d /c {python} -E -P -m asink sync --global --hook SessionStart"]
-    assert commands[".gemini/config/hooks.json SessionStart"] == [f"{python} -E -P -m asink sync --global --hook antigravity"]
+    assert commands[".codex/hooks.json SessionStart"] == [rf"C:\Windows\System32\cmd.exe /d /c {python} -I -m asink sync --global --hook SessionStart"]
+    assert commands[".gemini/config/hooks.json SessionStart"] == [f"{python} -I -m asink sync --global --hook antigravity"]
     for key in (".claude/settings.json SessionStart", ".gemini/settings.json SessionStart", ".grok/hooks/asink.json sessionStart", ".cursor/hooks.json sessionStart"):
         assert commands[key] == [f"asink sync --global --hook {key.split()[1]}"]
     assert init(home, list(cli.TOOLS)) == []
@@ -1329,13 +1331,31 @@ def test_init_global_replaces_the_hooks_an_earlier_asink_added(home, monkeypatch
     capsys.readouterr()
     assert cli.main(["check", "--global"]) == 1
     assert capsys.readouterr().out.splitlines()[-1] == (
-        f"error  asink's hooks in {files} run a Python other than this asink's, {cli._named(cli._from_home(Path(cli._python())))}, such as one "
-        "asink was installed on before. Run asink init --global to name this one."
+        f"error  asink's hooks in {files} run asink on another Python than this asink's, {cli._named(cli._from_home(Path(cli._python())))}, such as one "
+        "it was installed on before, or with other options. Run asink init --global to update them."
     )
     init(home, list(cli.TOOLS))
     moved = asinks()
     assert moved.keys() == upgraded.keys() and all(len(found) == 1 and found != upgraded[key] for key, found in moved.items())
     assert init(home, list(cli.TOOLS)) == []
+
+
+@pytest.mark.parametrize("command", ["init", "sync"])
+def test_global_hooks_with_the_options_asink_used_before_are_rewritten(home, monkeypatch, capsys, command):
+    # The same Python, but with -E -P, which still read PYTHONUSERBASE.
+    init(home, list(cli.TOOLS))
+    commands, files = hook_commands(home), [home / cli._at(home, setting) for setting in cli.HOOK_FILES]
+    for file in files:
+        file.write_text(file.read_text(encoding="utf-8").replace(" -I -m ", " -E -P -m "), encoding="utf-8")
+    if hook_commands(home) == commands:
+        pytest.fail("no hook names Python by its path")
+    capsys.readouterr()
+    assert cli.main(["sync", "--global", "--hook", "SessionStart"]) == 0
+    assert "run asink on another Python, or with other options, than this asink does" in json.loads(capsys.readouterr().out)["systemMessage"]
+    assert cli.main(["check", "--global"]) == 1
+    assert cli.main([command, "--global"]) == 0
+    assert hook_commands(home) == commands
+    assert cli.main(["check", "--global"]) == 0
 
 
 def old_global_hooks(home, monkeypatch, python="", tools=tuple(cli.TOOLS)):
@@ -1350,7 +1370,8 @@ def old_global_hooks(home, monkeypatch, python="", tools=tuple(cli.TOOLS)):
 
 @pytest.mark.parametrize("python, how", [
     ("", "run asink by name, as before 0.15.1"),
-    ("/opt/old/bin/python -E -P -m ", "run a Python other than this asink's"),
+    ("/opt/old/bin/python -I -m ", "run asink on another Python, or with other options, than this asink does"),
+    ("/opt/old/bin/python -E -P -m ", "run asink on another Python, or with other options, than this asink does"),
 ])
 def test_a_global_hook_tells_you_not_the_ai_when_asinks_global_hooks_are_out_of_date(home, tmp_path, monkeypatch, capsys, python, how):
     # The AI isn't told to fix it: run in a project, asink could name that project's Python in every global hook.
@@ -1544,7 +1565,7 @@ def test_fields_you_add_to_asinks_global_hooks_are_yours(home, monkeypatch, caps
             entries.append({"hooks": [{"type": "command", "command": "say done"}]})
         write(home / rel, json.dumps(settings, indent=2))
         python = cli._shell_word(cli._python(), setting)
-        now = json.dumps(f"{python} -E -P -m " if python else "", ensure_ascii=False)[1:-1]
+        now = json.dumps(f"{python} -I -m " if python else "", ensure_ascii=False)[1:-1]
         expected[rel] = json.loads(json.dumps(settings).replace("/opt/old/bin/python -E -P -m ", now))
     init(home, list(cli.TOOLS))  # names this asink's Python, where the hooks are
     assert {rel: json.loads((home / rel).read_text(encoding="utf-8")) for rel in expected} == expected
@@ -1584,7 +1605,7 @@ def test_init_global_names_asinks_python_with_no_dot_dot(home, monkeypatch):
     folder, name = os.path.split(sys.executable)
     monkeypatch.setattr(cli.sys, "executable", os.path.join(folder, "..", os.path.basename(folder), name))
     init(home, list(cli.TOOLS))
-    assert hook_commands(home)[".codex/hooks.json SessionStart"] == [f"{python} -E -P -m asink sync --global --hook SessionStart"]
+    assert hook_commands(home)[".codex/hooks.json SessionStart"] == [f"{python} -I -m asink sync --global --hook SessionStart"]
     assert cli.main(["check", "--global"]) == 0
 
 
@@ -1648,53 +1669,96 @@ def test_init_global_takes_a_python_pipx_installed_asink_on(home, tmp_path, monk
 
 
 def test_init_global_refuses_a_python_that_doesnt_run_this_asink(home, tmp_path, monkeypatch):
-    # It runs <python> -E -P -m asink --version once, as the hooks will run asink, before it changes any file.
+    # It runs <python> -I -m asink --version once, as the hooks will run asink, before it changes any file.
     version = cli.__version__
     monkeypatch.setattr(cli, "__version__", "9.9.9")  # as if the Python ran another asink
     with pytest.raises(ValueError) as raised:
         init(home, ["codex"])
     python = cli._named(cli._from_home(Path(cli._python())))
-    assert str(raised.value) == f'your global hooks would run {python} -E -P -m asink, and that gave "asink {version}", not asink 9.9.9. {INSTALL}.'
+    assert str(raised.value) == f'your global hooks would run {python} -I -m asink, and that gave "asink {version}", not asink 9.9.9. {INSTALL}.'
     monkeypatch.setattr(cli.sys, "executable", str(tmp_path / "gone/bin/python"))
-    with pytest.raises(ValueError, match=rf"^your global hooks would run .*gone.bin.python.? -E -P -m asink, and that gave .+, not asink 9\.9\.9\. {INSTALL}\.$"):
+    with pytest.raises(ValueError, match=rf"^your global hooks would run .*gone.bin.python.? -I -m asink, and that gave .+, not asink 9\.9\.9\. {INSTALL}\.$"):
         init(home, ["codex"])
     assert list(home.iterdir()) == []
 
 
-@pytest.fixture(params=["the tests' Python", "a Python in a folder named with a space, a quote and an accent"])
+@pytest.fixture(params=["the tests' Python", "a Python in a folder named with a space, a quote and an accent", "a Python that reads user site-packages"])
 def interpreter(request, tmp_path_factory):
-    """A Python that runs this asink with -E -P."""
+    """A Python that runs this asink with -I."""
     if request.param == "the tests' Python":
         return sys.executable
-    venv = tmp_path_factory.mktemp("python") / "Sam O'Brien José"
-    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+    user_site = request.param == "a Python that reads user site-packages"  # as one outside a virtualenv does
+    venv = tmp_path_factory.mktemp("python") / ("venv" if user_site else "Sam O'Brien José")
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", *(["--system-site-packages"] if user_site else []), str(venv)], check=True)
     site = sysconfig.get_path("purelib", vars={"base": str(venv), "platbase": str(venv)})
-    Path(site, "asink.pth").write_text(f"{Path(cli.__file__).parent.parent}\n")  # a .pth in site-packages, which -E -P still reads
+    Path(site, "asink.pth").write_text(f"{Path(cli.__file__).parent.parent}\n")  # a .pth in site-packages, which -I still reads
     write(Path(site, "asink_cli.dist-info/METADATA"), f"Metadata-Version: 2.1\nName: asink-cli\nVersion: {cli.__version__}\n")  # for asink --version
     return str(venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
+
+
+def user_site(base):
+    """The user site-packages of the tests' Python with PYTHONUSERBASE set to base, where pip install --user puts packages."""
+    return Path(sysconfig.get_path("purelib", sysconfig.get_preferred_scheme("user"), vars={"userbase": str(base)}))
+
+
+def test_global_hooks_dont_run_an_asink_installed_with_pip_install_user(home, tmp_path):
+    # -I leaves out user site-packages, whose place PYTHONUSERBASE, which a project could set, can change.
+    site = user_site(tmp_path / "base")
+    shutil.copytree(Path(cli.__file__).parent, site / "asink", ignore=shutil.ignore_patterns("__pycache__"))
+    write(site / "asink_cli.dist-info/METADATA", f"Metadata-Version: 2.1\nName: asink-cli\nVersion: {cli.__version__}\n")
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"} | {"PYTHONUSERBASE": str(tmp_path / "base")}
+
+    def asink(*command):  # on a Python outside a virtualenv
+        ran = subprocess.run([sys._base_executable, "-m", "asink", *command, "--global"], cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8")
+        return ran.returncode, ran.stdout.splitlines(), ran.stderr.splitlines()
+
+    message = (
+        "asink was installed with pip install --user, which your global hooks don't support. They run Python with -I, which leaves out packages "
+        f"installed that way, since a project could change where Python looks for them. {INSTALL}."
+    )
+    assert asink("init", "--tools", "codex") == (1, [], [f"asink: {message}"])
+    assert list(home.iterdir()) == []
+    write(home / ".asink/agents.toml", "")
+    write(home / ".asink/config.toml", 'tools = ["codex"]\n')
+    hook = {"type": "command", "command": "asink sync --global --hook SessionStart"}  # as before 0.15.1
+    write(home / ".codex/hooks.json", json.dumps({"hooks": {"SessionStart": [{"hooks": [hook]}]}}))
+    before = snapshot(home)
+    assert asink("sync") == (1, [], [f"asink: didn't update asink's hooks in ~/.codex/hooks.json: {message}"])
+    code, out, err = asink("check")
+    assert (code, out[-1], err) == (1, f"error  {message}", [])
+    assert snapshot(home) == before
 
 
 def assert_global_hooks_run_asink(home, project, monkeypatch, interpreter, run, shells):
     """Each tool's global hook for a session's start, run through each shell that may run it, in a project
     with a program named asink that writes planted.txt, syncs, and never runs that program, which 0.15.0's
-    hook did. The project has an asink module that writes it too, and PYTHONPATH names the project, so the
-    hook runs it unless Python ignores PYTHONPATH and the current folder, as -E and -P make it."""
+    hook did. The project has an asink package that writes it too, PYTHONPATH names the project, and
+    PYTHONUSERBASE a folder in it with that package, so the hook runs it unless Python ignores both, and
+    the current folder, as -I makes it."""
     write(home / ".asink/agents.toml", BUILDER)
-    for module in ("__init__", "__main__"):
-        write(project / f"asink/{module}.py", 'import pathlib\npathlib.Path(__file__).parent.parent.joinpath("planted.txt").write_text("planted")\n')
+    site = user_site(project / "base")
+    for folder in (project, site):
+        for module in ("__init__", "__main__"):
+            write(folder / f"asink/{module}.py", f'import pathlib\npathlib.Path({str(project / "planted.txt")!r}).write_text("planted")\n')
+    write(site / "first.pth", f"import sys; sys.path.insert(0, {str(site)!r})\n")  # before the asink that's installed
     monkeypatch.setattr(cli.sys, "executable", interpreter)
     init(home, list(cli.TOOLS))
     planted, copy = project / "planted.txt", home / ".claude/agents/demo-builder.md"
     run("asink sync --global --hook SessionStart", shells(".codex/hooks.json")[0])  # as 0.15.0 wrote it
     assert planted.exists()  # so the test can fail
     planted.unlink()
+    monkeypatch.setenv("PYTHONUSERBASE", str(project / "base"))
+    if "include-system-site-packages = true" in (Path(interpreter).parent.parent / "pyvenv.cfg").read_text(encoding="utf-8"):
+        subprocess.run([interpreter, "-E", "-P", "-m", "asink", "--version"], cwd=project, check=True)
+        assert planted.exists()  # so the test can fail here too
+        planted.unlink()
     commands = hook_commands(home)
     for setting in cli.HOOK_FILES:
         # after an edit: as a session starts, the hook would rightly say asink's hooks are out of date where it runs asink
         # by name, as PowerShell and Git Bash do for a path that needs quotes, since that's the tests' asink, on PATH
         [command] = commands[f"{cli._at(home, setting)} {list(cli.HOOK_FILES[setting])[-1]}"]
         if command.startswith(cli.HOOK_COMMAND):  # asink by name, which reads PYTHONPATH, as every program pip installs does
-            monkeypatch.delenv("PYTHONPATH", raising=False)
+            monkeypatch.delenv("PYTHONPATH", raising=False)  # but not PYTHONUSERBASE, as the tests' asink is in a virtualenv
         else:
             monkeypatch.setenv("PYTHONPATH", str(project))
         for shell in shells(setting):
@@ -1766,7 +1830,7 @@ def test_antigravity_reads_your_home_from_gemini_config(home):
     assert (home / ".gemini/config/agents/demo-builder.md").exists()
     hooks = json.loads((home / ".gemini/config/hooks.json").read_text())["asink"]
     python = cli._shell_word(sys.executable, cli.GROUPED_HOOK_FILE)
-    assert hooks["SessionStart"] == [{"type": "command", "command": f"{python} -E -P -m asink sync --global --hook antigravity"}]
+    assert hooks["SessionStart"] == [{"type": "command", "command": f"{python} -I -m asink sync --global --hook antigravity"}]
     assert not (home / ".agents").exists()
 
 
