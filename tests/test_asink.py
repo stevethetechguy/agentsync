@@ -1152,11 +1152,10 @@ def test_asinks_python_is_one_word_in_the_shell_each_tool_runs_hooks_through(mon
 
 
 @pytest.mark.parametrize("path, setting, word", [
-    # Grok Build's Terminal UI runs .grok/ and .cursor/hooks.json through cmd.exe, which the Agents Window
-    # runs through PowerShell, so the path with \, which both run
-    (r"C:\Users\sam\uv\Scripts\python.exe", ".grok/hooks/asink.json", r"C:\Users\sam\uv\Scripts\python.exe"),
-    ("C:/Users/José/uv/Scripts/python.exe", ".cursor/hooks.json", r"C:\Users\José\uv\Scripts\python.exe"),
-    # and ~/.claude/settings.json, which Claude Code runs through Git Bash, so the path with /, which cmd.exe runs too
+    # Grok Build's Terminal UI runs these through cmd.exe, which runs a full path with / too, as Git Bash needs, so
+    # they're the same with GROK_SHELL and without
+    (r"C:\Users\sam\uv\Scripts\python.exe", ".grok/hooks/asink.json", "C:/Users/sam/uv/Scripts/python.exe"),
+    ("C:/Users/José/uv/Scripts/python.exe", ".cursor/hooks.json", "C:/Users/José/uv/Scripts/python.exe"),
     (r"C:\Users\sam\uv\Scripts\python.exe", ".claude/settings.json", "C:/Users/sam/uv/Scripts/python.exe"),
     # but not the others
     (r"C:\Users\Sam Lee\python.exe", ".codex/hooks.json", r'C:\Windows\System32\cmd.exe /d /c "C:\Users\Sam Lee\python.exe"'),
@@ -1330,6 +1329,20 @@ def test_a_global_hook_tells_you_not_the_ai_when_asinks_global_hooks_are_out_of_
     (home / ".gemini/config/hooks.json").unlink()
     assert cli.main(["sync", "--global", "--hook", "SessionStart"]) == 0
     assert capsys.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize("at_init, in_session", [("", "cmd"), ("cmd", "")])
+def test_grok_shell_set_only_in_the_session_or_only_for_init_doesnt_make_global_hooks_out_of_date(home, monkeypatch, capsys, at_init, in_session):
+    monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
+    monkeypatch.setattr(cli, "_python", lambda: r"C:\Users\sam\python.exe")
+    monkeypatch.setattr(cli, "_check_python", lambda: None)  # which would run that Python
+    monkeypatch.setenv("GROK_SHELL", at_init)
+    init(home, list(cli.TOOLS))
+    monkeypatch.setenv("GROK_SHELL", in_session)
+    capsys.readouterr()
+    assert cli.main(["sync", "--global", "--hook", "sessionStart"]) == 0
+    assert capsys.readouterr() == ("", "")
+    assert cli.main(["check", "--global"]) == 0
 
 
 def test_a_global_hook_says_nothing_when_asinks_global_hooks_are_up_to_date(home, tmp_path, monkeypatch, capsys):

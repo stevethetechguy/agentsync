@@ -862,9 +862,8 @@ def _shell_word(path: str, setting: str, windows: bool = os.name == "nt") -> str
             f"as {_named(_from_home(Path(path)))} does, since Grok Build escapes them, and which would look for asink in the project's folder first. "
             f"Install asink where its path has no spaces or symbols, or set GROK_SHELL to powershell, then run {_command(Path.home(), 'init')}."
         )
-    # cmd.exe and PowerShell run a path with backslashes, and one with /, which is what Git Bash needs where
-    # Claude Code runs the hook too.
-    return path.replace("\\", "/") if "git-bash" in shells else path.replace("/", "\\")
+    # With /, as without GROK_SHELL=cmd, so hooks stay up to date where only init, or only the session, has it.
+    return path.replace("\\", "/")
 
 
 def _hook_shells(setting: str) -> set[str]:
