@@ -19,8 +19,9 @@ package "src/asink/cli.py" {
   [Message guards\n_named, shown] as msg
   [Global entry command\n_hook_command, _shell_word,\n_check_python (0.15.1)] as command #DDF3DD
   [Stand-in check\n_no_stand_ins (0.15.1)] as standins #DDF3DD
-  [Grant table\n(0.16.0)] as grants #EEEEEE
-  [Limits table and check\n(0.16.0)] as limits #EEEEEE
+  [Grant table\nGRANTS (0.16.0)] as grants #EEEEEE
+  [Limits table and check\nLIMITS, ASKS, _check_limits\n(0.16.0)] as limits #EEEEEE
+  [Link check\n_check_links, _check_reach\n(0.16.0)] as links #EEEEEE
   [Hook entries\n_settings, in plan()\n(Hooks)] as entries #DDEEFF
   [Hook fingerprint\nhook_fingerprint\n(Hooks)] as fingerprint #DDEEFF
   [Hook table\nevents, matchers, input keys,\nanswers per tool (Hooks)] as table #DDEEFF
@@ -40,25 +41,28 @@ main --> msg : every line printed
 main ..> runner : asink hook
 init --> plan : with init's own files
 init --> writer
-init ..> command : global sync entries
-main ..> command : sync ~-~-global, by hand:\nrewrite outdated entries
+init --> command : global sync entries
+main --> command : sync ~-~-global, by hand:\nrewrite outdated entries
 watch --> plan
 watch --> writer
 report --> reader
 report --> plan
-report ..> standins
-report ..> init : check ~-~-global: entries\ninit would change
+report --> standins
+report --> init : check ~-~-global: entries\ninit would change
 report ..> fingerprint : the fingerprint line
 plan --> reader
 plan --> render
 plan --> owner
 plan --> guard : every change,\nbefore any is made
-plan ..> standins : first
-plan ..> limits : before rendering
+plan --> standins : first
+plan --> limits : before rendering
+plan --> links : before any write
+links --> guard
 plan ..> entries : each tool's settings
-render ..> grants
+render --> grants
 entries ..> table
 entries ..> fingerprint
+entries ..> command : global hook entries
 reader --> guard : never through a symlink\nout of the project
 writer --> guard
 runner ..> reader : the [hooks] sections only
@@ -69,9 +73,9 @@ runner ..> resolver : run[0]
 fingerprint ..> guard : .asink/hooks/
 
 note bottom of limits
-  Green: 0.15.1, built, not merged yet (#33).
-  Grey: approved for 0.16.0, not built.
-  Blue: hooks, approved 2026-12-21, not built.
+  Green: added in 0.15.1, tagged at cf87f89.
+  Grey: added in 0.16.0, built and merged, not released yet.
+  Blue, dotted arrows: hooks, approved 2026-12-21, not built.
   The Hook installer's settings code moves
   into Hook entries (hooks D2).
 end note
