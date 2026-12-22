@@ -630,7 +630,9 @@ def _check_reach(root: Path, tools: list[str], limited: dict[str, tuple[str, str
             continue
         for above in (copy, *copy.parents):
             holds.setdefault(place_of(above), []).append((rel, copy, above))
-    for tool, fmt in [(tool, fmt) for tool in dict.fromkeys(tools) for fmt in TOOLS[tool][1] if limited and fmt != "codex"]:  # Codex reads only TOML
+    for tool, fmt in [(tool, fmt) for tool in dict.fromkeys(tools) for fmt in TOOLS[tool][1] if fmt != "codex"]:  # Codex reads only TOML
+        if all(owner == tool for owner, _ in limited.values()):  # no other tool's copy to find
+            continue
         folder = _at(root, MARKDOWN_FOLDERS[fmt])
         seen, entries, todo = set(), 0, [Path(folder)]
         while todo:
@@ -661,7 +663,7 @@ def _check_reach(root: Path, tools: list[str], limited: dict[str, tuple[str, str
             if entries > MOST_ENTRIES:
                 raise ValueError(
                     f"{_named(folder)} holds, or links to, more than {MOST_ENTRIES:,} files and folders, too many for asink to check that no link there "
-                    f"leads to another tool's copy of an agent with limits. Remove the link to so many, then run {_command(root, 'sync')}."
+                    f"leads to another tool's copy of an agent with limits. Move some of them out, or remove a link to so many, then run {_command(root, 'sync')}."
                 )
 
 
@@ -689,7 +691,7 @@ def _hops(path: Path) -> list[tuple[int, int, str]]:
             hops.append(_place(_real(path.parent) / path.name))
             if not path.is_symlink():
                 return hops
-            path = path.parent / os.readlink(path)
+            path = _real(path.parent) / os.readlink(path)  # from where the link is, as its folder may be linked too
     except OSError:
         return []
 

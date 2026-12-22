@@ -2463,10 +2463,45 @@ def test_a_link_to_more_files_than_asink_will_look_through_is_an_error(tmp_path,
     for number in range(6):
         write(root / f"docs/{number}.md", "")
     link_to(root / ".claude/agents/docs", root / "docs")
-    with pytest.raises(ValueError, match=r"\.claude/agents holds, or links to, more than 5 files"):
+    with pytest.raises(ValueError, match=r"\.claude/agents holds, or links to, more than 5 files .* Move some of them out, or remove a link to so many, then run asink sync\.$"):
         sync(root)
     write(root / ".asink/agents.toml", agent_with(""))
     sync(root)  # nothing to look for without limits
+
+
+@pytest.mark.parametrize("tools, fields", [
+    (["claude-code"], "readonly = true"), (["claude-code", "codex", "antigravity"], "readonly = true\ntools = ['claude-code']"),
+])
+def test_a_tools_own_folder_can_hold_any_number_of_files(tmp_path, monkeypatch, tools, fields):
+    # Only another tool's copy with limits is worth looking for, and here there's none.
+    monkeypatch.setattr(cli, "MOST_ENTRIES", 5)
+    root = make_project(tmp_path, agent_with(fields))
+    set_tools(root, *tools)
+    for number in range(6):
+        write(root / f".claude/agents/mine-{number}.md", "Mine.")
+    assert sync(root) == ["wrote .claude/agents/x.md"]
+    assert check(root) == []
+
+
+@pytest.mark.parametrize("exists", [False, True])
+def test_a_relative_link_to_a_copy_in_a_linked_folder_is_followed_from_where_it_is(tmp_path, exists):
+    # Both copies are deep/one.md. Windows takes a link's .. from the path it's given, which through .claude/ would be one.md in the project.
+    root = make_project(tmp_path, agent_with("model = { claude-code = 'opus' }"))
+    set_tools(root, "claude-code", "grok-build")
+    (root / "deep/shared/agents").mkdir(parents=True)
+    if exists:
+        sync(make_project(tmp_path, agent_with("")))
+        (root / ".claude/agents/x.md").rename(root / "deep/one.md")
+        shutil.rmtree(root / ".claude")
+        (root / ".cursor/agents/x.md").unlink()
+        make_project(tmp_path, agent_with("model = { claude-code = 'opus' }"))
+        set_tools(root, "claude-code", "grok-build")
+    link_to(root / ".claude", root / "deep/shared")
+    link_to(root / "deep/shared/agents/x.md", root / "deep/one.md")
+    link_to(root / ".cursor/agents/x.md", root / "deep/one.md")
+    assert cli._hops(root / ".claude/agents/x.md")[-1] == cli._hops(root / "deep/one.md")[-1]
+    with pytest.raises(ValueError, match="lead to the same file"):
+        sync(root)
 
 
 def test_the_error_names_the_link_that_joins_two_folders_not_others_on_the_way(home, tmp_path):
