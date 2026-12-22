@@ -101,14 +101,15 @@ FLAT_HOOK_FILE = ".cursor/hooks.json"
 # In a project, each hook runs "asink sync --hook <event>": plain words, so it runs the same in sh, bash,
 # cmd and PowerShell. In your home folder, it runs asink's Python by its full path (_hook_command).
 HOOK_COMMAND = "asink sync"
-# The shells that may run each settings file's hooks on Windows. Codex and Antigravity use cmd.exe, and hand
-# it the command as it is. Gemini CLI and Grok Build's Agents Window use PowerShell, and Claude Code uses Git
-# Bash, or PowerShell without it. Neither looks in the current folder, as cmd.exe does. Grok Build's Terminal
-# UI, "grok" here, reads ~/.claude/settings.json and .cursor/hooks.json as well as its own (_hook_shells).
+# The shells that may run each settings file's hooks on Windows. Codex uses PowerShell, or cmd.exe without it,
+# and Antigravity uses cmd.exe. Both hand cmd.exe the command as it is. Gemini CLI and Grok Build's Agents
+# Window use PowerShell, and Claude Code uses Git Bash, or PowerShell without it. Neither looks in the current
+# folder, as cmd.exe does. Grok Build's Terminal UI, "grok" here, reads ~/.claude/settings.json and
+# .cursor/hooks.json as well as its own (_hook_shells).
 # On macOS and Linux, every tool runs hooks through sh, or a shell like it.
 HOOK_SHELLS = {
     ".claude/settings.json": ("git-bash", "powershell", "grok"),
-    ".codex/hooks.json": ("cmd",),
+    ".codex/hooks.json": ("powershell", "cmd"),
     ".gemini/settings.json": ("powershell",),
     ".grok/hooks/asink.json": ("grok",),
     ".cursor/hooks.json": ("powershell", "grok"),
@@ -434,8 +435,8 @@ def _copy_folders(root: Path) -> tuple[str, ...]:
 
 def _no_stand_ins(root: Path) -> None:
     """An error if the project's folder, its .asink/ or its .agents/ holds a program named asink, such
-    as asink.cmd, which a cloned repo could leave there. On Windows, cmd.exe, which Codex and Antigravity
-    run hooks through, runs one in the current folder before the asink on your PATH. Its name counts in
+    as asink.cmd, which a cloned repo could leave there. On Windows, cmd.exe, which Antigravity runs hooks
+    through, and Codex may, runs one in the current folder before the asink on your PATH. Its name counts in
     any case, as Windows' does. This finds one, as in CI, but can't stop cmd.exe running it first."""
     if is_home(root):
         return
@@ -448,7 +449,7 @@ def _no_stand_ins(root: Path) -> None:
     if found:
         one = len(found) == 1
         raise ValueError(
-            f"{', '.join(map(_named, found))} {'is' if one else 'are'} in the project. On Windows, cmd.exe, which Codex and Antigravity run hooks through, "
+            f"{', '.join(map(_named, found))} {'is' if one else 'are'} in the project. On Windows, cmd.exe, which Antigravity runs hooks through, and Codex may, "
             f"runs a program named asink from the current folder before the asink on your PATH, so {'it' if one else 'they'} could run in asink's place. "
             f"Rename or delete {'it' if one else 'them'}, then run {_command(root, 'sync')}."
         )
@@ -769,7 +770,8 @@ def _ours(command: object, event: str) -> bool:
     """Whether a hook's command is one asink adds for the event: in a project, asink sync by name, and in
     your home folder, a Python by its full path, quoted for a shell or not, which may be one asink has
     since moved from, or asink by name, as before 0.15.1. Not a list, which a command may be too."""
-    python = r"""(?:'[^']*'|"[^"]*"|[^\s'"])+ -E -P -m """  # a word, in or out of quotes
+    word = r"""(?:'[^']*'|"[^"]*"|[^\s'"])+"""  # in or out of quotes
+    python = rf"(?:{word} /d /c )?{word} -E -P -m "  # on Windows, Codex's may start with cmd.exe (_shell_word)
     found = isinstance(command, str) and re.fullmatch(rf"{HOOK_COMMAND} --hook {re.escape(event)}|(?:{python})?{HOOK_COMMAND} --global --hook {re.escape(event)}", command)
     return bool(found)
 
@@ -829,17 +831,28 @@ def _check_python() -> None:
 
 
 def _shell_word(path: str, setting: str, windows: bool = os.name == "nt") -> str | None:
-    """path, as one word of a command in every shell that may run the setting's hooks, or None for asink
+    """path, as a command starts with it in every shell that may run the setting's hooks, or None for asink
     by name, where only shells that never look in the current folder run them, and no quoting reads the
     same in each. On Windows, Git Bash takes \\ for an escape, and PowerShell runs a name in quotes only
-    after &, which cmd.exe and Git Bash read as something else. An error if cmd.exe may run them and the
-    path needs quotes it can't be given."""
+    after &, which cmd.exe and Git Bash read as something else. An error if cmd.exe may run them and there's
+    no way to give it the path."""
     if not windows:
         return shlex.quote(path)
     shells, plain = _hook_shells(setting), re.fullmatch(r"[\w\\/.:-]+", path)
-    if shells == {"cmd"}:
+    if "cmd" in shells:
         path = path.replace("/", "\\")
-        return path if plain else f'"{path}"'  # in quotes, cmd.exe reads only %NAME% as other than itself
+        if plain:
+            return path
+        if "powershell" not in shells:
+            return f'"{path}"'  # in quotes, cmd.exe reads only %NAME% as other than itself
+        # PowerShell and cmd.exe both run cmd.exe by its own full path, which needs no quotes, and hand it the path in
+        # quotes. It keeps those only around a path with no symbols (cmd /?). /d skips the commands AutoRun sets.
+        if not re.fullmatch(r"[\w\\.:' -]+", path):
+            raise ValueError(
+                f"on Windows, Codex runs the hooks in {setting} through PowerShell or cmd.exe, and there's no way to write a path such as "
+                f"{_named(_from_home(Path(path)))} that both run. Install asink where its path has no symbols, then run {_command(Path.home(), 'init')}."
+            )
+        return rf'{os.environ.get("SystemRoot", r"C:\Windows")}\System32\cmd.exe /d /c "{path}"'
     if "cmd-escaped" not in shells:
         return path.replace("\\", "/") if plain else None
     if not plain:
