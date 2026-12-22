@@ -1321,14 +1321,14 @@ def test_init_global_replaces_the_hooks_an_earlier_asink_added(home, monkeypatch
     assert init(home, list(cli.TOOLS)) == []
 
 
-def old_global_hooks(home, monkeypatch, python=""):
+def old_global_hooks(home, monkeypatch, python="", tools=tuple(cli.TOOLS)):
     """asink's global hooks as an earlier asink wrote them: by name, as 0.15.0 did, or with the Python given."""
     write(home / ".asink/agents.toml", BUILDER)
     hook_command = cli._hook_command
     monkeypatch.setattr(cli, "_hook_command", lambda root, setting, event: f"{python}asink sync --global --hook {event}")
-    init(home, list(cli.TOOLS))
+    init(home, list(tools))
     monkeypatch.setattr(cli, "_hook_command", hook_command)
-    return {rel: (home / rel).read_text() for rel in (cli._at(home, setting) for setting in cli.HOOK_FILES)}
+    return {rel: (home / rel).read_text() for rel in (cli._at(home, setting) for tool in tools for setting in cli.TOOLS[tool][2])}
 
 
 @pytest.mark.parametrize("python, how", [
@@ -1375,6 +1375,43 @@ def test_grok_shell_set_only_in_the_session_or_only_for_init_doesnt_make_global_
     assert cli.main(["sync", "--global", "--hook", "sessionStart"]) == 0
     assert capsys.readouterr() == ("", "")
     assert cli.main(["check", "--global"]) == 0
+
+
+@pytest.mark.parametrize("python, tools, grok_shell", [
+    (r"C:\Users\Tom & Co\python.exe", ["codex"], ""),  # an upgraded Codex user
+    (r"C:\Users\Sam Lee\python.exe", ["claude-code", "grok-build"], "cmd"),  # set after init, whose hooks run asink by name
+])
+def test_a_global_hook_tells_you_when_asink_cant_update_its_global_hooks(home, tmp_path, monkeypatch, capsys, python, tools, grok_shell):
+    old = old_global_hooks(home, monkeypatch, tools=tools)
+    monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
+    monkeypatch.setattr(cli, "_python", lambda: python)
+    monkeypatch.setenv("GROK_SHELL", grok_shell)
+    monkeypatch.chdir(make_project(tmp_path / "project"))
+    capsys.readouterr()
+    for event in ("SessionStart", "sessionStart"):
+        assert cli.main(["sync", "--global", "--hook", event]) == 0
+        assert json.loads(capsys.readouterr().out) == {  # for you, with nothing for the AI
+            "systemMessage": "asink: asink can't update your global hooks. Run asink check --global in a terminal to see why."
+        }
+    for event in ("PostToolUse", "postToolUse", "antigravity"):
+        assert cli.main(["sync", "--global", "--hook", event]) == 0
+        assert capsys.readouterr() == ("", "")
+    assert {rel: (home / rel).read_text() for rel in old} == old
+    assert cli.main(["check", "--global"]) == 1  # which says why
+    assert "Install asink where its path has no " in capsys.readouterr().out
+
+
+def test_a_global_hook_tells_you_first_of_the_hooks_sync_global_can_update(home, monkeypatch, capsys):
+    old_global_hooks(home, monkeypatch)
+    monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
+    monkeypatch.setattr(cli, "_python", lambda: r"C:\Users\Tom & Co\python.exe")
+    monkeypatch.setattr(cli, "_check_python", lambda: None)  # which would run that Python
+    monkeypatch.delenv("GROK_SHELL", raising=False)
+    for starts in ("asink: your global hooks run asink by name", "asink: asink can't update your global hooks."):
+        capsys.readouterr()
+        assert cli.main(["sync", "--global", "--hook", "SessionStart"]) == 0
+        assert json.loads(capsys.readouterr().out)["systemMessage"].startswith(starts)
+        assert cli.main(["sync", "--global"]) == 1  # updates Antigravity's, and can't update Codex's
 
 
 def test_a_global_hook_says_nothing_when_asinks_global_hooks_are_up_to_date(home, tmp_path, monkeypatch, capsys):

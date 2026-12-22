@@ -718,14 +718,12 @@ def _sync_hooks(root: Path) -> tuple[list[str], list[str]]:
 def _hook_notice(root: Path) -> str | None:
     """A line for you, from a global hook as a session starts, when asink's global hooks run asink
     otherwise than this asink writes them. Not for the AI, which shouldn't fix it: run in a project,
-    asink could name that project's Python in every hook. None if all is well, or a settings file
-    can't be read, which check --global explains."""
-    try:
-        stale = [command for _, commands in _hook_rewrites(root)[0].values() for command in commands]
-    except (OSError, ValueError):
-        return None
+    asink could name that project's Python in every hook. None if all is well. If sync --global can't
+    update any of them, it points to check --global, which says why."""
+    rewrites, problems = _hook_rewrites(root)
+    stale = [command for _, commands in rewrites.values() for command in commands]
     if not stale:
-        return None
+        return "asink: asink can't update your global hooks. Run asink check --global in a terminal to see why." if problems else None
     how = "run asink by name, as before 0.15.1" if any(command.startswith(HOOK_COMMAND) for command in stale) else "run a Python other than this asink's"
     return f"asink: your global hooks {how}. Run asink sync --global in a terminal, outside any project, to update them."
 
