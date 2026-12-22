@@ -1197,13 +1197,17 @@ def test_with_grok_shell_cmd_a_path_that_needs_quotes_stops_init_global(home, mo
     monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
     monkeypatch.setattr(cli, "_python", lambda: r"C:\Users\Sam Lee\python.exe")
     monkeypatch.setattr(cli, "_check_python", lambda: None)  # which would run that Python
-    with pytest.raises(ValueError, match="^with GROK_SHELL set to cmd"):
+    with pytest.raises(ValueError, match="^with GROK_SHELL set to cmd") as raised:
         init(home, list(cli.TOOLS))
+    assert str(raised.value).endswith(
+        " Or run asink init --global --tools codex,gemini-cli,antigravity, which leaves out claude-code and grok-build and removes any hooks and "
+        "agent copies asink made for them."
+    )
     assert list(home.iterdir()) == []
 
 
 @pytest.mark.parametrize("path", [r"C:\Users\Tom & Co\python.exe", r"C:\Program Files (x86)\python.exe", r"C:\Users\$sam\python.exe", r"C:\Users\100% Sam\python.exe"])
-def test_a_path_no_quoting_gives_codexs_shells_alike_stops_asink_with_nothing_half_written(home, monkeypatch, capsys, path):
+def test_a_path_no_quoting_gives_codexs_shells_alike_stops_init_and_sync_updates_the_other_tools_hooks(home, monkeypatch, capsys, path):
     # PowerShell expands $ in quotes, and cmd.exe %, and it drops the quotes around a path with & or (. Never asink by name instead.
     old = old_global_hooks(home, monkeypatch)
     monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
@@ -1214,14 +1218,44 @@ def test_a_path_no_quoting_gives_codexs_shells_alike_stops_asink_with_nothing_ha
         f"{cli._named(cli._from_home(Path(path)))} that both run. Install asink where its path has no symbols, then run asink init --global."
     )
     capsys.readouterr()
-    for command in (["init", "--global"], ["sync", "--global"]):
-        assert cli.main(command) == 1
-        assert capsys.readouterr() == ("", f"asink: {cli.shown(message, home)}\n")
+    assert cli.main(["init", "--global"]) == 1
+    without = (
+        " Or run asink init --global --tools claude-code,gemini-cli,grok-build,antigravity, which leaves out codex and removes any hooks and "
+        "agent copies asink made for it."
+    )
+    assert capsys.readouterr() == ("", f"asink: {cli.shown(message + without, home)}\n")
+    assert cli.main(["init", "--global", "--tools", "codex"]) == 1
+    assert capsys.readouterr() == ("", f"asink: {cli.shown(message, home)}\n")  # with no other tool to go on with
+    assert {rel: (home / rel).read_text() for rel in old} == old  # no tool's hooks, not only Codex's
+    assert cli.main(["sync", "--global"]) == 1
+    # Antigravity's run the path in quotes. The others' never look in the project's folder, so they run asink by name.
+    assert capsys.readouterr() == ("updated ~/.gemini/config/hooks.json\n", f"asink: {cli.shown(message, home)}\n")
+    assert hook_commands(home)[".gemini/config/hooks.json SessionStart"] == [f'"{path}" -E -P -m asink sync --global --hook antigravity']
+    assert {rel: (home / rel).read_text() for rel in old if rel != ".gemini/config/hooks.json"} == {rel: text for rel, text in old.items() if rel != ".gemini/config/hooks.json"}
+    assert cli.main(["sync", "--global"]) == 1  # until Codex's can be written
+    assert capsys.readouterr() == ("", f"asink: {cli.shown(message, home)}\n")
     assert cli.main(["check", "--global"]) == 1
     assert capsys.readouterr().out.splitlines()[-1] == f"error  {cli.shown(message, home)}"
-    assert {rel: (home / rel).read_text() for rel in old} == old  # no tool's hooks, not only Codex's
-    init(home, ["antigravity"])  # the others don't need Codex's
+    assert cli.main(["init", "--global", "--tools", "claude-code,gemini-cli,grok-build,antigravity"]) == 0  # as init said
+    assert not (home / ".codex/hooks.json").exists() and not (home / ".codex/agents/demo-builder.toml").exists()
     assert cli.main(["check", "--global"]) == 0
+
+
+def test_init_global_gives_each_reason_a_tools_hooks_cant_be_written(home, monkeypatch):
+    monkeypatch.setenv("GROK_SHELL", "cmd")
+    monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
+    monkeypatch.setattr(cli, "_python", lambda: r"C:\Users\Tom & Co\python.exe")
+    monkeypatch.setattr(cli, "_check_python", lambda: None)  # which would run that Python
+    with pytest.raises(ValueError) as raised:
+        init(home, list(cli.TOOLS))
+    grok, codex = str(raised.value).split(" Also, ")  # once for Claude Code's and Grok Build's files, since the reason is the same
+    assert grok.startswith("with GROK_SHELL set to cmd, Grok Build runs the hooks in .claude/settings.json through cmd.exe")
+    assert codex.startswith("on Windows, Codex runs the hooks in .codex/hooks.json through PowerShell or cmd.exe")
+    assert codex.endswith(
+        " Or run asink init --global --tools gemini-cli,antigravity, which leaves out claude-code, codex and grok-build and removes any hooks and "
+        "agent copies asink made for them."
+    )
+    assert list(home.iterdir()) == []
 
 
 @pytest.mark.parametrize("grok_shell", ["", "cmd"])
@@ -1304,14 +1338,14 @@ def test_init_global_replaces_the_hooks_an_earlier_asink_added(home, monkeypatch
     assert init(home, list(cli.TOOLS)) == []
 
 
-def old_global_hooks(home, monkeypatch, python=""):
+def old_global_hooks(home, monkeypatch, python="", tools=tuple(cli.TOOLS)):
     """asink's global hooks as an earlier asink wrote them: by name, as 0.15.0 did, or with the Python given."""
     write(home / ".asink/agents.toml", BUILDER)
     hook_command = cli._hook_command
     monkeypatch.setattr(cli, "_hook_command", lambda root, setting, event: f"{python}asink sync --global --hook {event}")
-    init(home, list(cli.TOOLS))
+    init(home, list(tools))
     monkeypatch.setattr(cli, "_hook_command", hook_command)
-    return {rel: (home / rel).read_text() for rel in (cli._at(home, setting) for setting in cli.HOOK_FILES)}
+    return {rel: (home / rel).read_text() for rel in (cli._at(home, setting) for tool in tools for setting in cli.TOOLS[tool][2])}
 
 
 @pytest.mark.parametrize("python, how", [
@@ -1360,6 +1394,70 @@ def test_grok_shell_set_only_in_the_session_or_only_for_init_doesnt_make_global_
     assert cli.main(["check", "--global"]) == 0
 
 
+@pytest.mark.parametrize("python, tools, grok_shell", [
+    (r"C:\Users\Tom & Co\python.exe", ["codex"], ""),  # an upgraded Codex user
+    (r"C:\Users\Sam Lee\python.exe", ["claude-code", "grok-build"], "cmd"),  # set after init, whose hooks run asink by name
+])
+def test_a_global_hook_tells_you_when_asink_cant_update_its_global_hooks(home, tmp_path, monkeypatch, capsys, python, tools, grok_shell):
+    old = old_global_hooks(home, monkeypatch, tools=tools)
+    monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
+    monkeypatch.setattr(cli, "_python", lambda: python)
+    monkeypatch.setenv("GROK_SHELL", grok_shell)
+    monkeypatch.chdir(make_project(tmp_path / "project"))
+    capsys.readouterr()
+    for event in ("SessionStart", "sessionStart"):
+        assert cli.main(["sync", "--global", "--hook", event]) == 0
+        assert json.loads(capsys.readouterr().out) == {  # for you, with nothing for the AI
+            "systemMessage": "asink: asink can't update your global hooks. Run asink check --global in a terminal to see why."
+        }
+    for event in ("PostToolUse", "postToolUse", "antigravity"):
+        assert cli.main(["sync", "--global", "--hook", event]) == 0
+        assert capsys.readouterr() == ("", "")
+    assert {rel: (home / rel).read_text() for rel in old} == old
+    assert cli.main(["check", "--global"]) == 1  # which says why
+    assert "Install asink where its path has no " in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("broken", [b"// yours\n", b'{"theme": "\xff"}\n'])
+def test_a_global_hook_says_nothing_of_a_settings_file_asink_cant_read(home, capsys, broken):
+    # Its hooks may be up to date, as here, so asink can't say they aren't. check --global says what's wrong with the file.
+    write(home / ".asink/agents.toml", BUILDER)
+    init(home, ["gemini-cli"])
+    settings = home / ".gemini/settings.json"
+    settings.write_bytes(broken + settings.read_bytes())
+    capsys.readouterr()
+    assert cli.main(["sync", "--global", "--hook", "SessionStart"]) == 0
+    assert capsys.readouterr() == ("", "")
+    assert cli.main(["check", "--global"]) == 1
+    assert "error  ~/.gemini/settings.json isn't " in capsys.readouterr().out
+
+
+def test_a_settings_file_that_isnt_utf_8_is_named(home, capsys):
+    write(home / ".asink/agents.toml", BUILDER)
+    init(home, ["gemini-cli"])
+    (home / ".gemini/settings.json").write_bytes(b'{"theme": "\xff"}')
+    capsys.readouterr()
+    message = "~/.gemini/settings.json isn't UTF-8 text, at byte 11. Save it as UTF-8."
+    for command in ("sync", "init"):
+        assert cli.main([command, "--global"]) == 1
+        assert capsys.readouterr() == ("", f"asink: {message}\n")
+    assert cli.main(["check", "--global"]) == 1
+    assert capsys.readouterr().out.splitlines()[-1] == f"error  {message}"
+
+
+def test_a_global_hook_tells_you_first_of_the_hooks_sync_global_can_update(home, monkeypatch, capsys):
+    old_global_hooks(home, monkeypatch)
+    monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
+    monkeypatch.setattr(cli, "_python", lambda: r"C:\Users\Tom & Co\python.exe")
+    monkeypatch.setattr(cli, "_check_python", lambda: None)  # which would run that Python
+    monkeypatch.delenv("GROK_SHELL", raising=False)
+    for starts in ("asink: your global hooks run asink by name", "asink: asink can't update your global hooks."):
+        capsys.readouterr()
+        assert cli.main(["sync", "--global", "--hook", "SessionStart"]) == 0
+        assert json.loads(capsys.readouterr().out)["systemMessage"].startswith(starts)
+        assert cli.main(["sync", "--global"]) == 1  # updates Antigravity's, and can't update Codex's
+
+
 def test_a_global_hook_says_nothing_when_asinks_global_hooks_are_up_to_date(home, tmp_path, monkeypatch, capsys):
     write(home / ".asink/agents.toml", BUILDER)
     init(home, list(cli.TOOLS))
@@ -1387,6 +1485,28 @@ def test_sync_global_by_hand_rewrites_asinks_global_hooks_where_they_are(home, m
     assert capsys.readouterr() == ("", "")
     assert cli.main(["check", "--global"]) == 1  # for the hook you took out, which init adds back
     assert capsys.readouterr().out.splitlines()[-1].startswith("error  asink's hooks in ~/.claude/settings.json aren't the ones asink init --global adds")
+
+
+def test_sync_global_by_hand_rewrites_the_hooks_it_can_and_reports_each_file_it_cant(home, monkeypatch, capsys):
+    old = old_global_hooks(home, monkeypatch)
+    write(home / ".claude/settings.json", old[".claude/settings.json"] + "}")  # not JSON
+    apply = cli._apply
+
+    def fails(root, changes):  # as for a file you can't write
+        if ".gemini/settings.json" in changes:
+            raise PermissionError(13, "Permission denied", str(home / ".gemini/settings.json"))
+        return apply(root, changes)
+
+    monkeypatch.setattr(cli, "_apply", fails)
+    capsys.readouterr()
+    assert cli.main(["sync", "--global"]) == 1
+    out, err = capsys.readouterr()
+    failed = [".claude/settings.json", ".gemini/settings.json"]
+    assert sorted(out.splitlines()) == sorted(f"updated ~/{rel}" for rel in old if rel not in failed)
+    broken, denied = err.splitlines()
+    assert broken.startswith("asink: ~/.claude/settings.json isn't valid JSON: ")
+    assert denied == "asink: Permission denied: ~/.gemini/settings.json"
+    assert (home / ".claude/settings.json").read_text() == old[".claude/settings.json"] + "}"
 
 
 def test_sync_global_by_hand_leaves_asinks_global_hooks_if_its_python_wont_do(home, tmp_path, monkeypatch, capsys):
@@ -1500,6 +1620,28 @@ def test_init_global_refuses_a_python_your_hooks_cant_count_on(home, tmp_path, m
 @pytest.mark.parametrize("where", ["tools-v2/asink", "uv/tools/asink-cli"])
 def test_init_global_takes_a_python_outside_uvs_cache(home, tmp_path, monkeypatch, where):
     # uv marks its cache with CACHEDIR.TAG, but every virtualenv it makes too.
+    write(tmp_path / where / "CACHEDIR.TAG", "")
+    monkeypatch.setattr(cli.sys, "prefix", str(tmp_path / where))
+    assert "wrote .asink/config.toml" in init(home, ["codex"])
+
+
+@pytest.mark.parametrize("where", ["pipx/7a36a6549847463", "pipx/7a36a6549847463-9f86d081", ".cache/7a36a6549847463"])
+def test_init_global_refuses_a_python_in_pipxs_cache(home, tmp_path, monkeypatch, where):
+    # pipx run keeps each virtualenv in its cache, named with a hash, and with 8 more digits if another run is using that one.
+    write(tmp_path / where / "pipx_metadata.json", "{}")
+    monkeypatch.setattr(cli.sys, "prefix", str(tmp_path / where))
+    with pytest.raises(ValueError) as raised:
+        init(home, ["codex"])
+    assert str(raised.value) == (
+        f"asink is running from pipx's cache, as pipx run runs it, and pipx deletes it after 14 days or sooner, so your global hooks would stop working. {INSTALL}."
+    )
+    assert list(home.iterdir()) == []
+
+
+@pytest.mark.parametrize("where", ["pipx/venvs/asink-cli", ".cache/pipx/venvs/asink-cli", "pipx/venvs/asink-cli@7a36a6549847463"])
+def test_init_global_takes_a_python_pipx_installed_asink_on(home, tmp_path, monkeypatch, where):
+    # It has pipx_metadata.json too, and with pipx's uv backend, a CACHEDIR.TAG. PIPX_HOME and --suffix can be anything.
+    write(tmp_path / where / "pipx_metadata.json", "{}")
     write(tmp_path / where / "CACHEDIR.TAG", "")
     monkeypatch.setattr(cli.sys, "prefix", str(tmp_path / where))
     assert "wrote .asink/config.toml" in init(home, ["codex"])
@@ -1928,6 +2070,85 @@ def test_symlinks_inside_the_project_keep_working(tmp_path):
     # The place asink checked, where it then writes or removes, rather than a path to follow again.
     assert cli._inside(root, ".claude/agents/demo-builder.md") == root.resolve() / "shared/demo-builder.md"
     assert check(root) == []
+
+
+def link_to(link, target):
+    """symlink(), with a relative target, as a repository commits one, and which may not exist yet."""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(os.path.relpath(target, link.parent), link, target_is_directory=target.suffix != ".md")
+    except OSError:
+        if os.environ.get("CI"):
+            raise  # never skipped there, as GitHub's Windows runners can make them
+        pytest.skip("can't make symlinks here")
+
+
+def test_a_link_to_nothing_yet_in_a_linked_folder_is_followed_from_where_it_is(tmp_path):
+    # Python on Windows would take it from .cursor/, and so out of the project.
+    (tmp_path / "deep/shared").mkdir(parents=True)
+    link_to(tmp_path / ".cursor", tmp_path / "deep/shared")
+    link_to(tmp_path / "deep/shared/agents", tmp_path / "elsewhere/agents")
+    assert cli._inside(tmp_path, ".cursor/agents/x.md") == tmp_path.resolve() / "elsewhere/agents/x.md"
+
+
+COPY = ".cursor/agents/demo-builder.md"
+
+
+@pytest.mark.parametrize("links", [
+    {COPY: "linked/new.md"},
+    {".cursor/agents": "linked/new/agents"},  # a folder
+    {COPY: "one.md", "one.md": "two.md", "two.md": "linked/new.md"},  # a chain
+    {COPY: "deep/linked/new.md", "deep/linked": "linked"},  # through two linked folders
+    {COPY: "a/b/c/flat/new.md", "a/b/c/flat": "flat", "flat/new.md": "../other/new.md"},  # a link in a linked folder
+    {".gitignore": "linked/new.md"},
+    {".claude/settings.json": "linked/new.md"},
+])
+def test_a_link_to_nothing_yet_never_leads_out_of_the_project_through_a_linked_folder(tmp_path, links):
+    # Python's realpath on Windows leaves the linked folder in the path of a file that doesn't exist yet.
+    root, other = make_project(tmp_path / "project", BUILDER), tmp_path / "other"
+    write(root / ".asink/agents.local.toml", NOTES)  # so sync writes .gitignore too
+    other.mkdir()
+    link_to(root / "linked", other)
+    for link, target in links.items():
+        link_to(root / link, root / target)
+    before = snapshot(root)
+    for run in (init, *([] if ".claude/settings.json" in links else [sync, check])):  # sync leaves settings files alone
+        with pytest.raises(ValueError, match=OUT_OF_THE_PROJECT):
+            run(root)
+    assert snapshot(other) == {} and snapshot(root) == before
+
+
+def test_a_link_to_nothing_yet_never_leads_into_gits_own_files_through_a_linked_folder(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    (root / ".git/hooks").mkdir(parents=True)
+    link_to(root / "linked", root / ".git/hooks")
+    link_to(root / COPY, root / "linked/new.md")
+    with pytest.raises(ValueError, match=rf"^{re.escape(COPY)} leads to \.git/hooks/new\.md, among git's own files"):
+        sync(root)
+    assert list((root / ".git/hooks").iterdir()) == []
+
+
+@pytest.mark.parametrize("links, place", [
+    ({COPY: "linked/new.md"}, "shared/deep/new.md"),
+    ({COPY: "linked/one.md", "shared/deep/one.md": "shared/new.md"}, "shared/new.md"),  # each link from where it is
+    ({".cursor/agents": "linked/new"}, "shared/deep/new/demo-builder.md"),
+])
+def test_a_link_to_nothing_yet_in_the_project_keeps_working(tmp_path, links, place):
+    root = make_project(tmp_path, BUILDER)
+    set_tools(root, "grok-build")
+    (root / "shared/deep").mkdir(parents=True)
+    link_to(root / "linked", root / "shared/deep")
+    for link, target in links.items():
+        link_to(root / link, root / target)
+    assert cli._inside(root, COPY) == root.resolve() / place
+    sync(root)
+    assert "You build things." in (root / place).read_text()
+    assert check(root) == []
+
+
+def test_a_link_by_its_full_path_to_nothing_yet_in_the_project_keeps_working(tmp_path):
+    symlink(tmp_path / ".cursor/agents", tmp_path / "shared/new")  # which Windows gives back as \\?\C:\...
+    assert cli._inside(tmp_path, COPY) == tmp_path.resolve() / "shared/new/demo-builder.md"
 
 
 def test_your_home_folder_follows_symlinks_as_dotfiles_use_them(home, tmp_path):

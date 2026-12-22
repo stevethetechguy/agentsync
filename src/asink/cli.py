@@ -603,6 +603,7 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
     tools = check_tools(tools, "--tools") if tools is not None else load_config(root, missing_ok=True)
     if is_home(root):
         _check_python()
+        _check_hook_commands(root, tools)
     files: dict[str, str | None] = {}  # each file init changes, and its new text, or None to remove it
     config = CONFIG_HEADER.format(init=_command(root, "init")) + f"tools = [{', '.join(json.dumps(tool) for tool in tools)}]\n"
     if _read(root / CONFIG) != config:
@@ -626,7 +627,7 @@ def _hook_files(root: Path, tools: list[str]) -> dict[str, tuple[str | None, lis
         path = root / rel
         if setting not in hooked and HOOK_COMMAND not in (_read(path) or ""):
             continue  # a tool you don't use, with no asink hook to take out
-        raw = path.read_text(encoding="utf-8") if path.exists() else "{}"
+        raw = _read_settings(path, rel) if path.exists() else "{}"
         settings, before = _settings(raw, rel), _settings(raw, rel)  # before, to see whether init changes anything
         command = lambda event: {"type": "command", "command": _hook_command(root, setting, event)}
         taken: list[tuple[str, str]] = []  # asink's commands in the file, and the event of each
@@ -665,57 +666,76 @@ def _hook_files(root: Path, tools: list[str]) -> dict[str, tuple[str | None, lis
     return changes
 
 
-def _hook_rewrites(root: Path) -> dict[str, tuple[str, list[str]]]:
+def _hook_rewrites(root: Path) -> tuple[dict[str, tuple[str, list[str]]], list[Exception]]:
     """The settings files whose hooks of asink's run asink otherwise than this asink writes them, such as
     by name, as before 0.15.1: each one's text with those commands rewritten where they are, and the
-    commands. Nothing is added or taken out, which init does. For sync --global, and a hook's notice."""
-    rewrites = {}
+    commands. Then what's wrong with each file that can't be rewritten, which doesn't stop the others.
+    Nothing is added or taken out, which init does. For sync --global, and a hook's notice."""
+    rewrites, problems = {}, []
     for setting in HOOK_FILES:
         rel = _at(root, setting)
         path = root / rel
-        raw = path.read_text(encoding="utf-8") if path.exists() else ""
-        if HOOK_COMMAND not in raw:
-            continue  # no hook of asink's
-        settings, grouped, stale = _settings(raw, rel), setting == GROUPED_HOOK_FILE, []
-        events = settings.get(HOOK_GROUP if grouped else "hooks")
-        for name, entries in events.items() if isinstance(events, dict) else []:
-            event = "antigravity" if grouped else name
-            for _, hook in _asinks_hooks(entries, event):
-                if hook["command"] != (now := _hook_command(root, setting, event)):
-                    stale.append(hook["command"])
-                    hook["command"] = now
-        if stale:
-            rewrites[rel] = _settings_text(settings, raw), stale
-    return rewrites
+        try:
+            raw = _read_settings(path, rel) if path.exists() else ""
+            if HOOK_COMMAND not in raw:
+                continue  # no hook of asink's
+            settings, grouped, stale = _settings(raw, rel), setting == GROUPED_HOOK_FILE, []
+            events = settings.get(HOOK_GROUP if grouped else "hooks")
+            for name, entries in events.items() if isinstance(events, dict) else []:
+                event = "antigravity" if grouped else name
+                for _, hook in _asinks_hooks(entries, event):
+                    if hook["command"] != (now := _hook_command(root, setting, event)):
+                        stale.append(hook["command"])
+                        hook["command"] = now
+            if stale:
+                rewrites[rel] = _settings_text(settings, raw), stale
+        except (OSError, ValueError) as error:
+            problems.append(error)
+    return rewrites, problems
 
 
-def _sync_hooks(root: Path) -> list[str]:
+def _sync_hooks(root: Path) -> tuple[list[str], list[str]]:
     """What sync --global run by hand does after the copies: rewrite asink's hooks in your home folder that
-    run asink otherwise than this asink writes them, once the checks init --global makes pass, and say so.
-    Never from a hook, since in a session, asink may be a project's own. A hook is never added or taken out."""
-    rewrites = _hook_rewrites(root)
+    run asink otherwise than this asink writes them, in every file it can, once the checks init --global
+    makes pass. What it changed, and what's wrong with the files it couldn't. Never from a hook, since in
+    a session, asink may be a project's own. A hook is never added or taken out."""
+    rewrites, errors = _hook_rewrites(root)
+    problems = [_message(error) for error in errors]
     if not rewrites:
-        return []
+        return [], problems
     try:
         _check_python()
     except ValueError as error:
-        raise ValueError(f"didn't update asink's hooks in {', '.join(map(_named, rewrites))}: {error}") from None
-    return _apply(root, {rel: text for rel, (text, _) in rewrites.items()})
+        return [], [f"didn't update asink's hooks in {', '.join(map(_named, rewrites))}: {error}", *problems]
+    changes = []
+    for rel, (text, _) in rewrites.items():
+        try:
+            changes += _apply(root, {rel: text})
+        except (OSError, ValueError) as error:
+            problems.append(_message(error))
+    return changes, problems
 
 
 def _hook_notice(root: Path) -> str | None:
     """A line for you, from a global hook as a session starts, when asink's global hooks run asink
     otherwise than this asink writes them. Not for the AI, which shouldn't fix it: run in a project,
-    asink could name that project's Python in every hook. None if all is well, or a settings file
-    can't be read, which check --global explains."""
-    try:
-        stale = [command for _, commands in _hook_rewrites(root).values() for command in commands]
-    except (OSError, ValueError):
-        return None
+    asink could name that project's Python in every hook. If asink's Python can't be named in one, and
+    sync --global can't update any other, it points to check --global, which says why. None if all is well,
+    or a settings file can't be read, since its hooks may be up to date. check --global explains that too."""
+    rewrites, errors = _hook_rewrites(root)
+    stale = [command for _, commands in rewrites.values() for command in commands]
     if not stale:
-        return None
+        return "asink: asink can't update your global hooks. Run asink check --global in a terminal to see why." if any(isinstance(error, HookCommandError) for error in errors) else None
     how = "run asink by name, as before 0.15.1" if any(command.startswith(HOOK_COMMAND) for command in stale) else "run a Python other than this asink's"
     return f"asink: your global hooks {how}. Run asink sync --global in a terminal, outside any project, to update them."
+
+
+def _read_settings(path: Path, rel: str) -> str:
+    """A settings file's text, or an error that names it if it isn't UTF-8, as JSON must be."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{rel} isn't UTF-8 text, at byte {error.start}. Save it as UTF-8.") from None
 
 
 def _settings(raw: str, rel: str) -> dict:
@@ -793,6 +813,10 @@ def _ours(command: object, event: str) -> bool:
     return bool(found)
 
 
+class HookCommandError(ValueError):
+    """asink's Python has a path that can't be written in a tool's hooks."""
+
+
 def _hook_command(root: Path, setting: str, event: str) -> str:
     """The command of asink's hook for the event, in a tool's settings file. In a project, asink by
     name, since the file is committed. In your home folder, the Python asink runs on, by its full path,
@@ -820,13 +844,17 @@ def _python() -> str:
 def _check_python() -> None:
     """An error, before init --global changes any file, or sync --global any hook, if your global hooks
     can't count on the Python asink runs on: one in uv's cache, as uvx and uv run --with run asink, which
-    uv deletes when the command ends or it cleans the cache, or one inside the project you're in, such as its .venv, which would run
-    that project's code in every project, or one that doesn't run this asink when the hooks run it."""
+    uv deletes when the command ends or it cleans the cache, or in pipx's, as pipx run runs asink, or one
+    inside the project you're in, such as its .venv, which would run that project's code in every project,
+    or one that doesn't run this asink when the hooks run it."""
     python, prefix = _python(), Path(sys.prefix).resolve()
     install = f"Install asink with uv tool install asink-cli or pipx install asink-cli, then run {_command(Path.home(), 'init')}"
     # uv's cache has a CACHEDIR.TAG, and folders such as archive-v0 and builds-v0 in it. A virtualenv uv makes has the tag too.
     if any(re.fullmatch(r"[a-z]+-v\d+", folder.name) and (folder.parent / "CACHEDIR.TAG").is_file() for folder in prefix.parents):
         raise ValueError(f"asink is running from uv's cache, as uvx and uv run --with run it, and uv deletes it when it cleans the cache or sooner, so your global hooks would stop working. {install}.")
+    # pipx run names a virtualenv in its cache with a hash. pipx install's, in venvs, is named asink-cli, with the --suffix you gave.
+    if re.fullmatch(r"[0-9a-f]{15}(-[0-9a-f]{8})?", prefix.name) and (prefix / "pipx_metadata.json").is_file():
+        raise ValueError(f"asink is running from pipx's cache, as pipx run runs it, and pipx deletes it after 14 days or sooner, so your global hooks would stop working. {install}.")
     project = find_root(Path.cwd())
     if not is_home(project) and _is_project(project) and prefix.is_relative_to(project):
         raise ValueError(
@@ -848,6 +876,31 @@ def _check_python() -> None:
         )
 
 
+def _check_hook_commands(root: Path, tools: list[str]) -> None:
+    """An error, before init --global changes any file, if asink's Python can't be named in a tool's hooks. It
+    gives each reason, and says how to go on without the tools that's true of, and what that removes."""
+    left_out: list[str] = []
+    reasons: dict[str, str] = {}  # each once, though it names the first of the settings files it's true of
+    for tool in tools:
+        for setting in TOOLS[tool][2]:
+            try:
+                _hook_command(root, setting, "")  # the event makes no difference
+            except HookCommandError as error:
+                reasons.setdefault(str(error).replace(setting, ""), str(error))
+                if tool not in left_out:
+                    left_out.append(tool)
+    if not reasons:
+        return
+    message = " Also, ".join(reasons.values())
+    if others := [tool for tool in tools if tool not in left_out]:
+        names = " and ".join(filter(None, [", ".join(left_out[:-1]), left_out[-1]]))
+        message += (
+            f" Or run {_command(root, 'init')} --tools {','.join(others)}, which leaves out {names} and removes any hooks and "
+            f"agent copies asink made for {'them' if len(left_out) > 1 else 'it'}."
+        )
+    raise ValueError(message)
+
+
 def _shell_word(path: str, setting: str, windows: bool = os.name == "nt") -> str | None:
     """path, as a command starts with it in every shell that may run the setting's hooks, or None for asink
     by name, where only shells that never look in the current folder run them, and no quoting reads the
@@ -866,7 +919,7 @@ def _shell_word(path: str, setting: str, windows: bool = os.name == "nt") -> str
         # PowerShell and cmd.exe both run cmd.exe by its own full path, which needs no quotes, and hand it the path in
         # quotes. It keeps those only around a path with no symbols (cmd /?). /d skips the commands AutoRun sets.
         if not re.fullmatch(r"[\w\\.:' -]+", path):
-            raise ValueError(
+            raise HookCommandError(
                 f"on Windows, Codex runs the hooks in {setting} through PowerShell or cmd.exe, and there's no way to write a path such as "
                 f"{_named(_from_home(Path(path)))} that both run. Install asink where its path has no symbols, then run {_command(Path.home(), 'init')}."
             )
@@ -874,7 +927,7 @@ def _shell_word(path: str, setting: str, windows: bool = os.name == "nt") -> str
     if "cmd-escaped" not in shells:
         return path.replace("\\", "/") if plain else None
     if not plain:
-        raise ValueError(
+        raise HookCommandError(
             f"with GROK_SHELL set to cmd, Grok Build runs the hooks in {setting} through cmd.exe, which can't run a path that needs quotes, "
             f"as {_named(_from_home(Path(path)))} does, since Grok Build escapes them, and which would look for asink in the project's folder first. "
             f"Install asink where its path has no spaces or symbols, or set GROK_SHELL to powershell, then run {_command(Path.home(), 'init')}."
@@ -966,9 +1019,34 @@ def _real(path: Path) -> Path:
     chain of them too long for the system to look up, where Python's lenient realpath would guess.
     Only the part that doesn't exist yet, as for a file asink is about to write, is taken as it is."""
     try:
+        if os.name == "nt":  # where realpath, for a link to nothing yet, can leave links in the path it gives
+            try:
+                return Path(os.path.realpath(path, strict=True))
+            except FileNotFoundError:
+                if path == path.parent:  # a drive that isn't there
+                    return path
+            # So the folder is followed first, then the link in it, if it's one, a step at a time.
+            path = _real(path.parent) / path.name
+            target = _link_target(path)
+            return path if target is None else _real(Path(os.path.normpath(path.parent / target)))
         return Path(os.path.realpath(path, strict=os.path.ALLOW_MISSING))  # from Python 3.12.11 and 3.13.4
     except RecursionError:  # Python 3.12's follows each link one call deeper, so 1,100 in a chain run out of stack
         raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path)) from None
+
+
+def _link_target(path: Path) -> str | None:
+    """Where the link at path leads, or None if there's no link."""
+    try:
+        target = os.readlink(path)
+    except OSError as error:
+        # 4390: Windows' error for a file that isn't a link, as one a hook running at the same time has just written
+        if isinstance(error, FileNotFoundError) or getattr(error, "winerror", None) == 4390:
+            return None
+        raise
+    # Windows gives a full path as \\?\C:\... or \\?\UNC\server\..., and _inside compares it with the project's, C:\...
+    if target.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + target.removeprefix("\\\\?\\UNC\\")
+    return target.removeprefix("\\\\?\\") if re.match(r"\\\\\?\\[A-Za-z]:", target) else target
 
 
 def _inside(root: Path, rel: str) -> Path:
@@ -1132,8 +1210,12 @@ def main(argv: list[str] | None = None) -> int:
             if not args.hook:  # a hook prints only JSON, which some tools insist on
                 for change in changes:
                     print(shown(change, root))
-                for change in _sync_hooks(root) if is_home(root) else []:  # by hand only, never from a hook
+                changes, problems = _sync_hooks(root) if is_home(root) else ([], [])  # by hand only, never from a hook
+                for change in changes:
                     print(shown(change, root))
+                for problem in problems:
+                    failed(ValueError(shown(problem, root)))
+                return 1 if problems else 0
             elif is_home(root) and args.hook in ("SessionStart", "sessionStart") and (notice := _hook_notice(root)):
                 # systemMessage, which these tools show you, not the AI. Antigravity has nothing like it, and the
                 # Agents Window shows nothing at a session's start, so they say nothing.
