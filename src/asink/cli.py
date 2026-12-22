@@ -98,7 +98,7 @@ GRANTS = {
 # What an agent's limits can ask of a tool: whether this agent's do, and how an error says a tool can't.
 # "one" stands for the agent. The last two come from mcp, and the others from readonly or can.
 ASKS: dict[str, tuple[Callable[[Agent], bool], str]] = {
-    "no edits": (lambda agent: agent.limited and "edit" not in (agent.can or ()), "keep {one} from editing files"),
+    "readonly": (lambda agent: agent.readonly, "keep {one} from editing files"),
     "edits or commands, but no MCP": (
         lambda agent: bool({"edit", "shell"} & set(agent.can or ())), "let {one} edit files or run commands and still keep it off your MCP servers"
     ),
@@ -109,14 +109,16 @@ ASKS: dict[str, tuple[Callable[[Agent], bool], str]] = {
 }
 MCP_ASKS = ("some MCP", "MCP with _")
 # What each tool can't enforce, so an agent that asks it is an error there. A wrong gap here writes a copy that
-# looks limited but isn't, so each tool has a test. Checked by _check_limits before any copy is written.
+# looks limited but isn't, so each tool has a test. Checked by _check_limits before any copy is written. An error
+# gives a tool's first gap, so those that no change to can would fix come first.
 LIMITS = {
     "claude-code": (),
-    "codex": ("no edits", "no web", "no MCP"),
+    # It can't withhold edits or the web either, but no agent with can gets past MCP servers.
+    "codex": ("readonly", "no MCP"),
     # It reads mcp_github_x_* as the server github, so it can't be given a server named github_x.
     "gemini-cli": ("MCP with _",),
     # Its one limit, readonly, refuses edits, commands and MCP servers together, and leaves the web on.
-    "grok-build": ("edits or commands, but no MCP", "no web", "some MCP"),
+    "grok-build": ("some MCP", "edits or commands, but no MCP", "no web"),
     # With any MCP server set up, it gives every agent every server, whatever the agent's tools say.
     "antigravity": ("no MCP",),
 }
@@ -283,7 +285,7 @@ def _check_mcp(mcp: object, where: str) -> None:
         raise ValueError(f'{where}: mcp must be a list of MCP server names, such as ["github"]')
     for server in mcp:
         if not SERVER.fullmatch(server):
-            raise ValueError(f"{where}: {_named(server, '"')} isn't an MCP server name asink can use. Names are letters, digits, hyphens and single underscores.")
+            raise ValueError(f"{where}: {_named(server, '"')} isn't an MCP server name asink can use. Names are letters, digits, hyphens and single underscores between them.")
 
 
 def _check_model(model: object, where: str) -> None:
@@ -297,6 +299,8 @@ def _check_model(model: object, where: str) -> None:
                 raise ValueError(f"{where}: model for antigravity must be inherit, flash or pro")
         elif not isinstance(name, str) or not name.strip() or not name.isprintable():  # no line break or control character is printable
             raise ValueError(f"{where}: model for {tool} must be a model name on one line")
+        elif name != name.strip():
+            raise ValueError(f"{where}: model for {tool} can't start or end with a space")
 
 
 FIELD_CHECKS = {"can": _check_can, "mcp": _check_mcp, "model": _check_model}
@@ -553,13 +557,13 @@ def _check_limits(agents: list[Agent], tools: list[str]) -> None:
     limited but not be. It names every such agent and tool, and how to fix each."""
     problems = []
     for agent in agents:
-        # Each tool in config.toml the agent goes to, with the first thing it asks that the tool can't do.
-        unmet = {tool: ask for tool in dict.fromkeys(tools) if (not agent.tools or tool in agent.tools) and (ask := _unmet(tool, agent))}
+        # Each tool in config.toml the agent goes to, with what it asks that the tool can't do.
+        unmet = {tool: asks for tool in dict.fromkeys(tools) if (not agent.tools or tool in agent.tools) and (asks := _unmet(tool, agent))}
         if not unmet:
             continue
-        reasons = [f"{TOOLS[tool][0]} can't {ASKS[ask][1].format(one='one' if i else 'an agent')}" for i, (tool, ask) in enumerate(unmet.items())]
+        reasons = [f"{TOOLS[tool][0]} can't {ASKS[asks[0]][1].format(one='one' if i else 'an agent')}" for i, (tool, asks) in enumerate(unmet.items())]
         reason = ", and ".join(filter(None, [", ".join(reasons[:-1]), reasons[-1]]))
-        only_mcp = all(ask in MCP_ASKS for ask in unmet.values())  # so its other limits can stay
+        only_mcp = all(ask in MCP_ASKS for asks in unmet.values() for ask in asks)  # so its other limits can stay
         servers = f"mcp = {json.dumps(agent.mcp)}"
         if only_mcp:
             limit, drop = f"have {servers}", "drop mcp"
@@ -569,14 +573,16 @@ def _check_limits(agents: list[Agent], tools: list[str]) -> None:
             drop = f"drop {'readonly' if agent.readonly else 'can'}{'' if agent.mcp is None else ' and mcp'}"  # mcp needs one of them
         rest = [tool for tool in dict.fromkeys(agent.tools or tools) if not _unmet(tool, agent)]
         fix = f"Leave {'it' if len(unmet) == 1 else 'them'} out with tools = {json.dumps(rest)}, or {drop}." if rest else f"{drop.capitalize()}."
+        if "grok-build" in unmet and "claude-code" in rest and "claude-code" in tools:  # it reads .claude/agents/ too
+            fix += f" Grok Build can still load {agent.name}'s Claude Code copy, without its limits."
         problems.append(f"{LOCAL_SOURCE if agent.local else SOURCE}: [agents.{agent.name}]: {reason}, so {agent.name} can't {limit} there. {fix}")
     if problems:
         raise ValueError(" ".join(problems))
 
 
-def _unmet(tool: str, agent: Agent) -> str | None:
-    """The first of an agent's ASKS that a tool can't meet, if there is one."""
-    return next((ask for ask in LIMITS[tool] if ASKS[ask][0](agent)), None)
+def _unmet(tool: str, agent: Agent) -> list[str]:
+    """The agent's ASKS that a tool can't meet, the one an error gives first."""
+    return [ask for ask in LIMITS[tool] if ASKS[ask][0](agent)]
 
 
 def _copy_folders(root: Path) -> tuple[str, ...]:

@@ -172,14 +172,14 @@ def test_a_tool_without_a_model_keeps_the_sessions(tmp_path):
         "can = ['edit', 'shell', 'web']": "let an agent edit files or run commands and still keep it off your MCP servers",
         "readonly = true\nmcp = ['github']": "keep an agent to the MCP servers it names",
         "can = ['web']\nmcp = ['github']": "keep an agent to the MCP servers it names",
+        "can = []\nmcp = ['github']": "keep an agent to the MCP servers it names",  # first, since no change to can fixes it
     }),
     ("codex", [], {
         "readonly = true": "keep an agent from editing files",
-        "can = []": "keep an agent from editing files",
-        "can = ['web']": "keep an agent from editing files",
-        "can = ['edit']": "keep an agent off the web",
-        "can = ['edit', 'shell', 'web']": "keep an agent off your MCP servers",
-        "can = ['edit', 'shell', 'web']\nmcp = ['github']": "keep an agent off your MCP servers",
+        # Not editing or the web, which can could allow, only for the next sync to stop at MCP servers.
+        **{fields: "keep an agent off your MCP servers" for fields in (
+            "can = []", "can = ['web']", "can = ['edit']", "can = ['edit', 'shell', 'web']", "can = ['edit', 'shell', 'web']\nmcp = ['github']"
+        )},
     }),
     ("antigravity", [], {
         fields: "keep an agent off your MCP servers"
@@ -219,7 +219,13 @@ def test_grok_builds_copies_of_a_limited_agent_are_readonly(tmp_path):
      'Leave it out with tools = ["claude-code"], or drop can.'),
     ("can = ['web']\nmcp = ['github']", ["claude-code", "grok-build"],
      "Grok Build can't keep an agent to the MCP servers it names, so x can't have mcp = [\"github\"] there. "
-     'Leave it out with tools = ["claude-code"], or drop mcp.'),
+     'Leave it out with tools = ["claude-code"], or drop mcp. Grok Build can still load x\'s Claude Code copy, without its limits.'),
+    ("can = []\nmcp = ['github']", ["gemini-cli", "grok-build"],
+     "Grok Build can't keep an agent to the MCP servers it names, so x can't be held to can = [] with mcp = [\"github\"] there. "
+     'Leave it out with tools = ["gemini-cli"], or drop can and mcp.'),
+    ("can = []\ntools = ['claude-code', 'gemini-cli', 'grok-build']", ["gemini-cli", "grok-build"],  # no Claude Code copy to load
+     "Grok Build can't keep an agent off the web, so x can't be held to can = [] there. "
+     'Leave it out with tools = ["claude-code", "gemini-cli"], or drop can.'),
     ("readonly = true\nmcp = ['a_b']", ["codex", "gemini-cli", "grok-build"],
      "Codex can't keep an agent from editing files, Gemini CLI can't keep one to an MCP server with _ in its name, and Grok Build can't "
      "keep one to the MCP servers it names, so x can't be readonly with mcp = [\"a_b\"] there. Drop readonly and mcp."),
@@ -263,6 +269,32 @@ def test_nothing_is_written_when_a_tool_cant_enforce_a_limit(tmp_path, monkeypat
     assert cli.main(["sync", "--hook", "SessionStart"]) == 0
     assert "Codex can't keep an agent from editing files" in json.loads(capsys.readouterr().out)["systemMessage"]
     assert files() == before
+
+
+def test_watch_reports_a_limit_a_tool_cant_enforce_and_recovers(tmp_path, capsys):
+    root = make_project(tmp_path, agent_with(""))
+    run_watch(
+        root,
+        lambda: write(root / ".asink/agents.toml", agent_with("readonly = true") + BUILDER),
+        lambda: write(root / ".asink/agents.toml", agent_with("readonly = true\ntools = ['claude-code']")),
+    )
+    printed = capsys.readouterr()
+    assert "asink: .asink/agents.toml: [agents.x]: Codex can't keep an agent from editing files" in printed.err
+    assert "demo-builder" not in printed.out  # nothing was written while the limit stood
+    assert not (root / ".codex/agents/x.toml").exists()
+    assert "tools: Read, Grep, Glob" in (root / ".claude/agents/x.md").read_text()
+
+
+def test_a_limit_a_tool_cant_enforce_stops_global_commands(home, capsys):
+    write(home / ".asink/agents.toml", agent_with("readonly = true"))
+    set_tools(home, "claude-code", "codex")
+    for command in ("sync", "check", "init"):
+        assert cli.main([command, "--global"]) == 1
+        printed = capsys.readouterr()
+        assert "~/.asink/agents.toml: [agents.x]: Codex can't keep an agent from editing files" in printed.out + printed.err
+    assert cli.main(["sync", "--global", "--hook", "SessionStart"]) == 0
+    assert "Codex can't keep an agent from editing files" in json.loads(capsys.readouterr().out)["systemMessage"]
+    assert sorted(path.name for path in home.iterdir()) == [".asink"]
 
 
 def test_the_fix_the_error_names_removes_the_copies_that_werent_limited(tmp_path):
@@ -376,15 +408,16 @@ def test_instructions_get_a_final_newline():
         ("can = []\nmcp = [1]", 'mcp must be a list of MCP server names, such as ["github"]'),
         *((f"can = []\n{mcp}", "mcp has a server definition. asink doesn't set up MCP servers: add the server in each tool's own settings, then list its name here.")
           for mcp in ("mcp = [{ command = 'npx' }]", "mcp = { github = { command = 'npx' } }", "[agents.x.mcp.github]\ncommand = 'npx'")),
-        *((f"can = []\nmcp = ['{name}']", f"\"{name}\" isn't an MCP server name asink can use. Names are letters, digits, hyphens and single underscores.")
-          for name in ("linear tools", "a__b", "_a", "a_", "*", "a, Bash", "")),
-        ("can = []\nmcp = [\"a\\nb\"]", r'"a\nb" isn' + "'t an MCP server name asink can use. Names are letters, digits, hyphens and single underscores."),
+        *((f"can = []\nmcp = ['{name}']", f"\"{name}\" isn't an MCP server name asink can use. Names are letters, digits, hyphens and single underscores between them.")
+          for name in ("linear tools", "a__b", "_a", "github_", "*", "a, Bash", "")),
+        ("can = []\nmcp = [\"a\\nb\"]", r'"a\nb" isn' + "'t an MCP server name asink can use. Names are letters, digits, hyphens and single underscores between them."),
         *((f"{fields}mcp = {mcp}", "mcp needs readonly or can. Without either, the agent already has every MCP server you've set up.")
           for fields in ("", "readonly = false\n") for mcp in ("[]", "['github']")),
         ("model = 'haiku'", 'model must be a table of tools and models, such as model = { claude-code = "haiku", codex = "gpt-6-luna" }'),
         ("model = { claude = 'haiku' }", "model has unknown tool 'claude'. The tools are claude-code, codex, gemini-cli, grok-build, antigravity."),
         *((f"model = {{ codex = {name} }}", "model for codex must be a model name on one line")
-          for name in ("1", "' '", '"a\\nb"', '"a\\u001bb"', '"a\\u2028b"')),
+          for name in ("1", "' '", "''", '"a\\nb"', '"a\\u001bb"', '"a\\u2028b"')),
+        *((f"model = {{ claude-code = {name} }}", "model for claude-code can't start or end with a space") for name in ("' opus '", "'opus '", "' opus'")),
         *((f"model = {{ antigravity = {name} }}", "model for antigravity must be inherit, flash or pro") for name in ("'gemini-3-pro'", "['pro']")),
     ]),
     ("[mcp.github]\ncommand = 'npx'\n", r"^\.asink/agents\.toml: unknown section 'mcp'\. asink doesn't set up MCP servers: "
