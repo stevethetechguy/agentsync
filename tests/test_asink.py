@@ -2692,7 +2692,7 @@ def test_the_error_names_the_link_that_joins_two_folders_not_others_on_the_way(h
     link_to(dotfiles / "cursor/agents", dotfiles / "claude/agents")
     write(home / ".asink/agents.toml", agent_with("readonly = true"))
     set_tools(home, "claude-code", "grok-build")
-    with pytest.raises(ValueError, match="through the link dotfiles/cursor/agents, "):
+    with pytest.raises(ValueError, match="through the link ~/dotfiles/cursor/agents, "):
         sync(home)
 
 
@@ -2726,7 +2726,7 @@ def test_removing_the_link_an_error_names_fixes_it_and_costs_the_least(home, lin
     try:
         sync(home)
     except ValueError as error:
-        named = re.findall(r"through the link (\S+),", str(error))
+        named = re.findall(r"through the link ~/(\S+),", cli.shown(str(error), home))  # from ~/, whether or not a dot comes next
         assert "links" not in str(error) and "Remove the link, then run" in str(error)
         assert len(named) == 1 and named[0] in (remove if isinstance(remove, tuple) else (remove,))
         os.unlink(home / named[0])

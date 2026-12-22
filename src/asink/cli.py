@@ -728,7 +728,7 @@ def _links_on(root: Path, rel: str) -> dict[str, bool]:
     """Each symlink, or on Windows, junction, followed on the way to rel, in order, as a path from root, and whether
     it's at or below the folder of agents rel is in, rather than on the way there."""
     above = next(len(Path(folder).parts) for folder in _copy_folders(root) if Path(rel).is_relative_to(folder)) - 1
-    root = _real(root)
+    root, home = _real(root), is_home(root)
     place, links = root, {}
     parts = [*reversed([(part, index >= above) for index, part in enumerate(Path(rel).parts)])]
     while parts and len(links) < 100:
@@ -738,7 +738,10 @@ def _links_on(root: Path, rel: str) -> dict[str, bool]:
             continue
         place /= part
         if place.is_symlink() or place.is_junction():
-            links.setdefault(place.relative_to(root).as_posix() if place.is_relative_to(root) else _from_home(place), inner)
+            link = place.relative_to(root).as_posix() if place.is_relative_to(root) else _from_home(place)
+            if home and not link.startswith("."):  # shown() writes ~/ only before a path that starts with a dot
+                link = _from_home(place)
+            links.setdefault(link, inner)
             target = Path(os.readlink(place).removeprefix("\\\\?\\"))  # which Windows puts before a whole path
             place = Path(target.anchor) if target.is_absolute() else place.parent
             parts += [(part, inner) for part in reversed(target.parts[1:] if target.is_absolute() else target.parts)]
