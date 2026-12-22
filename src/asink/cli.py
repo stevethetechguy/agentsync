@@ -228,7 +228,7 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list
 
     agents = []
     for name, fields in sections.items():
-        where = f"{filename}: [agents.{_named(name)}]"
+        where = f"{filename}: [agents.{_named(_short(name))}]"
         if not NAME.fullmatch(name):
             raise ValueError(f"{where}: a name is lowercase letters, digits and hyphens")
         if WINDOWS_DEVICE.fullmatch(name):
@@ -504,26 +504,30 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
     old ones removed, including those of tools no longer in config.toml, or in tools if given,
     or in an agent's tools. Only files asink generated are ever removed or overwritten, so agents
     you make in a tool's folder are left alone. A copy edited by hand is an error, never
-    overwritten, and so is an agent's limit that a tool can't enforce, and a change a symlink takes out
-    of the project, all before any is made."""
+    overwritten, and so is an agent's limit that a tool can't enforce, a symlink that gives two tools
+    one file for different copies, and a change one takes out of the project, all before any is made."""
     _no_stand_ins(root)
     # next, so a project without asink's files hears about agents.toml, unless init is starting it
     agents = load_agents(root, missing_ok=SOURCE in (files or {}))
     tools = load_config(root) if tools is None else tools
     _check_limits(agents, tools)
-    wanted = {}
+    wanted, readers = {}, {}  # the copies' text, and the tool that reads each
     for agent in agents:
-        # An agent's tools that aren't in config.toml are skipped, so dropping a tool removes all its copies.
-        for fmt in [fmt for tool in tools if not agent.tools or tool in agent.tools for fmt in TOOLS[tool][1]]:
-            if fmt == "codex":
-                wanted[f"{CODEX_FOLDER}/{agent.stem}.toml"] = _fingerprinted(render_codex(agent))
-            else:
-                wanted[f"{_at(root, MARKDOWN_FOLDERS[fmt])}/{agent.stem}.md"] = _fingerprinted(render_markdown(fmt, agent))
+        for tool, fmt in [(tool, fmt) for tool in tools for fmt in TOOLS[tool][1]]:
+            rel = f"{CODEX_FOLDER}/{agent.stem}.toml" if fmt == "codex" else f"{_at(root, MARKDOWN_FOLDERS[fmt])}/{agent.stem}.md"
+            # An agent's tools that aren't in config.toml are skipped, so dropping a tool removes all its copies.
+            if not agent.tools or tool in agent.tools:
+                wanted[rel] = _fingerprinted(render_codex(agent) if fmt == "codex" else render_markdown(fmt, agent))
+                readers[rel] = tool
+            elif agent.limited:  # no copy, but the tool would still read one that a symlink puts here
+                readers[rel] = tool
     current = {  # but not files whose names start with a dot: no copy's does, and _write writes those first
         f"{folder}/{path.name}": _read(path) for folder in _copy_folders(root) for path in sorted((root / folder).glob("[!.]*"))
     }
     writes = {rel: text for rel, text in wanted.items() if current.get(rel) != text}
-    stale = [rel for rel, text in current.items() if rel not in wanted and generated(text)]
+    needed = _check_links(root, wanted, readers)
+    # A copy that's no longer wanted stays if a symlink makes it the only file of one that is.
+    stale = [rel for rel, text in current.items() if rel not in wanted and generated(text) and needed.isdisjoint(_hops(root / rel)[:1])]
     changes = dict(files or {})
     # The .gitignore lines go before the copies, so git never sees a local agent's. init adds them before there is one.
     if not is_home(root) and (files is not None or (root / LOCAL_SOURCE).is_file()) and (ignored := ignore_local(root)):
@@ -583,6 +587,54 @@ def _check_limits(agents: list[Agent], tools: list[str]) -> None:
 def _unmet(tool: str, agent: Agent) -> list[str]:
     """The agent's ASKS that a tool can't meet, the one an error gives first."""
     return [ask for ask in LIMITS[tool] if ASKS[ask][0](agent)]
+
+
+def _check_links(root: Path, wanted: dict[str, str], readers: dict[str, str]) -> set[tuple[int, int, str]]:
+    """An error if symlinks lead two of the paths tools read copies at to one file, and the copies differ:
+    each would replace the other, so a tool could read a copy whose limits only the other tool enforces.
+    Returns each place a wanted copy's path goes through (_hops), where nothing may be removed."""
+    needed, found = set(), {}
+    for rel in readers:
+        if not (hops := _hops(root / rel)):
+            continue
+        if rel in wanted:
+            needed.update(hops)
+        device, folder, name = hops[-1]
+        other = found.setdefault((device, folder, name.casefold()), rel)  # one file on macOS and Windows, whatever its case
+        if wanted.get(other) == wanted.get(rel):
+            continue
+        links = " and ".join(dict.fromkeys(_named(link) for path in (other, rel) if (link := _link_in(root, path))))
+        names = [TOOLS[readers[path]][0] for path in (other, rel)]
+        raise ValueError(
+            f"{_named(other)} and {_named(rel)} lead to the same file{links and f', through the link{'s' * (' and ' in links)} {links}'}, but each needs a copy of its own. "
+            f"Remove the link{'' if names[0] == names[1] else f', or keep only one of {names[0]} and {names[1]} in {CONFIG}'}, then run {_command(root, 'sync')}."
+        )
+    return needed
+
+
+def _hops(path: Path) -> list[tuple[int, int, str]]:
+    """Each place path leads through: where it is, then where each symlink there leads, up to the file itself.
+    A place is the nearest folder that exists, by its device and inode, and the rest of the path from there.
+    Empty for links that can't be followed, such as a loop: plan() refuses to change a file there."""
+    hops = []
+    try:
+        _real(path)  # first, so a loop is an error here, not below
+        while True:
+            folder, rest = _real(path.parent), path.name
+            while not folder.exists():
+                folder, rest = folder.parent, f"{folder.name}/{rest}"
+            hops.append((folder.stat().st_dev, folder.stat().st_ino, rest))
+            if not path.is_symlink():
+                return hops
+            path = path.parent / os.readlink(path)
+    except OSError:
+        return []
+
+
+def _link_in(root: Path, rel: str) -> str | None:
+    """The first symlink, or on Windows, junction, on the way to rel, if there is one."""
+    paths = [*reversed(Path(rel).parents), Path(rel)][1:]
+    return next((path.as_posix() for path in paths if (root / path).is_symlink() or (root / path).is_junction()), None)
 
 
 def _copy_folders(root: Path) -> tuple[str, ...]:
@@ -1072,8 +1124,14 @@ def hook_reply(event: str, error: Exception) -> str:
 
 def _named(value: str, quote: str = "") -> str:
     """A name or path from a file, for a message: as it is, in the quotes given, if it's plain, or
-    else in JSON's, so a newline, or words a cloned repo chose, can't pass for asink's own."""
+    else in JSON's, so a newline, or words a cloned repo chose, can't pass for asink's own. In quotes
+    it's a value, not a path you need whole, so a very long one is cut short."""
+    value = _short(value) if quote else value
     return f"{quote}{value}{quote}" if re.fullmatch(r"[A-Za-z0-9_./~-]+", value) else json.dumps(value, ensure_ascii=False)
+
+
+def _short(value: str) -> str:
+    return value if len(value) <= 100 else f"{value[:100]}..."
 
 
 def _from_home(path: Path) -> str:

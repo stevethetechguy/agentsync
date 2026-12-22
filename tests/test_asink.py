@@ -437,6 +437,13 @@ def test_bad_files_explain_the_problem(text, message):
         parse_agents(text)
 
 
+@pytest.mark.parametrize("fields", ["can = ['{}']", "readonly = true\nmcp = ['{} ']", "{} = 1", "tools = ['{}']", "model = {{ {} = 'x' }}"])
+def test_a_very_long_value_is_cut_short_in_a_message(fields):
+    with pytest.raises(ValueError) as error:
+        parse_agents(agent_with(fields.format("w" * 3000)))
+    assert "w" * 100 + "..." in str(error.value) and len(str(error.value)) < 400
+
+
 def test_names_like_windows_devices_are_fine():
     for name in ("console", "nulls", "com10", "lpt-1", "aux2"):
         assert parse_one(f"[agents.{name}]\ndescription = 'd'\ninstructions = 'i'\n").name == name
@@ -2184,6 +2191,115 @@ def test_symlinks_inside_the_project_keep_working(tmp_path):
     assert "You build things." in (root / "shared/demo-builder.md").read_text()
     # The place asink checked, where it then writes or removes, rather than a path to follow again.
     assert cli._inside(root, ".claude/agents/demo-builder.md") == root.resolve() / "shared/demo-builder.md"
+    assert check(root) == []
+
+
+@pytest.mark.parametrize("mode", ["project", "--global"])
+@pytest.mark.parametrize("fields", ["readonly = true", "readonly = true\ntools = ['claude-code']", "readonly = true\ntools = ['gemini-cli', 'grok-build']"])
+@pytest.mark.parametrize("link, target, tool", [
+    (".cursor", ".claude", "grok-build"), (".gemini/agents", ".claude/agents", "gemini-cli"),
+    (".claude", ".cursor", "grok-build"), (".cursor", ".CLAUDE", "grok-build"),  # .CLAUDE is .claude on macOS and Windows
+])
+def test_two_tools_linked_folders_never_share_a_limited_copy(home, tmp_path, monkeypatch, capsys, mode, fields, link, target, tool):
+    # One tool's copy would replace the other's, whose tool ignores its limits: Claude Code ignores Grok Build's
+    # readonly. So would an agent that goes to one of them, since the other tool finds it through the link too.
+    root = home if mode == "--global" else tmp_path / "project"
+    write(root / ".asink/agents.toml", agent_with(fields, "a"))
+    set_tools(root, "claude-code", tool)
+    (root / target).mkdir(parents=True)
+    if target == ".CLAUDE" and not (root / ".claude").exists():
+        pytest.skip("this file system tells .CLAUDE from .claude")
+    symlink(root / link, root / target)
+    before = sorted(root.rglob("*"))
+    with pytest.raises(ValueError, match="lead to the same file") as error:
+        sync(root)
+    named = str(error.value)
+    folder = ".cursor/agents" if tool == "grok-build" else ".gemini/agents"
+    assert ".claude/agents/a.md" in named and f"{folder}/a.md" in named and f"through the link {link}," in named
+    assert "Remove the link, or keep only one of Claude Code and " in named
+    with pytest.raises(ValueError, match="lead to the same file"):
+        init(root, ["claude-code", tool]) if mode == "project" else check(root)
+    lines, ok = cli.report(root)
+    assert not ok and any("lead to the same file" in line for line in lines)
+    assert sorted(root.rglob("*")) == before and not list(root.rglob("a.md"))
+
+
+@pytest.mark.parametrize("link, target", [(".claude", ".cursor"), (".cursor", ".claude")])
+def test_a_copy_linked_to_another_tools_copy_is_an_error_if_they_differ(tmp_path, link, target):
+    root = make_project(tmp_path, agent_with(""))
+    set_tools(root, "claude-code", "grok-build")
+    sync(root)
+    (root / link / "agents/x.md").unlink()
+    symlink(root / link / "agents/x.md", root / target / "agents/x.md")
+    assert sync(root) == []  # the same text in both, so one file will do
+    before = (root / target / "agents/x.md").read_text()
+    write(root / ".asink/agents.toml", agent_with("readonly = true"))
+    with pytest.raises(ValueError, match=rf"through the link {re.escape(link)}/agents/x\.md,"):
+        sync(root)
+    assert (root / target / "agents/x.md").read_text() == before
+
+
+def test_one_agents_copy_linked_to_anothers_is_an_error(tmp_path):
+    root = make_project(tmp_path, agent_with("", "a"), agent_with("", "b"))
+    set_tools(root, "claude-code")
+    symlink(root / ".claude/agents/a.md", root / ".claude/agents/b.md")
+    with pytest.raises(ValueError, match=r"through the link \.claude/agents/a\.md, but .*\. Remove the link, then run asink sync\.$"):
+        sync(root)
+
+
+@pytest.mark.parametrize("keep, drop", [("claude-code", "grok-build"), ("grok-build", "claude-code")])
+@pytest.mark.parametrize("link, target", [(".claude", ".cursor"), (".cursor", ".claude")])
+@pytest.mark.parametrize("single", [False, True])
+def test_dropping_one_of_two_linked_tools_keeps_the_others_copy(tmp_path, keep, drop, link, target, single):
+    # Removing the dropped tool's copy through the link would remove the only one.
+    root = make_project(tmp_path, agent_with(""))
+    set_tools(root, "claude-code", "grok-build")
+    (root / target / "agents").mkdir(parents=True)
+    if single:
+        symlink(root / link / "agents/x.md", root / target / "agents/x.md")
+    else:
+        symlink(root / link, root / target)
+    sync(root)
+    assert sync(root) == check(root) == []  # one text for both
+    for fields in ("", "readonly = true"):  # unchanged, then with text the last sync didn't write
+        write(root / ".asink/agents.toml", agent_with(fields))
+        set_tools(root, keep)
+        sync(root)
+        folder = ".claude" if keep == "claude-code" else ".cursor"
+        text = (root / folder / "agents/x.md").read_text()
+        assert ("tools: Read, Grep, Glob" if keep == "claude-code" else "readonly: true") in text or not fields
+        assert check(root) == []
+    write(root / ".asink/agents.toml", "")
+    sync(root)
+    assert not list(root.rglob("x.md"))
+
+
+def test_removing_a_copy_doesnt_break_a_chain_of_links_to_the_others(tmp_path):
+    root = make_project(tmp_path, agent_with(""))
+    set_tools(root, "claude-code", "grok-build")
+    sync(root)
+    (root / ".claude/agents/x.md").unlink()
+    (root / "shared").mkdir()
+    (root / ".cursor/agents/x.md").rename(root / "shared/x.md")
+    symlink(root / ".cursor/agents/x.md", root / "shared/x.md")
+    symlink(root / ".claude/agents/x.md", root / ".cursor/agents/x.md")
+    set_tools(root, "claude-code")
+    sync(root)
+    assert "name: x" in (root / ".claude/agents/x.md").read_text()
+    assert check(root) == []
+
+
+def test_hard_linked_copies_come_apart(tmp_path):
+    # A copy is written as a new file, then moved into place, so two hard-linked ones never share a text.
+    root = make_project(tmp_path, agent_with(""))
+    set_tools(root, "claude-code", "grok-build")
+    sync(root)
+    (root / ".cursor/agents/x.md").unlink()
+    os.link(root / ".claude/agents/x.md", root / ".cursor/agents/x.md")
+    write(root / ".asink/agents.toml", agent_with("readonly = true"))
+    sync(root)
+    assert "tools: Read, Grep, Glob" in (root / ".claude/agents/x.md").read_text()
+    assert "readonly: true" in (root / ".cursor/agents/x.md").read_text()
     assert check(root) == []
 
 
