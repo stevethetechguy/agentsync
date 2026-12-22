@@ -4,8 +4,10 @@ format each coding tool reads."""
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -248,16 +250,26 @@ def _string(value: str) -> str:
 
 
 def find_root(start: Path) -> Path:
-    """The project around start, so asink works from any subfolder: the nearest folder with .git or
-    .asink/, below your home folder. Its .asink/ holds the agents for every project, and its .git may
-    hold your dotfiles, so your home folder is the project only when you're in it."""
+    """The project around start, so asink works from any subfolder: the nearest folder with a .git or
+    .asink/ of yours, below your home folder. Its .asink/ holds the agents for every project, and its
+    .git may hold your dotfiles, so your home folder is the project only when you're in it."""
     start, home = start.resolve(), Path.home().resolve()
     for folder in (start, *start.parents):
         if folder == home:
             return start
-        if (folder / ".git").exists() or (folder / ".asink").is_dir():
+        if _yours(folder / ".git") or ((folder / ".asink").is_dir() and _yours(folder / ".asink")):
             return folder
     return start
+
+
+def _yours(path: Path) -> bool:
+    """Whether path is there, and on macOS and Linux, owned by you, as git's safe.directory asks, so
+    another account can't make a shared folder such as /tmp your project by leaving a .git or .asink/ there."""
+    try:
+        owner = path.stat().st_uid
+    except OSError:  # not there
+        return False
+    return os.name == "nt" or owner == os.getuid()  # Windows gives files no owner id
 
 
 def is_home(root: Path) -> bool:
@@ -294,7 +306,7 @@ def read_agents(root: Path, local: bool = False, missing_ok: bool = False) -> li
     if text is None and (local or missing_ok):
         return []
     if text is None:
-        raise FileNotFoundError(f"no {SOURCE} in {root}. Run {_command(root, 'init')} first.")
+        raise FileNotFoundError(f"no {SOURCE} in {_from_home(root)}. Run {_command(root, 'init')} first.")
     return parse_agents(text, rel, local)
 
 
@@ -314,7 +326,7 @@ def load_config(root: Path, missing_ok: bool = False) -> list[str]:
     if text is None:
         if missing_ok:
             return list(TOOLS)
-        raise ValueError(f"no {CONFIG} in {root}. Run {_command(root, 'init')} to choose your tools.")
+        raise ValueError(f"no {CONFIG} in {_from_home(root)}. Run {_command(root, 'init')} to choose your tools.")
     try:
         settings = tomllib.loads(text.replace("\r\n", "\n"))
     except (tomllib.TOMLDecodeError, RecursionError) as error:
@@ -426,7 +438,7 @@ def report(root: Path) -> tuple[list[str], bool]:
         try:
             return f"ok     {describe()}"
         except (OSError, ValueError) as error:
-            return f"error  {error}"
+            return f"error  {_message(error)}"
 
     def count(agents: list[Agent], kind: str = "") -> str:
         return f"{len(agents)} {kind}agent{'' if len(agents) == 1 else 's'}"
@@ -440,7 +452,7 @@ def report(root: Path) -> tuple[list[str], bool]:
     try:
         problems = check(root)
     except (OSError, ValueError) as error:
-        return lines + [f"error  {error}"], False
+        return lines + [f"error  {_message(error)}"], False
     if problems:
         return lines + [f"error  {problem}" for problem in problems] + [f"       Run {_command(root, 'sync')} to update them."], False
     return lines + ["ok     The copies in each tool's folder are up to date."], True
@@ -459,7 +471,7 @@ def watch(root: Path, interval: float = 0.5, should_stop: Callable[[], bool] = l
                 for change in sync(root):
                     print(f"{time.strftime('%H:%M:%S')} {shown(change, root)}", flush=True)
         except (OSError, ValueError) as error:
-            print(f"{time.strftime('%H:%M:%S')} asink: {shown(str(error), root)}", file=sys.stderr, flush=True)
+            print(f"{time.strftime('%H:%M:%S')} asink: {shown(_message(error), root)}", file=sys.stderr, flush=True)
         time.sleep(interval)
 
 
@@ -519,7 +531,8 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
             continue  # a tool you don't use, with no asink hook to take out
         try:
             raw = path.read_text(encoding="utf-8") if path.exists() else "{}"
-            settings, before = json.loads(raw), json.loads(raw)  # before, to see whether init changes anything
+            read = lambda: json.loads(raw, parse_float=_number, parse_constant=_number)
+            settings, before = read(), read()  # before, to see whether init changes anything
         except (ValueError, RecursionError) as error:
             raise ValueError(f"{rel} isn't valid JSON: {_reason(error)}") from None
         if not isinstance(settings, dict):
@@ -555,7 +568,7 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
                 del settings["hooks"]
         if settings != before:  # so a file init has nothing to change in stays exactly as it was
             indent = re.search(r"\n([ \t]+)\S", raw)  # yours, or 2 spaces
-            text = json.dumps(settings, indent=indent.group(1) if indent else 2, ensure_ascii=False) + "\n"
+            text = json.dumps(settings, indent=indent.group(1) if indent else 2, ensure_ascii=False, allow_nan=False) + "\n"
             empty = not settings or (setting == FLAT_HOOK_FILE and set(settings) == {"version"})
             # Characters as they are, except a lone surrogate, from an escape such as \ud800, which UTF-8 can't hold.
             files[rel] = None if empty else re.sub("[\ud800-\udfff]", lambda found: f"\\u{ord(found.group()):04x}", text)
@@ -563,6 +576,16 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
         files[SOURCE] = STARTER.format(sync=_command(root, "sync"))  # which has no agents
     # With the .gitignore lines and the copies, all checked, so a problem stops init before it changes any file.
     return _apply(root, plan(root, tools, files))
+
+
+def _number(text: str) -> float:
+    """A number in a settings file, or an error for one JSON can't hold: NaN and Infinity, which Python
+    reads though they aren't JSON, and a number too big for a float, as 1e400, which it reads as infinity.
+    Written back, each would be NaN or Infinity, which the tools' JSON readers reject."""
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError(f"{_named(text)} isn't a number JSON can hold")
+    return number
 
 
 def _without_asink(entry: object, event: str) -> object:
@@ -585,8 +608,8 @@ def hook_reply(event: str, error: Exception) -> str:
     it, and for you. The hook still succeeds, so nothing is blocked."""
     if event == "antigravity":  # each Antigravity hook runs --hook antigravity, and is told its event on stdin
         try:
-            given = {} if sys.stdin.isatty() else json.load(sys.stdin)
-        except (OSError, ValueError, RecursionError):  # no input, or not JSON, or nested too deeply to read
+            given = {} if sys.stdin.isatty() else json.load(sys.stdin.buffer)  # bytes, which json reads as UTF-8, not in Windows' code page
+        except Exception:  # no input, not JSON, nested too deeply to read, or no stdin at all
             given = {}
         message = f"asink couldn't update the agent copies: {error}"
         if isinstance(given, dict) and given.get("hookEventName") == "PostToolUse" and isinstance(given.get("result"), str):
@@ -606,6 +629,23 @@ def _named(value: str, quote: str = "") -> str:
     """A name or path from a file, for a message: as it is, in the quotes given, if it's plain, or
     else in JSON's, so a newline, or words a cloned repo chose, can't pass for asink's own."""
     return f"{quote}{value}{quote}" if re.fullmatch(r"[A-Za-z0-9_./~-]+", value) else json.dumps(value, ensure_ascii=False)
+
+
+def _from_home(path: Path) -> str:
+    """path, from ~/ if it's in your home folder, so a message doesn't tell the AI your user name."""
+    for home in (Path.home(), Path.home().resolve()):
+        if path.is_relative_to(home):
+            return Path("~", path.relative_to(home)).as_posix()  # ~ for your home folder itself
+    return path.as_posix()
+
+
+def _message(error: Exception) -> str:
+    """An error's text. One from the system, which names the files it was given with the whole path,
+    names them from ~/ instead, if they're in your home folder."""
+    if isinstance(error, OSError) and error.strerror and error.filename is not None:
+        paths = [_named(_from_home(Path(str(path)))) for path in (error.filename, error.filename2) if path is not None]
+        return f"{error.strerror}: {' -> '.join(paths)}"
+    return str(error)
 
 
 def _reason(error: Exception) -> str:
@@ -633,24 +673,14 @@ def _read_source(root: Path, rel: str) -> str | None:
         raise ValueError(f"{rel} isn't UTF-8 text, at byte {error.start}. Save it as UTF-8.") from None
 
 
-ALLOW_MISSING = getattr(os.path, "ALLOW_MISSING", None)  # from Python 3.12.11 and 3.13.4
-
-
 def _real(path: Path) -> Path:
     """path with every symlink in it followed, or an error where one can't be, as for a loop, or a
     chain of them too long for the system to look up, where Python's lenient realpath would guess.
     Only the part that doesn't exist yet, as for a file asink is about to write, is taken as it is."""
-    if ALLOW_MISSING is not None:
-        return Path(os.path.realpath(path, strict=ALLOW_MISSING))
-    missing = []  # the same by hand: what's there, followed strictly, then what isn't
-    while True:
-        try:
-            os.lstat(path)
-            break
-        except FileNotFoundError:
-            missing.insert(0, path.name)
-            path = path.parent
-    return Path(os.path.realpath(path, strict=True), *missing)
+    try:
+        return Path(os.path.realpath(path, strict=os.path.ALLOW_MISSING))  # from Python 3.12.11 and 3.13.4
+    except RecursionError:  # Python 3.12's follows each link one call deeper, so 1,100 in a chain run out of stack
+        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path)) from None
 
 
 def _inside(root: Path, rel: str) -> Path:
@@ -664,9 +694,7 @@ def _inside(root: Path, rel: str) -> Path:
     if is_home(root):
         return place
     if not place.is_relative_to(project):
-        home = Path.home().resolve()  # where it leads from ~/ there, so the AI isn't told your user name
-        where = f"~/{place.relative_to(home).as_posix()}" if place.is_relative_to(home) else place.as_posix()
-        raise ValueError(f"{_named(rel)} leads to {_named(where)}, out of the project, through a symlink, so asink won't touch it.")
+        raise ValueError(f"{_named(rel)} leads to {_named(_from_home(place))}, out of the project, through a symlink, so asink won't touch it.")
     if ".git" in (part.casefold() for part in place.relative_to(project).parts):  # .GIT too, where it's the same folder
         raise ValueError(f"{_named(rel)} leads to {_named(place.relative_to(project).as_posix())}, among git's own files, through a symlink, so asink won't touch it.")
     return place
@@ -773,6 +801,23 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0 if args.command else 2
 
+    def failed(error: Exception) -> int:
+        """Say what's wrong: to a hook's tool as its reply, so the hook never fails, or else on stderr."""
+        if getattr(args, "hook", None):
+            print(hook_reply(args.hook, error))
+            return 0
+        print(f"asink: {error}", file=sys.stderr)
+        return 1
+
+    # Every command follows symlinks with os.path.ALLOW_MISSING. uv, which reads only the lowest version in
+    # requires-python, installs asink on Python 3.13.0 to 3.13.3 too, which lack it. Every 3.14 has it, and uv
+    # downloads one if you have none, where "--python 3.13" would take a 3.13.3 already there.
+    if not hasattr(os.path, "ALLOW_MISSING"):
+        return failed(ValueError(
+            f"this is Python {'.'.join(map(str, sys.version_info[:3]))}, and asink needs 3.12.11 or later, but not 3.13.0 to 3.13.3. "
+            "Reinstall asink on a newer Python: uv tool install --python 3.14 --reinstall asink-cli, or pipx reinstall --python 3.14 asink-cli."
+        ))
+
     root = Path.home() if getattr(args, "home", False) else find_root(Path.cwd())
     try:
         if args.command == "check":
@@ -801,11 +846,10 @@ def main(argv: list[str] | None = None) -> int:
                     print(shown(change, root))
     except KeyboardInterrupt:
         return 130
-    except (OSError, ValueError) as error:
-        error = ValueError(shown(str(error), root))
-        if getattr(args, "hook", None):
-            print(hook_reply(args.hook, error))
-            return 0
-        print(f"asink: {error}", file=sys.stderr)
-        return 1
+    except Exception as error:
+        if not isinstance(error, (OSError, ValueError)):
+            if not getattr(args, "hook", None):
+                raise  # a bug in asink, with its traceback
+            error = ValueError(f"{type(error).__name__}: {error}")  # which a hook still replies with, so it never fails
+        return failed(ValueError(shown(_message(error), root)))
     return 0

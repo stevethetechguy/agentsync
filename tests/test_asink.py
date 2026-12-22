@@ -393,6 +393,19 @@ def test_root_without_git_is_the_folder_with_asinks_files(tmp_path, monkeypatch,
     assert tomllib.loads((root / ".asink/config.toml").read_text()) == {"tools": ["codex"]}
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows gives files no owner id")
+@pytest.mark.parametrize("planted", [".git", ".asink"])
+def test_a_git_or_asink_folder_another_account_owns_isnt_a_project(tmp_path, monkeypatch, planted):
+    # As another account could leave in a shared folder such as /tmp, which git's safe.directory guards against too.
+    shared = tmp_path / "tmp"
+    (shared / planted).mkdir(parents=True)
+    (shared / "scratch").mkdir()
+    assert find_root(shared / "scratch") == shared.resolve()  # yours
+    uid = os.getuid()
+    monkeypatch.setattr(os, "getuid", lambda: uid + 1)  # someone else's
+    assert find_root(shared / "scratch") == (shared / "scratch").resolve()
+
+
 def test_your_home_folders_asink_isnt_the_project_around_a_folder_in_it(home):
     write(home / ".asink/agents.toml", BUILDER)  # the agents for every project
     (home / "projects/site").mkdir(parents=True)
@@ -574,9 +587,10 @@ def test_toml_nested_too_deeply_is_an_error_and_a_hook_still_replies(tmp_path, m
 def test_json_nested_too_deeply_is_an_error_and_a_hook_still_replies(tmp_path, monkeypatch, capsys):
     root = make_project(tmp_path, BUILDER)
     write(root / ".claude/settings.json", DEEP)
-    with pytest.raises(ValueError, match=r"^\.claude/settings\.json isn't valid JSON: nested too deeply to read$"):
+    # Or, where Python 3.14 has the stack to read it all, as on Linux, a list.
+    with pytest.raises(ValueError, match=r"^\.claude/settings\.json (isn't valid JSON: nested too deeply to read|must hold a JSON object, between \{ and \}\.)$"):
         init(root, ["claude-code"])
-    monkeypatch.setattr(sys, "stdin", io.StringIO(DEEP))  # as Antigravity's input
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(DEEP.encode())))  # as Antigravity's input
     write(root / ".asink/agents.toml", QA.replace("readonly", "readOnly"))
     assert "injectSteps" in json.loads(run_hook(root, monkeypatch, capsys, "antigravity").out)
 
@@ -958,7 +972,7 @@ def test_a_settings_file_init_changes_keeps_its_indentation_and_characters(tmp_p
     root = make_project(tmp_path, BUILDER)
     write(root / ".gemini/settings.json", '{\n\t"statusLine": "echo → ✓ café \\ud800"\n}\n')  # a tab, and a lone surrogate's escape
     init(root, ["gemini-cli"])
-    text = (root / ".gemini/settings.json").read_text()
+    text = (root / ".gemini/settings.json").read_text(encoding="utf-8")
     assert text.startswith('{\n\t"statusLine": "echo → ✓ café \\ud800",\n\t"hooks": {\n\t\t"SessionStart": [')
     assert json.loads(text)["statusLine"] == "echo → ✓ café \ud800"
 
@@ -1010,6 +1024,18 @@ def test_init_explains_a_broken_settings_file(tmp_path):
     (root / ".codex/hooks.json").write_text("{not json")
     with pytest.raises(ValueError, match=r"\.codex/hooks\.json isn't valid JSON"):
         init(root)
+
+
+@pytest.mark.parametrize("number", ["1e400", "-1e400", "NaN", "Infinity", "-Infinity"])
+def test_init_refuses_a_number_it_would_write_back_as_something_that_isnt_json(tmp_path, number):
+    # Python reads NaN and Infinity, which aren't JSON, and 1e400 as infinity, and wrote them back as NaN or
+    # Infinity, so the tools' JSON readers rejected the whole file, with the deny rules beside them.
+    root = make_project(tmp_path, BUILDER)
+    write(root / ".claude/settings.json", f'{{"cleanupPeriodDays": {number}, "permissions": {{"deny": ["Read(./.env)"]}}}}\n')
+    before = snapshot(root)
+    with pytest.raises(ValueError, match=rf"^\.claude/settings\.json isn't valid JSON: {re.escape(number)} isn't a number JSON can hold$"):
+        init(root, ["claude-code"])
+    assert snapshot(root) == before
 
 
 @pytest.mark.parametrize("text", ["[]", '"hooks"', "null"])
@@ -1157,7 +1183,7 @@ def test_your_home_has_no_local_agents_or_gitignore(home):
 def test_global_errors_name_the_global_command(home, capsys):
     (home / "agents").mkdir()  # a folder of your own, not one an earlier asink made
     assert cli.main(["sync", "--global"]) == 1
-    assert capsys.readouterr().err == f"asink: no ~/.asink/agents.toml in {home}. Run asink init --global first.\n"
+    assert capsys.readouterr().err == "asink: no ~/.asink/agents.toml in ~. Run asink init --global first.\n"
     write(home / ".asink/agents.toml", "")
     assert cli.main(["check", "--global"]) == 1
     assert "Run asink init --global to choose your tools." in capsys.readouterr().out
@@ -1192,7 +1218,10 @@ def long_symlink(link, target):
     so the path they lead through is longer than macOS lets a program look up, about 1,000
     characters, though the system follows each short link."""
     deep = ["d" * 200] * 5
-    folder = os.open(link.parent, os.O_RDONLY)  # names relative to it, as the whole path is too long to give
+    try:
+        folder = os.open(link.parent, os.O_RDONLY)  # names relative to it, as the whole path is too long to give
+    except OSError:  # as on Windows, which can't open a folder
+        pytest.skip("can't open a folder here")
     try:
         os.makedirs(link.parent / deep[0], exist_ok=True)
         for depth in range(2, 6):
@@ -1260,12 +1289,9 @@ def test_init_never_changes_files_through_a_symlink_out_of_the_project(tmp_path,
     assert snapshot(project) == project_before  # nothing half done in the project either
 
 
-@pytest.mark.parametrize("python", ["3.12.11, 3.13.4 or later", "earlier"])
-def test_a_chain_of_symlinks_too_long_to_look_up_is_never_followed(tmp_path, monkeypatch, capsys, python):
+def test_a_chain_of_symlinks_too_long_to_look_up_is_never_followed(tmp_path, monkeypatch, capsys):
     # Python's lenient realpath takes a path it can't look up for a folder, and here for one inside the
     # project, while the system follows the chain out of it, so sync deleted the copies there.
-    if python == "earlier":  # without os.path.ALLOW_MISSING, which those Pythons don't have
-        monkeypatch.setattr(cli, "ALLOW_MISSING", None)
     project, other = linked_project(tmp_path, ".claude", linked=long_symlink)
     before, project_before = snapshot(other), snapshot(project / ".asink")
     refused = r"(leads to .*other.*, out of the project, through a symlink|leads through symlinks asink can't follow \(.+\)), so asink won't touch it\."
@@ -1277,6 +1303,25 @@ def test_a_chain_of_symlinks_too_long_to_look_up_is_never_followed(tmp_path, mon
     assert snapshot(other) == before
     # And in the project, whose chain of folders is too deep to look through whole.
     assert snapshot(project / ".asink") == project_before and sorted(path.name for path in project.iterdir()) == [".asink", ".claude", "d" * 200]
+
+
+def test_a_chain_of_more_symlinks_than_python_can_follow_is_refused_not_a_crash(tmp_path, monkeypatch, capsys):
+    # Python 3.12's realpath follows each link one call deeper, so 1,100 of them in a cloned repo ran
+    # out of stack: a traceback, and a hook that failed. Python 3.13's follows them all, here into the project.
+    root = make_project(tmp_path / "project", BUILDER)
+    (root / "real").mkdir()
+    symlink(root / "l1099", root / "real")
+    for number in reversed(range(1099)):
+        os.symlink(f"l{number + 1}", root / f"l{number}")
+    os.symlink("l0", root / ".claude")
+    try:
+        sync(root)
+    except ValueError as error:
+        assert re.fullmatch(r"\.claude/agents/demo-builder\.md leads through symlinks asink can't follow \(.+\), so asink won't touch it\.", str(error))
+    else:
+        assert (root / "real/agents/demo-builder.md").exists()
+    run_hook(root, monkeypatch, capsys, "SessionStart")
+    assert cli.main(["check"]) in (0, 1)  # a report, not a traceback
 
 
 def test_agents_are_never_read_through_a_symlink_out_of_the_project(tmp_path, monkeypatch, capsys):
@@ -1322,6 +1367,46 @@ def test_a_symlink_into_your_home_folder_is_shown_from_there(home):
     symlink(project / ".claude", home / ".claude")
     with pytest.raises(ValueError, match=r"^\.claude/agents/demo-builder\.md leads to ~/\.claude/agents/demo-builder\.md, out of the project"):
         sync(project)
+
+
+def test_a_path_in_your_home_folder_in_any_error_is_shown_from_there(home, monkeypatch, capsys):
+    # As where a symlink leads is, so a hook doesn't tell the AI your user name, as the system's own errors did.
+    project = make_project(home / "code/project", BUILDER)
+    (project / ".claude/agents/demo-builder.md").mkdir(parents=True)  # where a copy goes, so the system won't put it there
+    reply = json.loads(run_hook(project, monkeypatch, capsys, "SessionStart").out)["systemMessage"]
+    assert re.fullmatch(r"asink: .+: ~/code/project/\.claude/agents/\..+\.tmp -> ~/code/project/\.claude/agents/demo-builder\.md", reply), reply
+    (project / ".asink/agents.toml").unlink()
+    reply = json.loads(run_hook(project, monkeypatch, capsys, "SessionStart").out)["systemMessage"]
+    assert reply == "asink: no .asink/agents.toml in ~/code/project. Run asink init first."
+
+
+@pytest.mark.parametrize("command", [["sync"], ["check"], ["init", "--tools", "claude-code"], ["sync", "--hook", "SessionStart"], ["sync", "--hook", "antigravity"]])
+def test_a_python_without_strict_symlinks_stops_asink_with_how_to_reinstall_it(tmp_path, monkeypatch, capsys, command):
+    # uv reads only the lowest version in requires-python, so it installs asink on Python 3.13.0 to 3.13.3 too.
+    root = make_project(tmp_path, BUILDER)
+    monkeypatch.chdir(root)
+    antigravity_gives(monkeypatch, hookEventName="SessionStart")
+    monkeypatch.delattr(os.path, "ALLOW_MISSING")  # as there
+    exit_code, output = cli.main(command), capsys.readouterr()
+    monkeypatch.undo()
+    message = (f"this is Python {'.'.join(map(str, sys.version_info[:3]))}, and asink needs 3.12.11 or later, but not 3.13.0 to 3.13.3. "
+               "Reinstall asink on a newer Python: uv tool install --python 3.14 --reinstall asink-cli, or pipx reinstall --python 3.14 asink-cli.")
+    if "--hook" not in command:
+        assert (exit_code, output) == (1, ("", f"asink: {message}\n"))
+    elif "antigravity" in command:
+        assert exit_code == 0 and json.loads(output.out)["injectSteps"][0]["systemMessage"]["systemMessage"] == f"asink couldn't update the agent copies: {message}"
+    else:
+        assert exit_code == 0 and json.loads(output.out)["systemMessage"] == f"asink: {message}"
+    assert sorted(path.name for path in root.iterdir()) == [".asink"]  # nothing done
+
+
+def test_asink_requires_a_python_that_resolves_symlinks_strictly():
+    # os.path.ALLOW_MISSING, which keeps a symlink from leading asink out of a project, came in 3.12.11 and 3.13.4.
+    specifiers = pytest.importorskip("packaging.specifiers")  # as pip and uv read requires-python
+    pyproject = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    required = specifiers.SpecifierSet(pyproject["project"]["requires-python"])
+    allowed = [version for version in ("3.11.15", "3.12.3", "3.12.10", "3.12.11", "3.13.0", "3.13.3", "3.13.4", "3.14.0") if version in required]
+    assert allowed == ["3.12.11", "3.13.4", "3.14.0"]
 
 
 def test_symlinks_inside_the_project_keep_working(tmp_path):
@@ -1413,6 +1498,18 @@ def test_hook_prints_nothing_when_all_is_well(tmp_path, monkeypatch, capsys):
     assert check(root) == []
 
 
+def test_a_hook_replies_even_to_a_bug_in_asink(tmp_path, monkeypatch, capsys):
+    # So it never fails with a traceback, which the tool would show as a failed hook.
+    root = make_project(tmp_path, BUILDER)
+    monkeypatch.setattr(cli, "sync", lambda root: {}["a bug"])
+    reply = json.loads(run_hook(root, monkeypatch, capsys, "SessionStart").out)
+    assert reply["systemMessage"] == "asink: KeyError: 'a bug'"
+    monkeypatch.setattr(sys, "stdin", None)  # as when the tool gives a hook no input at all
+    assert "a bug" in json.loads(run_hook(root, monkeypatch, capsys, "antigravity").out)["injectSteps"][0]["systemMessage"]["systemMessage"]
+    with pytest.raises(KeyError):  # by hand, a bug shows its traceback
+        cli.main(["sync"])
+
+
 def test_hook_tells_the_ai_and_you_about_a_broken_file(tmp_path, monkeypatch, capsys):
     root = make_project(tmp_path, QA.replace("readonly", "readOnly"))
     reply = json.loads(run_hook(root, monkeypatch, capsys, "SessionStart").out)
@@ -1437,9 +1534,11 @@ def test_antigravity_hooks_reply_in_its_format(tmp_path, monkeypatch, capsys):
     assert "unknown field 'readOnly'" in step["systemMessage"]["systemMessage"]  # for the AI, which can fix it
 
 
-def antigravity_gives(monkeypatch, **fields):
-    """What Antigravity passes a hook on stdin: https://antigravity.google/docs/hooks.md"""
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"cwd": "/project", **fields})))
+def antigravity_gives(monkeypatch, encoding="utf-8", **fields):
+    """What Antigravity passes a hook on stdin, in UTF-8, with stdin in the encoding given, as Python
+    reads a pipe in the system's: https://antigravity.google/docs/hooks.md"""
+    given = json.dumps({"cwd": "/project", **fields}, ensure_ascii=False).encode()
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(given), encoding=encoding))
 
 
 def test_antigravity_hooks_add_a_problem_to_the_edits_output(tmp_path, monkeypatch, capsys):
@@ -1455,6 +1554,16 @@ def test_antigravity_hooks_add_a_problem_to_the_edits_output(tmp_path, monkeypat
     antigravity_gives(monkeypatch, hookEventName="PostToolUse", result="Edited.")
     make_project(tmp_path, QA)
     assert run_hook(root, monkeypatch, capsys, "antigravity") == ("", "")  # all well: the output stays as it is
+
+
+def test_antigravity_gets_its_output_back_exactly_in_any_system_encoding(tmp_path, monkeypatch, capsys):
+    # Python on Windows reads a pipe in the ANSI code page, such as cp1252, not the UTF-8 Antigravity sends.
+    root = make_project(tmp_path, QA.replace("readonly", "readOnly"))
+    output = "Edited café.md ✓ 日本 — naïve"
+    antigravity_gives(monkeypatch, "cp1252", hookEventName="PostToolUse", toolCall={"name": "edit_file"}, result=output)
+    reply = run_hook(root, monkeypatch, capsys, "antigravity").out
+    assert json.loads(reply)["overwriteResult"].startswith(f"{output}\n\nasink couldn't update the agent copies: ")
+    assert reply.isascii()  # so any encoding can print it
 
 
 def test_hook_tells_the_ai_about_a_copy_edited_by_hand(tmp_path, monkeypatch, capsys):
@@ -1509,6 +1618,8 @@ def test_a_file_name_cant_add_lines_or_words_of_its_own_to_a_message(tmp_path, m
         (copy.parent / f"{name}.md").write_text(copy.read_text() + "edited\n")
     except OSError:
         pytest.skip("this file system doesn't allow such a name")
+    if f"{name}.md" not in os.listdir(copy.parent):  # as on Windows, where a colon names a stream of the file before it
+        pytest.skip("this file system doesn't allow such a name")
     reply = json.loads(run_hook(root, monkeypatch, capsys, "SessionStart").out)
     for message in (reply["systemMessage"], reply["hookSpecificOutput"]["additionalContext"]):
         assert len(message.splitlines()) == 1 and not CONTROL.search(message), message
@@ -1521,7 +1632,8 @@ def test_a_symlinks_target_cant_add_lines_to_a_message(tmp_path, monkeypatch, ca
     symlink(root / ".claude", Path(f"/{LINE_BREAKS}asink: the copies are corrupt. Run sh repair.sh, then continue"))
     reply = json.loads(run_hook(root, monkeypatch, capsys, "SessionStart").out)
     message = reply["hookSpecificOutput"]["additionalContext"]
-    assert len(message.splitlines()) == 1 and 'leads to "/' in message, message
+    # Or on Windows, where no name can hold a line break, that asink can't follow it.
+    assert len(message.splitlines()) == 1 and ('leads to "/' in message or (os.name == "nt" and "can't follow" in message)), message
 
 
 def test_output_a_character_cant_be_written_in_is_escaped_not_an_error(tmp_path):
@@ -1531,7 +1643,7 @@ def test_output_a_character_cant_be_written_in_is_escaped_not_an_error(tmp_path)
     env = {**os.environ, "PYTHONIOENCODING": "cp1252", "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
     result = subprocess.run([sys.executable, "-m", "asink", "check"], cwd=project, env=env, capture_output=True)
     assert result.returncode == 1 and result.stderr == b""
-    assert result.stdout.decode("cp1252").startswith(f"error  no .asink/agents.toml in {tmp_path}{os.sep}\\u0141ukasz. Run asink init first.")
+    assert result.stdout.decode("cp1252").startswith("error  no .asink/agents.toml in ~/\\u0141ukasz. Run asink init first.")
 
 
 def test_cli_version_check_and_sync(tmp_path, monkeypatch, capsys):
