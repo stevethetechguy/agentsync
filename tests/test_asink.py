@@ -2578,7 +2578,7 @@ def test_a_link_to_more_files_than_asink_will_look_through_is_an_error(tmp_path,
     for number in range(6):
         write(root / f"docs/{number}.md", "")
     link_to(root / ".claude/agents/docs", root / "docs")
-    with pytest.raises(ValueError, match=r"\.claude/agents holds, or links to, more than 5 files .* Move some of them out, or remove a link to so many, then run asink sync\.$"):
+    with pytest.raises(ValueError, match=r"\.claude/agents holds, or links to, more than 5 files .* Move some of them out, or remove a link in it that leads to so many, then run asink sync\.$"):
         sync(root)
     write(root / ".asink/agents.toml", agent_with(""))
     sync(root)  # nothing to look for without limits
@@ -2630,6 +2630,52 @@ def test_the_error_names_the_link_that_joins_two_folders_not_others_on_the_way(h
     set_tools(home, "claude-code", "grok-build")
     with pytest.raises(ValueError, match="through the link dotfiles/cursor/agents, "):
         sync(home)
+
+
+@pytest.mark.parametrize("synced", [False, True])
+@pytest.mark.parametrize("tools", ["", "\ntools = ['claude-code']", "\ntools = ['grok-build']"])
+@pytest.mark.parametrize("links, remove", [
+    # A link at or below a tool's folder of agents, if there's one: without ~/.claude, Claude Code would lose all your settings.
+    ({".claude": "dot/claude", ".cursor/agents": "dot/claude/agents/cursor"}, ".cursor/agents"),
+    ({".claude": "dot/claude", ".cursor/agents": "dot/claude/agents"}, ".cursor/agents"),
+    ({".cursor": "dot/cursor", ".claude/agents": "dot/cursor/agents"}, ".claude/agents"),
+    ({".claude": "dot/claude", ".cursor": "dot/one", "dot/one": "dot/two", "dot/claude/agents": "dot/two/agents"}, "dot/claude/agents"),
+    ({".cursor": "dot/cursor", ".claude/agents/sub": "dot/one", "dot/one": "dot/cursor/agents"}, ".claude/agents/sub"),
+    ({".claude": "dot/claude", "dot/claude/side": ".cursor/agents", "dot/claude/agents/sub": ".claude/side"}, "dot/claude/agents/sub"),  # .claude twice
+    # Only outer ones: one of them, and the one that joins the two, if there is one.
+    ({".claude": "dot", ".cursor": "dot"}, (".claude", ".cursor")),
+    ({".cursor": ".claude"}, ".cursor"),
+    ({".claude": "dot/claude", ".cursor": ".claude"}, ".cursor"),
+    ({".claude": "dot/claude", ".cursor": "dot/cursor", "dot/cursor": "dot/claude"}, "dot/cursor"),
+])
+def test_removing_the_link_an_error_names_fixes_it_and_costs_the_least(home, links, remove, tools, synced):
+    for link, target in links.items():
+        if target not in links:
+            (home / target).mkdir(parents=True, exist_ok=True)
+        link_to(home / link, home / target)
+    (home / ".claude/agents").mkdir(parents=True, exist_ok=True)
+    write(home / ".asink/agents.toml", agent_with("", "a"))
+    set_tools(home, "claude-code", "grok-build")
+    if synced:
+        sync(home)
+    write(home / ".asink/agents.toml", agent_with(f"readonly = true{tools}", "a"))
+    try:
+        sync(home)
+    except ValueError as error:
+        named = re.findall(r"through the link (\S+),", str(error))
+        assert "links" not in str(error) and "Remove the link, then run" in str(error)
+        assert len(named) == 1 and named[0] in (remove if isinstance(remove, tuple) else (remove,))
+        os.unlink(home / named[0])
+    else:  # Grok Build reads only its own folder, so it finds no copy in a folder below Claude Code's
+        assert tools == "\ntools = ['claude-code']" and any("agents/" in path for path in [*links, *links.values()])
+    try:
+        sync(home)
+    except ValueError as error:  # an old copy with no limits, from before, which the link leaves behind
+        left = re.search(r"would read (\S+), a copy of a that asink wrote but no longer updates, .* Delete it, then run", str(error))
+        assert synced and left
+        (home / left[1]).unlink()
+        sync(home)
+    assert check(home) == []
 
 
 def test_every_folder_linked_into_a_dotfiles_repository_is_fine(home):

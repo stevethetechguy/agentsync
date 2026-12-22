@@ -611,7 +611,7 @@ def _check_links(root: Path, wanted: dict[str, str]) -> set[tuple[int, int, str]
         other = found.setdefault(_folded(hops[-1]), rel)
         if wanted[other] != text:
             raise ValueError(
-                f"{_named(other)} and {_named(rel)} lead to the same file{_joined(root, other, rel)}, but each needs a copy of its own. "
+                f"{_named(other)} and {_named(rel)} lead to the same file{_joined(root, rel, other)}, but each needs a copy of its own. "
                 f"Remove the link, then run {_command(root, 'sync')}."
             )
     return needed
@@ -679,7 +679,7 @@ def _check_reach(root: Path, tools: list[str], limited: dict[str, tuple[str, str
                     break
                 raise ValueError(
                     f"{_named(folder.as_posix())} holds, or links to, more than {MOST_ENTRIES:,} files and folders, too many for asink to check that no link there "
-                    f"leads to another tool's copy of an agent with limits. Move some of them out, or remove a link to so many, then run {_command(root, 'sync')}."
+                    f"leads to another tool's copy of an agent with limits. Move some of them out, or remove a link in it that leads to so many, then run {_command(root, 'sync')}."
                 )
 
 
@@ -713,30 +713,34 @@ def _hops(path: Path) -> list[tuple[int, int, str]]:
 
 
 def _joined(root: Path, one: str, other: str) -> str:
-    """For an error: the link that leads two paths to one file. Not a link both follow, nor one on the way to it, as from
-    ~/.claude to a dotfiles repository: the last that the path with more of them follows. Both paths' last, if they have as many."""
+    """For an error: the link to remove, so that two paths no longer lead to one file. Never one both follow. The first at or
+    below a tool's folder of agents, if there is one, since a link above it, such as ~/.claude to your dotfiles, holds all of a
+    tool's settings. Or else the last on the path that follows more of them, which is the one that joins the two."""
     first, second = _links_on(root, one), _links_on(root, other)
-    ends = [[link for link in links if link not in others] for links, others in ((first, second), (second, first))]
-    most = max(map(len, ends))
-    links = [_named(links[-1]) for links in ends if links and len(links) == most]
-    return f", through the link{'s' if len(links) > 1 else ''} {' and '.join(links)}" if links else ""
+    ends = [{link: inner for link, inner in links.items() if link not in others} for links, others in ((first, second), (second, first))]
+    inner = [link for links in ends for link, inner in links.items() if inner]
+    outer = [*max(ends, key=len)]
+    return f", through the link {_named(inner[0] if inner else outer[-1])}" if inner or outer else ""
 
 
-def _links_on(root: Path, rel: str) -> list[str]:
-    """Each symlink, or on Windows, junction, followed on the way to rel, in order, as a path from root."""
+def _links_on(root: Path, rel: str) -> dict[str, bool]:
+    """Each symlink, or on Windows, junction, followed on the way to rel, in order, as a path from root, and whether
+    it's at or below the folder of agents rel is in, rather than on the way there."""
+    above = next(len(Path(folder).parts) for folder in _copy_folders(root) if Path(rel).is_relative_to(folder)) - 1
     root = _real(root)
-    place, parts, links = root, [*reversed(Path(rel).parts)], []
+    place, links = root, {}
+    parts = [*reversed([(part, index >= above) for index, part in enumerate(Path(rel).parts)])]
     while parts and len(links) < 100:
-        part = parts.pop()
+        part, inner = parts.pop()
         if part == "..":
             place = place.parent
             continue
         place /= part
         if place.is_symlink() or place.is_junction():
-            links.append(place.relative_to(root).as_posix() if place.is_relative_to(root) else _from_home(place))
+            links.setdefault(place.relative_to(root).as_posix() if place.is_relative_to(root) else _from_home(place), inner)
             target = Path(os.readlink(place).removeprefix("\\\\?\\"))  # which Windows puts before a whole path
             place = Path(target.anchor) if target.is_absolute() else place.parent
-            parts += reversed(target.parts[1:] if target.is_absolute() else target.parts)
+            parts += [(part, inner) for part in reversed(target.parts[1:] if target.is_absolute() else target.parts)]
     return links
 
 
