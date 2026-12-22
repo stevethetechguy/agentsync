@@ -1596,6 +1596,7 @@ def test_global_hooks_on_windows_run_asink_never_the_projects_asink_cmd(home, tm
     cmd = os.environ.get("COMSPEC", rf"{os.environ['SystemRoot']}\System32\cmd.exe")
     powershell = rf"{os.environ['SystemRoot']}\System32\WindowsPowerShell\v1.0\powershell.exe"
     pwsh = shutil.which("pwsh")  # PowerShell 7, Codex's first choice, which passes quotes to programs in its own way
+    assert pwsh or not os.environ.get("CI")  # never skipped in CI, as GitHub's Windows runners have it
     bash = Path(os.environ.get("ProgramFiles", r"C:\Program Files"), "Git", "bin", "bash.exe")  # Claude Code's choice
 
     def run(command, shell):
