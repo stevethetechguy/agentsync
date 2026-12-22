@@ -666,7 +666,7 @@ def _hook_files(root: Path, tools: list[str]) -> dict[str, tuple[str | None, lis
     return changes
 
 
-def _hook_rewrites(root: Path) -> tuple[dict[str, tuple[str, list[str]]], list[str]]:
+def _hook_rewrites(root: Path) -> tuple[dict[str, tuple[str, list[str]]], list[Exception]]:
     """The settings files whose hooks of asink's run asink otherwise than this asink writes them, such as
     by name, as before 0.15.1: each one's text with those commands rewritten where they are, and the
     commands. Then what's wrong with each file that can't be rewritten, which doesn't stop the others.
@@ -690,7 +690,7 @@ def _hook_rewrites(root: Path) -> tuple[dict[str, tuple[str, list[str]]], list[s
             if stale:
                 rewrites[rel] = _settings_text(settings, raw), stale
         except (OSError, ValueError) as error:
-            problems.append(_message(error))
+            problems.append(error)
     return rewrites, problems
 
 
@@ -699,7 +699,8 @@ def _sync_hooks(root: Path) -> tuple[list[str], list[str]]:
     run asink otherwise than this asink writes them, in every file it can, once the checks init --global
     makes pass. What it changed, and what's wrong with the files it couldn't. Never from a hook, since in
     a session, asink may be a project's own. A hook is never added or taken out."""
-    rewrites, problems = _hook_rewrites(root)
+    rewrites, errors = _hook_rewrites(root)
+    problems = [_message(error) for error in errors]
     if not rewrites:
         return [], problems
     try:
@@ -718,12 +719,13 @@ def _sync_hooks(root: Path) -> tuple[list[str], list[str]]:
 def _hook_notice(root: Path) -> str | None:
     """A line for you, from a global hook as a session starts, when asink's global hooks run asink
     otherwise than this asink writes them. Not for the AI, which shouldn't fix it: run in a project,
-    asink could name that project's Python in every hook. None if all is well. If sync --global can't
-    update any of them, it points to check --global, which says why."""
-    rewrites, problems = _hook_rewrites(root)
+    asink could name that project's Python in every hook. If asink's Python can't be named in one, and
+    sync --global can't update any other, it points to check --global, which says why. None if all is well,
+    or a settings file can't be read, since its hooks may be up to date. check --global explains that too."""
+    rewrites, errors = _hook_rewrites(root)
     stale = [command for _, commands in rewrites.values() for command in commands]
     if not stale:
-        return "asink: asink can't update your global hooks. Run asink check --global in a terminal to see why." if problems else None
+        return "asink: asink can't update your global hooks. Run asink check --global in a terminal to see why." if any(isinstance(error, HookCommandError) for error in errors) else None
     how = "run asink by name, as before 0.15.1" if any(command.startswith(HOOK_COMMAND) for command in stale) else "run a Python other than this asink's"
     return f"asink: your global hooks {how}. Run asink sync --global in a terminal, outside any project, to update them."
 
@@ -809,6 +811,10 @@ def _ours(command: object, event: str) -> bool:
     python = rf"(?:{word} /d /c )?{word} -E -P -m "  # on Windows, Codex's may start with cmd.exe (_shell_word)
     found = isinstance(command, str) and re.fullmatch(rf"{HOOK_COMMAND} --hook {re.escape(event)}|(?:{python})?{HOOK_COMMAND} --global --hook {re.escape(event)}", command)
     return bool(found)
+
+
+class HookCommandError(ValueError):
+    """asink's Python has a path that can't be written in a tool's hooks."""
 
 
 def _hook_command(root: Path, setting: str, event: str) -> str:
@@ -909,7 +915,7 @@ def _shell_word(path: str, setting: str, windows: bool = os.name == "nt") -> str
         # PowerShell and cmd.exe both run cmd.exe by its own full path, which needs no quotes, and hand it the path in
         # quotes. It keeps those only around a path with no symbols (cmd /?). /d skips the commands AutoRun sets.
         if not re.fullmatch(r"[\w\\.:' -]+", path):
-            raise ValueError(
+            raise HookCommandError(
                 f"on Windows, Codex runs the hooks in {setting} through PowerShell or cmd.exe, and there's no way to write a path such as "
                 f"{_named(_from_home(Path(path)))} that both run. Install asink where its path has no symbols, then run {_command(Path.home(), 'init')}."
             )
@@ -917,7 +923,7 @@ def _shell_word(path: str, setting: str, windows: bool = os.name == "nt") -> str
     if "cmd-escaped" not in shells:
         return path.replace("\\", "/") if plain else None
     if not plain:
-        raise ValueError(
+        raise HookCommandError(
             f"with GROK_SHELL set to cmd, Grok Build runs the hooks in {setting} through cmd.exe, which can't run a path that needs quotes, "
             f"as {_named(_from_home(Path(path)))} does, since Grok Build escapes them, and which would look for asink in the project's folder first. "
             f"Install asink where its path has no spaces or symbols, or set GROK_SHELL to powershell, then run {_command(Path.home(), 'init')}."

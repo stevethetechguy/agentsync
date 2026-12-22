@@ -1401,6 +1401,20 @@ def test_a_global_hook_tells_you_when_asink_cant_update_its_global_hooks(home, t
     assert "Install asink where its path has no " in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("broken", [b"// yours\n", b'{"theme": "\xff"}\n'])
+def test_a_global_hook_says_nothing_of_a_settings_file_asink_cant_read(home, capsys, broken):
+    # Its hooks may be up to date, as here, so asink can't say they aren't. check --global says what's wrong with the file.
+    write(home / ".asink/agents.toml", BUILDER)
+    init(home, ["gemini-cli"])
+    settings = home / ".gemini/settings.json"
+    settings.write_bytes(broken + settings.read_bytes())
+    capsys.readouterr()
+    assert cli.main(["sync", "--global", "--hook", "SessionStart"]) == 0
+    assert capsys.readouterr() == ("", "")
+    assert cli.main(["check", "--global"]) == 1
+    assert "error  ~/.gemini/settings.json isn't " in capsys.readouterr().out
+
+
 def test_a_settings_file_that_isnt_utf_8_is_named(home, capsys):
     write(home / ".asink/agents.toml", BUILDER)
     init(home, ["gemini-cli"])
