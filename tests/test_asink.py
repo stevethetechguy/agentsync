@@ -1364,6 +1364,7 @@ def test_sync_global_by_hand_rewrites_asinks_global_hooks_where_they_are(home, m
 def test_sync_global_by_hand_leaves_asinks_global_hooks_if_its_python_wont_do(home, tmp_path, monkeypatch, capsys):
     old = old_global_hooks(home, monkeypatch)
     (home / ".claude/agents/demo-builder.md").unlink()
+    write(tmp_path / ".cache/uv/CACHEDIR.TAG", "")
     monkeypatch.setattr(cli.sys, "prefix", str(tmp_path / ".cache/uv/archive-v0/x1Yz"))  # as uvx runs asink
     capsys.readouterr()
     assert cli.main(["sync", "--global"]) == 1
@@ -1371,8 +1372,8 @@ def test_sync_global_by_hand_leaves_asinks_global_hooks_if_its_python_wont_do(ho
     assert out == "wrote ~/.claude/agents/demo-builder.md\n"  # the copies are synced all the same
     files = ", ".join(f"~/{rel}" for rel in old)
     assert err == (
-        f"asink: didn't update asink's hooks in {files}: asink is running from uv's cache, as uvx runs it, and uv deletes it when it "
-        f"cleans the cache, so your global hooks would stop working. {INSTALL}.\n"
+        f"asink: didn't update asink's hooks in {files}: asink is running from uv's cache, as uvx and uv run --with run it, and uv deletes it when it "
+        f"cleans the cache or sooner, so your global hooks would stop working. {INSTALL}.\n"
     )
     assert {rel: (home / rel).read_text() for rel in old} == old
     assert cli.sync(home) == []  # as watch syncs, which never rewrites them either
@@ -1410,19 +1411,21 @@ def test_init_global_names_asinks_python_with_no_dot_dot(home, monkeypatch):
 INSTALL = "Install asink with uv tool install asink-cli or pipx install asink-cli, then run asink init --global"
 
 
-@pytest.mark.parametrize("where", ["uv's cache", "the project's .venv"])
+@pytest.mark.parametrize("where", ["archive-v0/x1Yz", "builds-v0/.tmpgQ38hg", "environments-v2/s-9b5fbedf3cc6968a", "the project's .venv"])
 def test_init_global_refuses_a_python_your_hooks_cant_count_on(home, tmp_path, monkeypatch, where):
     project = make_project(tmp_path / "project")
     (project / ".git").mkdir()
     monkeypatch.chdir(project / ".asink")  # a subfolder of the project
-    prefix = tmp_path / ".cache/uv/archive-v0/x1Yz" if where == "uv's cache" else project / ".venv"
+    cached = where != "the project's .venv"  # as uvx, uv run --with and uv run <script> run asink
+    prefix = tmp_path / ".cache/uv" / where if cached else project / ".venv"
+    write(tmp_path / ".cache/uv/CACHEDIR.TAG", "")
     monkeypatch.setattr(cli.sys, "prefix", str(prefix))
     with pytest.raises(ValueError) as raised:
         init(home, ["codex"])
     assert list(home.iterdir()) == []  # before it changes any file
-    if where == "uv's cache":
+    if cached:
         assert str(raised.value) == (
-            "asink is running from uv's cache, as uvx runs it, and uv deletes it when it cleans the cache, so your global hooks would stop "
+            "asink is running from uv's cache, as uvx and uv run --with run it, and uv deletes it when it cleans the cache or sooner, so your global hooks would stop "
             f"working. {INSTALL}."
         )
     else:
@@ -1432,6 +1435,14 @@ def test_init_global_refuses_a_python_your_hooks_cant_count_on(home, tmp_path, m
         )
         monkeypatch.chdir(tmp_path)  # outside the project, it's a Python like any other
         assert "wrote .asink/config.toml" in init(home, ["codex"])
+
+
+@pytest.mark.parametrize("where", ["tools-v2/asink", "uv/tools/asink-cli"])
+def test_init_global_takes_a_python_outside_uvs_cache(home, tmp_path, monkeypatch, where):
+    # uv marks its cache with CACHEDIR.TAG, but every virtualenv it makes too.
+    write(tmp_path / where / "CACHEDIR.TAG", "")
+    monkeypatch.setattr(cli.sys, "prefix", str(tmp_path / where))
+    assert "wrote .asink/config.toml" in init(home, ["codex"])
 
 
 def test_init_global_refuses_a_python_that_doesnt_run_this_asink(home, tmp_path, monkeypatch):
