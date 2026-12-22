@@ -75,7 +75,7 @@ Each agent is an `[agents.<name>]` section. The name is lowercase letters, digit
 |---|---|---|
 | `description` | required | When to use the agent. The tools show it, and use it to decide when to delegate. |
 | `readonly` | optional | `true` keeps the agent from editing files, running commands and using MCP servers, in each tool's own way. [Limiting an agent](#limiting-an-agent) says which tools can. |
-| `can` | optional | What the agent can do beyond reading: any of `edit`, `shell` and `web`, such as `["edit", "web"]`. Everything else is withheld. Not with `readonly`. |
+| `can` | optional | What the agent can do beyond reading: any of `edit`, `shell` and `web`, such as `["edit", "web"]`. The tools for everything else are withheld, but with `shell`, a command can still change files and reach the network. Not with `readonly`. |
 | `mcp` | optional | The MCP servers an agent with `readonly` or `can` can still use, by name, such as `["github"]`. |
 | `model` | optional | The model the agent uses in each tool, such as `{ claude-code = "opus" }`. [Choosing models](#choosing-models) has more. |
 | `tools` | optional | The tools that get the agent, such as `["gemini-cli"]`. Without it, the agent goes to every tool in `.asink/config.toml`. |
@@ -99,8 +99,10 @@ instructions = '''
 ```
 
 - `readonly = true` is each tool's read-only mode: no edits, no commands that change anything, and no MCP servers except those in `mcp`. Whether the agent can use the web differs: it can in Grok Build's Terminal UI, and can't in Claude Code or Gemini CLI.
-- `can` lists what the agent can do beyond reading: `edit` files, run commands with `shell`, and search and fetch from the `web`. Everything it doesn't list is withheld, and so is every MCP server `mcp` doesn't name. `can = []` leaves only reading.
+- `can` lists what the agent can do beyond reading: `edit` files, run commands with `shell`, and search and fetch from the `web`. The tools for anything it doesn't list are withheld, and so is every MCP server `mcp` doesn't name. `can = []` leaves only reading.
+- `shell` reaches further than its name. A command can change files, as `sed -i` does, and reach the network, as `curl` does. So `shell` without `edit` or `web` takes away only the tools for those, and doesn't stop the agent doing either. To keep an agent from changing files, leave out `shell` too.
 - `mcp` names servers you've set up in each tool's own settings. asink never sets one up, so no copy it writes can start a program. A name is letters, digits, hyphens and single underscores between them.
+- Write a server's name as it appears in the names of its tools. Claude Code turns any other character, such as a space or `.`, into `_`, so `my.server` is `my_server` there. It gives a plugin's server a longer name, such as `plugin_my-plugin_github`, and a claude.ai connector one that starts with `claude_ai_`. Gemini CLI can't take a name with `_`, so for an agent that goes to both, name the server `my-server` in each tool's settings.
 
 In Claude Code and Gemini CLI, a limited agent gets an exact list of tools:
 
@@ -116,7 +118,7 @@ Any other tool is withheld too, such as Claude Code's `Agent` and `TodoWrite`. G
 
 ### What each tool can enforce
 
-asink never writes a copy that looks limited but isn't. If an agent goes to a tool that can't enforce its limits, `sync`, `check` and `init` stop with an error before any file changes:
+asink never writes a limit into a copy for a tool that won't enforce it. If an agent goes to a tool that can't enforce its limits, `sync`, `check` and `init` stop with an error before any file changes:
 
 | | Claude Code | Gemini CLI | Grok Build | Codex | Antigravity |
 |---|---|---|---|---|---|
@@ -126,6 +128,8 @@ asink never writes a copy that looks limited but isn't. If an agent goes to a to
 | `can = ["edit", "shell", "web"]`, or any with `edit` or `shell` | yes | yes | no | no | no |
 | `readonly = true` with `mcp = ["github"]` | yes | yes | no | no | no |
 | `readonly = true` with `mcp = ["my_server"]`, or any name with `_` | yes | no | no | no | no |
+
+"Yes" means the tool withholds the tools for everything the agent doesn't list. It doesn't limit what a command does: with `shell`, an agent can still change files and reach the network, whether or not it has `edit` or `web`.
 
 - **Codex** can't keep an agent off your MCP servers, or from editing files or using the web.
 - **Antigravity** gives every agent every MCP server you've set up there, whatever the agent's copy says.
@@ -304,7 +308,7 @@ uv tool uninstall asink-cli    # or: pipx uninstall asink-cli
 
 From 0.16.0, a `readonly` agent can't go to Codex or Antigravity, since neither can enforce it: before, its Codex copy had no limits, and its Antigravity copy could use every MCP server. If one of yours goes to either, every sync, check and hook stops with [an error](#what-each-tool-can-enforce), and every copy stays as it was until you do one of these:
 
-- Give the agent the `tools` list the error names, which leaves those tools out. The next sync removes its copies there.
+- Give the agent the `tools` list the error names, which leaves those tools out. The next sync removes its copies there. If the agent goes only to Codex or Antigravity, the error has no list to name: to keep `readonly`, give the agent a tool from your `config.toml` that can enforce it, such as `tools = ["claude-code"]`.
 - Drop `readonly`, if the agent may edit files, run commands and use your MCP servers in every tool.
 
 Do the same in `.asink/agents.local.toml` and `~/.asink/agents.toml`. Other agents' copies don't change. Everyone who works in a project needs 0.16.0 before its agents use `can`, `mcp` or `model`: an older asink stops at a field it doesn't know, rather than write a copy without it.
