@@ -11,6 +11,8 @@ uv run pytest
 
 All the code is in `src/asink/cli.py`. It uses only the Python standard library and questionary, for the checkboxes in `asink init`. Please don't add other dependencies.
 
+How asink is put together, and why, is in [ARCHITECTURE.md](ARCHITECTURE.md), with diagrams in `diagrams/`. Update it when you change the structure.
+
 Work on a branch, and open a pull request against `main`. The tests run on every pull request, on macOS with only the oldest Python, and on every one once it's merged. Once a week, Dependabot opens a pull request that updates the GitHub Actions the workflows use.
 
 ## Releasing

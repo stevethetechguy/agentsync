@@ -1,0 +1,38 @@
+@startuml
+title asink: system context
+left to right direction
+skinparam rectangleBorderColor #444444
+
+actor "You" as you
+actor "CI" as ci
+actor "A hostile cloned repository" as hostile
+rectangle "asink\none command-line program\n(src/asink/cli.py)" as asink
+rectangle "Coding tools\nClaude Code, Codex, Gemini CLI,\nGrok Build (Terminal UI, Agents Window),\nAntigravity" as tools
+actor "The AI in a tool" as ai
+database "Project (a git repository)\n.asink/agents.toml, agents.local.toml, config.toml,\nthe copies in each tool's agents folder,\nthe tools' hook settings, .gitignore" as project
+database "Home folder (~-~-global)\n<U+007E>/.asink/, and each tool's folders there" as home
+cloud "PyPI" as pypi
+rectangle "uv or pipx" as installer
+rectangle "Your hook scripts\n.asink/hooks/ (Hooks)" as scripts #DDEEFF
+
+you --> asink : init, sync, check, watch, upgrade
+ci --> asink : asink check\n(exit 1 if anything is wrong)
+tools --> asink : hook: asink sync ~-~-hook <event>\nat session start, after an AI edit
+asink --> tools : hook reply: nothing,\nor the problem as JSON
+tools --> asink : Hooks: asink hook <tool> <event> <fingerprint>,\nwith the tool's own JSON on stdin
+asink --> scripts : Hooks: runs the hooks that match,\nwith one JSON shape for every tool
+asink --> tools : Hooks: the scripts' answer in the tool's format:\nnothing, block, context, or keep working
+tools --> ai : shows the problem,\nwhich the AI can fix
+tools --> project : read the copies,\nand run the entries in their settings\nonce you trust the folder
+asink --> project : reads asink's files;\nwrites copies, hooks, .gitignore lines
+asink --> home : the same, with ~-~-global
+asink --> pypi : upgrade only: versions (HTTPS)
+asink --> installer : upgrade only: reinstall asink
+hostile ..> project : supplies every file in it,\nsymlinks and hook scripts included
+
+note bottom of scripts
+  Blue: hooks, approved 2026-12-21, not built.
+  asink never runs a hook itself:
+  only a tool's entry, through asink hook, does.
+end note
+@enduml
