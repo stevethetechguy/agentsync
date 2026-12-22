@@ -133,7 +133,7 @@ asink never writes a limit into a copy for a tool that won't enforce it. If an a
 
 - **Codex** can't keep an agent off your MCP servers, or from editing files or using the web.
 - **Antigravity** gives every agent every MCP server you've set up there, whatever the agent's copy says.
-- **Grok Build**'s `readonly` takes away edits, commands and MCP servers together, and leaves the web on in its Terminal UI. Its Agents Window gives none of these agents the web, so `can = ["web"]` is stricter there.
+- **Grok Build**'s `readonly` takes away edits, commands and MCP servers together, and leaves the web on in its Terminal UI. Its Agents Window gives none of these agents the web, so `can = ["web"]` is stricter there. Run from the `grok` command line, a read-only agent can't start another agent either, but it can still send a message to an agent in the session that has no limits, which may then act on it.
 - **Gemini CLI** reads `mcp_my_server_*` as a server named `my`, so it can't be given one with `_` in its name.
 
 The error names the tools and the fix:
@@ -142,7 +142,7 @@ The error names the tools and the fix:
 asink: .asink/agents.toml: [agents.reviewer]: Codex can't keep an agent from editing files, and Antigravity can't keep one off your MCP servers, so reviewer can't be readonly there. Leave them out with tools = ["claude-code", "gemini-cli", "grok-build"], or drop readonly.
 ```
 
-An agent's `tools` decides where asink writes its copies, not which tools read them. Grok Build also reads `.claude/agents/`, and its Agents Window ignores the list of tools in a Claude Code copy. So an agent that goes to Claude Code but not to Grok Build can still turn up in Grok Build, without its limits. Other tools, such as Copilot and Goose, read `.claude/agents/` or `.agents/agents/` too.
+An agent's `tools` decides where asink writes its copies, not which tools read them. Grok Build also reads `.claude/agents/`, so an agent that goes to Claude Code but not to Grok Build still turns up there, without all its limits. From the `grok` command line, a read-only one can't edit files or run commands, but can use your MCP servers. Its Agents Window ignores the list of tools in a Claude Code copy. Other tools, such as Copilot and Goose, read `.claude/agents/` or `.agents/agents/` too.
 
 ### Choosing models
 
