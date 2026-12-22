@@ -2072,6 +2072,85 @@ def test_symlinks_inside_the_project_keep_working(tmp_path):
     assert check(root) == []
 
 
+def link_to(link, target):
+    """symlink(), with a relative target, as a repository commits one, and which may not exist yet."""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(os.path.relpath(target, link.parent), link, target_is_directory=target.suffix != ".md")
+    except OSError:
+        if os.environ.get("CI"):
+            raise  # never skipped there, as GitHub's Windows runners can make them
+        pytest.skip("can't make symlinks here")
+
+
+def test_a_link_to_nothing_yet_in_a_linked_folder_is_followed_from_where_it_is(tmp_path):
+    # Python on Windows would take it from .cursor/, and so out of the project.
+    (tmp_path / "deep/shared").mkdir(parents=True)
+    link_to(tmp_path / ".cursor", tmp_path / "deep/shared")
+    link_to(tmp_path / "deep/shared/agents", tmp_path / "elsewhere/agents")
+    assert cli._inside(tmp_path, ".cursor/agents/x.md") == tmp_path.resolve() / "elsewhere/agents/x.md"
+
+
+COPY = ".cursor/agents/demo-builder.md"
+
+
+@pytest.mark.parametrize("links", [
+    {COPY: "linked/new.md"},
+    {".cursor/agents": "linked/new/agents"},  # a folder
+    {COPY: "one.md", "one.md": "two.md", "two.md": "linked/new.md"},  # a chain
+    {COPY: "deep/linked/new.md", "deep/linked": "linked"},  # through two linked folders
+    {COPY: "a/b/c/flat/new.md", "a/b/c/flat": "flat", "flat/new.md": "../other/new.md"},  # a link in a linked folder
+    {".gitignore": "linked/new.md"},
+    {".claude/settings.json": "linked/new.md"},
+])
+def test_a_link_to_nothing_yet_never_leads_out_of_the_project_through_a_linked_folder(tmp_path, links):
+    # Python's realpath on Windows leaves the linked folder in the path of a file that doesn't exist yet.
+    root, other = make_project(tmp_path / "project", BUILDER), tmp_path / "other"
+    write(root / ".asink/agents.local.toml", NOTES)  # so sync writes .gitignore too
+    other.mkdir()
+    link_to(root / "linked", other)
+    for link, target in links.items():
+        link_to(root / link, root / target)
+    before = snapshot(root)
+    for run in (init, *([] if ".claude/settings.json" in links else [sync, check])):  # sync leaves settings files alone
+        with pytest.raises(ValueError, match=OUT_OF_THE_PROJECT):
+            run(root)
+    assert snapshot(other) == {} and snapshot(root) == before
+
+
+def test_a_link_to_nothing_yet_never_leads_into_gits_own_files_through_a_linked_folder(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    (root / ".git/hooks").mkdir(parents=True)
+    link_to(root / "linked", root / ".git/hooks")
+    link_to(root / COPY, root / "linked/new.md")
+    with pytest.raises(ValueError, match=rf"^{re.escape(COPY)} leads to \.git/hooks/new\.md, among git's own files"):
+        sync(root)
+    assert list((root / ".git/hooks").iterdir()) == []
+
+
+@pytest.mark.parametrize("links, place", [
+    ({COPY: "linked/new.md"}, "shared/deep/new.md"),
+    ({COPY: "linked/one.md", "shared/deep/one.md": "shared/new.md"}, "shared/new.md"),  # each link from where it is
+    ({".cursor/agents": "linked/new"}, "shared/deep/new/demo-builder.md"),
+])
+def test_a_link_to_nothing_yet_in_the_project_keeps_working(tmp_path, links, place):
+    root = make_project(tmp_path, BUILDER)
+    set_tools(root, "grok-build")
+    (root / "shared/deep").mkdir(parents=True)
+    link_to(root / "linked", root / "shared/deep")
+    for link, target in links.items():
+        link_to(root / link, root / target)
+    assert cli._inside(root, COPY) == root.resolve() / place
+    sync(root)
+    assert "You build things." in (root / place).read_text()
+    assert check(root) == []
+
+
+def test_a_link_by_its_full_path_to_nothing_yet_in_the_project_keeps_working(tmp_path):
+    symlink(tmp_path / ".cursor/agents", tmp_path / "shared/new")  # which Windows gives back as \\?\C:\...
+    assert cli._inside(tmp_path, COPY) == tmp_path.resolve() / "shared/new/demo-builder.md"
+
+
 def test_your_home_folder_follows_symlinks_as_dotfiles_use_them(home, tmp_path):
     dotfiles = tmp_path / "dotfiles"
     write(dotfiles / "claude/settings.json", '{"theme": "dark"}')
