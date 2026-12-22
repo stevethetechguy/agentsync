@@ -665,42 +665,53 @@ def _hook_files(root: Path, tools: list[str]) -> dict[str, tuple[str | None, lis
     return changes
 
 
-def _hook_rewrites(root: Path) -> dict[str, tuple[str, list[str]]]:
+def _hook_rewrites(root: Path) -> tuple[dict[str, tuple[str, list[str]]], list[str]]:
     """The settings files whose hooks of asink's run asink otherwise than this asink writes them, such as
     by name, as before 0.15.1: each one's text with those commands rewritten where they are, and the
-    commands. Nothing is added or taken out, which init does. For sync --global, and a hook's notice."""
-    rewrites = {}
+    commands. Then what's wrong with each file that can't be rewritten, which doesn't stop the others.
+    Nothing is added or taken out, which init does. For sync --global, and a hook's notice."""
+    rewrites, problems = {}, []
     for setting in HOOK_FILES:
         rel = _at(root, setting)
         path = root / rel
-        raw = path.read_text(encoding="utf-8") if path.exists() else ""
-        if HOOK_COMMAND not in raw:
-            continue  # no hook of asink's
-        settings, grouped, stale = _settings(raw, rel), setting == GROUPED_HOOK_FILE, []
-        events = settings.get(HOOK_GROUP if grouped else "hooks")
-        for name, entries in events.items() if isinstance(events, dict) else []:
-            event = "antigravity" if grouped else name
-            for _, hook in _asinks_hooks(entries, event):
-                if hook["command"] != (now := _hook_command(root, setting, event)):
-                    stale.append(hook["command"])
-                    hook["command"] = now
-        if stale:
-            rewrites[rel] = _settings_text(settings, raw), stale
-    return rewrites
+        try:
+            raw = path.read_text(encoding="utf-8") if path.exists() else ""
+            if HOOK_COMMAND not in raw:
+                continue  # no hook of asink's
+            settings, grouped, stale = _settings(raw, rel), setting == GROUPED_HOOK_FILE, []
+            events = settings.get(HOOK_GROUP if grouped else "hooks")
+            for name, entries in events.items() if isinstance(events, dict) else []:
+                event = "antigravity" if grouped else name
+                for _, hook in _asinks_hooks(entries, event):
+                    if hook["command"] != (now := _hook_command(root, setting, event)):
+                        stale.append(hook["command"])
+                        hook["command"] = now
+            if stale:
+                rewrites[rel] = _settings_text(settings, raw), stale
+        except (OSError, ValueError) as error:
+            problems.append(_message(error))
+    return rewrites, problems
 
 
-def _sync_hooks(root: Path) -> list[str]:
+def _sync_hooks(root: Path) -> tuple[list[str], list[str]]:
     """What sync --global run by hand does after the copies: rewrite asink's hooks in your home folder that
-    run asink otherwise than this asink writes them, once the checks init --global makes pass, and say so.
-    Never from a hook, since in a session, asink may be a project's own. A hook is never added or taken out."""
-    rewrites = _hook_rewrites(root)
+    run asink otherwise than this asink writes them, in every file it can, once the checks init --global
+    makes pass. What it changed, and what's wrong with the files it couldn't. Never from a hook, since in
+    a session, asink may be a project's own. A hook is never added or taken out."""
+    rewrites, problems = _hook_rewrites(root)
     if not rewrites:
-        return []
+        return [], problems
     try:
         _check_python()
     except ValueError as error:
-        raise ValueError(f"didn't update asink's hooks in {', '.join(map(_named, rewrites))}: {error}") from None
-    return _apply(root, {rel: text for rel, (text, _) in rewrites.items()})
+        return [], [f"didn't update asink's hooks in {', '.join(map(_named, rewrites))}: {error}", *problems]
+    changes = []
+    for rel, (text, _) in rewrites.items():
+        try:
+            changes += _apply(root, {rel: text})
+        except (OSError, ValueError) as error:
+            problems.append(_message(error))
+    return changes, problems
 
 
 def _hook_notice(root: Path) -> str | None:
@@ -709,7 +720,7 @@ def _hook_notice(root: Path) -> str | None:
     asink could name that project's Python in every hook. None if all is well, or a settings file
     can't be read, which check --global explains."""
     try:
-        stale = [command for _, commands in _hook_rewrites(root).values() for command in commands]
+        stale = [command for _, commands in _hook_rewrites(root)[0].values() for command in commands]
     except (OSError, ValueError):
         return None
     if not stale:
@@ -1136,8 +1147,12 @@ def main(argv: list[str] | None = None) -> int:
             if not args.hook:  # a hook prints only JSON, which some tools insist on
                 for change in changes:
                     print(shown(change, root))
-                for change in _sync_hooks(root) if is_home(root) else []:  # by hand only, never from a hook
+                changes, problems = _sync_hooks(root) if is_home(root) else ([], [])  # by hand only, never from a hook
+                for change in changes:
                     print(shown(change, root))
+                for problem in problems:
+                    failed(ValueError(shown(problem, root)))
+                return 1 if problems else 0
             elif is_home(root) and args.hook in ("SessionStart", "sessionStart") and (notice := _hook_notice(root)):
                 # systemMessage, which these tools show you, not the AI. Antigravity has nothing like it, and the
                 # Agents Window shows nothing at a session's start, so they say nothing.

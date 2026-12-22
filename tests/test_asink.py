@@ -1203,7 +1203,7 @@ def test_with_grok_shell_cmd_a_path_that_needs_quotes_stops_init_global(home, mo
 
 
 @pytest.mark.parametrize("path", [r"C:\Users\Tom & Co\python.exe", r"C:\Program Files (x86)\python.exe", r"C:\Users\$sam\python.exe", r"C:\Users\100% Sam\python.exe"])
-def test_a_path_no_quoting_gives_codexs_shells_alike_stops_asink_with_nothing_half_written(home, monkeypatch, capsys, path):
+def test_a_path_no_quoting_gives_codexs_shells_alike_stops_init_and_sync_updates_the_other_tools_hooks(home, monkeypatch, capsys, path):
     # PowerShell expands $ in quotes, and cmd.exe %, and it drops the quotes around a path with & or (. Never asink by name instead.
     old = old_global_hooks(home, monkeypatch)
     monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
@@ -1214,12 +1214,18 @@ def test_a_path_no_quoting_gives_codexs_shells_alike_stops_asink_with_nothing_ha
         f"{cli._named(cli._from_home(Path(path)))} that both run. Install asink where its path has no symbols, then run asink init --global."
     )
     capsys.readouterr()
-    for command in (["init", "--global"], ["sync", "--global"]):
-        assert cli.main(command) == 1
-        assert capsys.readouterr() == ("", f"asink: {cli.shown(message, home)}\n")
+    assert cli.main(["init", "--global"]) == 1
+    assert capsys.readouterr() == ("", f"asink: {cli.shown(message, home)}\n")
+    assert {rel: (home / rel).read_text() for rel in old} == old  # no tool's hooks, not only Codex's
+    assert cli.main(["sync", "--global"]) == 1
+    # Antigravity's run the path in quotes. The others' never look in the project's folder, so they run asink by name.
+    assert capsys.readouterr() == ("updated ~/.gemini/config/hooks.json\n", f"asink: {cli.shown(message, home)}\n")
+    assert hook_commands(home)[".gemini/config/hooks.json SessionStart"] == [f'"{path}" -E -P -m asink sync --global --hook antigravity']
+    assert {rel: (home / rel).read_text() for rel in old if rel != ".gemini/config/hooks.json"} == {rel: text for rel, text in old.items() if rel != ".gemini/config/hooks.json"}
+    assert cli.main(["sync", "--global"]) == 1  # until Codex's can be written
+    assert capsys.readouterr() == ("", f"asink: {cli.shown(message, home)}\n")
     assert cli.main(["check", "--global"]) == 1
     assert capsys.readouterr().out.splitlines()[-1] == f"error  {cli.shown(message, home)}"
-    assert {rel: (home / rel).read_text() for rel in old} == old  # no tool's hooks, not only Codex's
     init(home, ["antigravity"])  # the others don't need Codex's
     assert cli.main(["check", "--global"]) == 0
 
@@ -1387,6 +1393,28 @@ def test_sync_global_by_hand_rewrites_asinks_global_hooks_where_they_are(home, m
     assert capsys.readouterr() == ("", "")
     assert cli.main(["check", "--global"]) == 1  # for the hook you took out, which init adds back
     assert capsys.readouterr().out.splitlines()[-1].startswith("error  asink's hooks in ~/.claude/settings.json aren't the ones asink init --global adds")
+
+
+def test_sync_global_by_hand_rewrites_the_hooks_it_can_and_reports_each_file_it_cant(home, monkeypatch, capsys):
+    old = old_global_hooks(home, monkeypatch)
+    write(home / ".claude/settings.json", old[".claude/settings.json"] + "}")  # not JSON
+    apply = cli._apply
+
+    def fails(root, changes):  # as for a file you can't write
+        if ".gemini/settings.json" in changes:
+            raise PermissionError(13, "Permission denied", str(home / ".gemini/settings.json"))
+        return apply(root, changes)
+
+    monkeypatch.setattr(cli, "_apply", fails)
+    capsys.readouterr()
+    assert cli.main(["sync", "--global"]) == 1
+    out, err = capsys.readouterr()
+    failed = [".claude/settings.json", ".gemini/settings.json"]
+    assert sorted(out.splitlines()) == sorted(f"updated ~/{rel}" for rel in old if rel not in failed)
+    broken, denied = err.splitlines()
+    assert broken.startswith("asink: ~/.claude/settings.json isn't valid JSON: ")
+    assert denied == "asink: Permission denied: ~/.gemini/settings.json"
+    assert (home / ".claude/settings.json").read_text() == old[".claude/settings.json"] + "}"
 
 
 def test_sync_global_by_hand_leaves_asinks_global_hooks_if_its_python_wont_do(home, tmp_path, monkeypatch, capsys):
