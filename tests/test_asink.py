@@ -1241,6 +1241,23 @@ def test_a_path_no_quoting_gives_codexs_shells_alike_stops_init_and_sync_updates
     assert cli.main(["check", "--global"]) == 0
 
 
+def test_init_global_gives_each_reason_a_tools_hooks_cant_be_written(home, monkeypatch):
+    monkeypatch.setenv("GROK_SHELL", "cmd")
+    monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
+    monkeypatch.setattr(cli, "_python", lambda: r"C:\Users\Tom & Co\python.exe")
+    monkeypatch.setattr(cli, "_check_python", lambda: None)  # which would run that Python
+    with pytest.raises(ValueError) as raised:
+        init(home, list(cli.TOOLS))
+    grok, codex = str(raised.value).split(" Also, ")  # once for Claude Code's and Grok Build's files, since the reason is the same
+    assert grok.startswith("with GROK_SHELL set to cmd, Grok Build runs the hooks in .claude/settings.json through cmd.exe")
+    assert codex.startswith("on Windows, Codex runs the hooks in .codex/hooks.json through PowerShell or cmd.exe")
+    assert codex.endswith(
+        " Or run asink init --global --tools gemini-cli,antigravity, which leaves out claude-code, codex and grok-build and removes any hooks and "
+        "agent copies asink made for them."
+    )
+    assert list(home.iterdir()) == []
+
+
 @pytest.mark.parametrize("grok_shell", ["", "cmd"])
 @pytest.mark.parametrize("python", [r"C:\Users\sam\python.exe", r"C:\Users\Sam Lee\python.exe", r"C:\Users\O'Brien & Co\python.exe", "C:/Users/José/python.exe"])
 def test_on_windows_no_global_hook_cmd_may_run_names_asink(home, monkeypatch, grok_shell, python):

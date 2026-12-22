@@ -878,21 +878,25 @@ def _check_python() -> None:
 
 def _check_hook_commands(root: Path, tools: list[str]) -> None:
     """An error, before init --global changes any file, if asink's Python can't be named in a tool's hooks. It
-    says how to go on without the tools that's true of, and what that removes."""
-    errors: dict[str, ValueError] = {}
+    gives each reason, and says how to go on without the tools that's true of, and what that removes."""
+    left_out: list[str] = []
+    reasons: dict[str, str] = {}  # each once, though it names the first of the settings files it's true of
     for tool in tools:
         for setting in TOOLS[tool][2]:
             try:
                 _hook_command(root, setting, "")  # the event makes no difference
-            except ValueError as error:
-                errors.setdefault(tool, error)
-    if not errors:
+            except HookCommandError as error:
+                reasons.setdefault(str(error).replace(setting, ""), str(error))
+                if tool not in left_out:
+                    left_out.append(tool)
+    if not reasons:
         return
-    message = str(next(iter(errors.values())))
-    if others := [tool for tool in tools if tool not in errors]:
+    message = " Also, ".join(reasons.values())
+    if others := [tool for tool in tools if tool not in left_out]:
+        names = " and ".join(filter(None, [", ".join(left_out[:-1]), left_out[-1]]))
         message += (
-            f" Or run {_command(root, 'init')} --tools {','.join(others)}, which leaves out {' and '.join(errors)} and removes any hooks and "
-            f"agent copies asink made for {'them' if len(errors) > 1 else 'it'}."
+            f" Or run {_command(root, 'init')} --tools {','.join(others)}, which leaves out {names} and removes any hooks and "
+            f"agent copies asink made for {'them' if len(left_out) > 1 else 'it'}."
         )
     raise ValueError(message)
 
