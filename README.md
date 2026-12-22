@@ -59,7 +59,6 @@ It asks which tools you use, adds the sync hooks to their settings and creates `
 ```toml
 [agents.reviewer]
 description = "Reviews code changes for bugs. Use after making edits."
-readonly = true
 instructions = '''
 You review the current changes for bugs, missing tests and unclear names.
 Report what you find. Don't edit files.
@@ -75,11 +74,85 @@ Each agent is an `[agents.<name>]` section. The name is lowercase letters, digit
 | Field | | |
 |---|---|---|
 | `description` | required | When to use the agent. The tools show it, and use it to decide when to delegate. |
-| `readonly` | optional | `true` limits the agent to reading files, in each tool's own way. |
+| `readonly` | optional | `true` keeps the agent from editing files, running commands and using MCP servers, in each tool's own way. [Limiting an agent](#limiting-an-agent) says which tools can. |
+| `can` | optional | What the agent can do beyond reading: any of `edit`, `shell` and `web`, such as `["edit", "web"]`. The tools for everything else are withheld, but with `shell`, a command can still change files and reach the network. Not with `readonly`. |
+| `mcp` | optional | The MCP servers an agent with `readonly` or `can` can still use, by name, such as `["github"]`. |
+| `model` | optional | The model the agent uses in each tool, such as `{ claude-code = "opus" }`. [Choosing models](#choosing-models) has more. |
 | `tools` | optional | The tools that get the agent, such as `["gemini-cli"]`. Without it, the agent goes to every tool in `.asink/config.toml`. |
 | `instructions` | required | What the agent does, usually Markdown. Text between `'''` and `'''` is used exactly as written, with nothing to escape, except that whitespace at the ends of lines, such as spaces and tabs, and blank lines at the end are dropped, as whitespace fixers such as pre-commit's would drop them from the copies. A line that starts with `<<<<<<<` or `>>>>>>>` is taken for a merge conflict, so indent one you mean as an example. |
 
 An unknown field or section is an error, so a typo such as `readOnly` doesn't go unnoticed. So is a file that isn't UTF-8, as TOML requires, rather than characters lost in the copies. A BOM at its start, as Notepad can add, is fine.
+
+### Limiting an agent
+
+An agent with no `readonly` or `can` can use every tool the session has. To limit it, set one of them:
+
+```toml
+[agents.implementer]
+description = "Makes the change a plan describes. Doesn't run commands."
+can = ["edit", "web"]
+mcp = ["github"]
+tools = ["claude-code", "gemini-cli"]
+instructions = '''
+...
+'''
+```
+
+- `readonly = true` is each tool's read-only mode: no edits, no commands that change anything, and no MCP servers except those in `mcp`. Whether the agent can use the web differs: it can in Grok Build's Terminal UI, and can't in Claude Code or Gemini CLI.
+- `can` lists what the agent can do beyond reading: `edit` files, run commands with `shell`, and search and fetch from the `web`. The tools for anything it doesn't list are withheld, and so is every MCP server `mcp` doesn't name. `can = []` leaves only reading.
+- `shell` reaches further than its name. A command can change files, as `sed -i` does, and reach the network, as `curl` does. So `shell` without `edit` or `web` takes away only the tools for those, and doesn't stop the agent doing either. To keep an agent from changing files, leave out `shell` too.
+- `mcp` names servers you've set up in each tool's own settings. asink never sets one up, so no copy it writes can start a program. A name is letters, digits, hyphens and single underscores between them.
+- Write a server's name as it appears in the names of its tools. Claude Code turns any other character, such as a space or `.`, into `_`, so `my.server` is `my_server` there. It gives a plugin's server a longer name, such as `plugin_my-plugin_github`, and a claude.ai connector one that starts with `claude_ai_`. Gemini CLI can't take a name with `_`, so for an agent that goes to both, name the server `my-server` in each tool's settings.
+
+In Claude Code and Gemini CLI, a limited agent gets an exact list of tools:
+
+| | Claude Code | Gemini CLI |
+|---|---|---|
+| Reading, always | `Read`, `Grep`, `Glob` | `read_file`, `read_many_files`, `list_directory`, `glob`, `grep_search` |
+| `edit` | `Edit`, `Write`, `NotebookEdit` | `write_file`, `replace` |
+| `shell` | `Bash`, `PowerShell` | `run_shell_command` |
+| `web` | `WebFetch`, `WebSearch` | `google_web_search`, `web_fetch` |
+| `mcp = ["github"]` | `mcp__github__*` | `mcp_github_*` |
+
+Any other tool is withheld too, such as Claude Code's `Agent` and `TodoWrite`. Grok Build has one limit, `readonly: true`, and gets it for `readonly = true` and for `can = ["web"]`.
+
+### What each tool can enforce
+
+asink never writes a limit into a copy for a tool that won't enforce it. If an agent goes to a tool that can't enforce its limits, `sync`, `check` and `init` stop with an error before any file changes:
+
+| | Claude Code | Gemini CLI | Grok Build | Codex | Antigravity |
+|---|---|---|---|---|---|
+| `readonly = true` | yes | yes | yes | no | no |
+| `can = []` | yes | yes | no | no | no |
+| `can = ["web"]` | yes | yes | yes | no | no |
+| `can = ["edit", "shell", "web"]`, or any with `edit` or `shell` | yes | yes | no | no | no |
+| `readonly = true` with `mcp = ["github"]` | yes | yes | no | no | no |
+| `readonly = true` with `mcp = ["my_server"]`, or any name with `_` | yes | no | no | no | no |
+
+"Yes" means the tool withholds the tools for everything the agent doesn't list. It doesn't limit what a command does: with `shell`, an agent can still change files and reach the network, whether or not it has `edit` or `web`.
+
+- **Codex** can't keep an agent off your MCP servers, or from editing files or using the web.
+- **Antigravity** gives every agent every MCP server you've set up there, whatever the agent's copy says.
+- **Grok Build**'s `readonly` takes away edits, commands and MCP servers together, and leaves the web on in its Terminal UI. Its Agents Window gives none of these agents the web, so `can = ["web"]` is stricter there. Run from the `grok` command line, a read-only agent can't start another agent either, but it can still send a message to an agent in the session that has no limits, which may then act on it.
+- **Gemini CLI** reads `mcp_my_server_*` as a server named `my`, so it can't be given one with `_` in its name.
+
+The error names the tools and the fix:
+
+```text
+asink: .asink/agents.toml: [agents.reviewer]: Codex can't keep an agent from editing files, and Antigravity can't keep one off your MCP servers, so reviewer can't be readonly there. Leave them out with tools = ["claude-code", "gemini-cli", "grok-build"], or drop readonly.
+```
+
+An agent's `tools` decides where asink writes its copies, not which tools read them. Grok Build also reads `.claude/agents/`, so an agent that goes to Claude Code but not to Grok Build still turns up there, without all its limits. From the `grok` command line, a read-only one can't edit files or run commands, but can use your MCP servers. When an agent goes to both, that command line uses Grok Build's own copy, with its limits. Its Agents Window ignores the list of tools in a Claude Code copy. Other tools, such as Copilot and Goose, read `.claude/agents/` or `.agents/agents/` too.
+
+### Choosing models
+
+`model` names a model for each tool, since each has its own:
+
+```toml
+model = { claude-code = "opus", codex = "gpt-6-luna", antigravity = "flash" }
+```
+
+asink writes the name as you give it, and doesn't check that the tool has that model. For Antigravity it's `inherit`, `flash` or `pro`. Grok Build's goes to both its forms. In a tool you don't name, the agent uses the session's model.
 
 ### Local agents
 
@@ -125,20 +198,20 @@ It works as in a project, with your home folder in the project's place. It asks 
 These hooks run in every project you open, so they name the Python asink is installed with by its full path, rather than `asink`, which a tool would look up:
 
 ```text
-/Users/sam/.local/share/uv/tools/asink-cli/bin/python -E -P -m asink sync --global --hook SessionStart
+/Users/sam/.local/share/uv/tools/asink-cli/bin/python -I -m asink sync --global --hook SessionStart
 ```
 
-On Windows, cmd.exe looks for `asink` in the project's folder before it looks on your PATH. Antigravity runs hooks through cmd.exe, and so does Codex where it finds no PowerShell, even in a project you haven't trusted. So with `asink` by name, a cloned repository's `asink.cmd` could run as soon as you opened it. `-E` keeps that Python from reading `PYTHONPATH`, and `-P` from importing a module in the project's folder. A project's hooks still run asink by name, since they're committed for everyone: [What it writes](#what-it-writes) says how to stop cmd.exe looking in a project's folder at all, and what asink does about a program named asink in a project.
+On Windows, cmd.exe looks for `asink` in the project's folder before it looks on your PATH. Antigravity runs hooks through cmd.exe, and so does Codex where it finds no PowerShell, even in a project you haven't trusted. So with `asink` by name, a cloned repository's `asink.cmd` could run as soon as you opened it. `-I` keeps that Python from reading `PYTHONPATH` and `PYTHONUSERBASE`, which a project could set for a tool, and from importing a module in the project's folder. A project's hooks still run asink by name, since they're committed for everyone: [What it writes](#what-it-writes) says how to stop cmd.exe looking in a project's folder at all, and what asink does about a program named asink in a project.
 
-The path is quoted where each tool's shell needs it. On Windows, Claude Code, Gemini CLI and Grok Build run hooks through PowerShell or Git Bash, which read quotes differently, so if the path has a space or another character that needs quotes, their hooks run `asink sync --global` by name instead. Neither shell looks in the current folder. Codex uses PowerShell, or cmd.exe without it, so there such a path is run through cmd.exe, itself named by its full path, which both can do: `C:\Windows\System32\cmd.exe /d /c "C:\Users\Sam Lee\...\python.exe" -E -P ...`. If the path also has a symbol, such as `&`, `%` or `(`, no command works in both, so `asink init --global` stops with an error, before it changes any file, and names the `--tools` to go on with, which removes Codex's hooks and copies. `asink sync --global` leaves Codex's hooks as they are and reports it.
+The path is quoted where each tool's shell needs it. On Windows, Claude Code, Gemini CLI and Grok Build run hooks through PowerShell or Git Bash, which read quotes differently, so if the path has a space or another character that needs quotes, their hooks run `asink sync --global` by name instead. Neither shell looks in the current folder. Codex uses PowerShell, or cmd.exe without it, so there such a path is run through cmd.exe, itself named by its full path, which both can do: `C:\Windows\System32\cmd.exe /d /c "C:\Users\Sam Lee\...\python.exe" -I ...`. If the path also has a symbol, such as `&`, `%` or `(`, no command works in both, so `asink init --global` stops with an error, before it changes any file, and names the `--tools` to go on with, which removes Codex's hooks and copies. `asink sync --global` leaves Codex's hooks as they are and reports it.
 
 The exception is Grok Build's Terminal UI with the environment variable `GROK_SHELL` set to `cmd`: it then runs hooks through cmd.exe, its own and those in `~/.claude/settings.json` and `~/.cursor/hooks.json`. The path in those hooks has `/`, which cmd.exe, PowerShell and Git Bash all run. If it needs quotes, which Grok Build can't pass to cmd.exe, `asink init --global` stops with an error if `GROK_SHELL` is `cmd` as it runs, so run it again after you set that.
 
-`asink check --global` names the settings files whose hooks `asink init --global` would change, and why: their hooks still run asink by name, as before 0.15.1, or run another Python, such as one asink was installed on before, or don't match the tools in `~/.asink/config.toml`. `asink init --global` updates them. So does `asink sync --global`, when you run it yourself, for hooks that run asink by name or another Python: it rewrites them where they are, but never adds or takes out a hook, which is `init`'s job. Codex then asks you to trust them again in `/hooks`, since their command changed. If `asink sync --global` can't rewrite the hooks in one file, it still updates the others, then says what's wrong with that one and exits with 1.
+`asink check --global` names the settings files whose hooks `asink init --global` would change, and why: their hooks still run asink by name, as before 0.15.1, or run asink on another Python, such as one it was installed on before, or with other options, or don't match the tools in `~/.asink/config.toml`. `asink init --global` updates them. So does `asink sync --global`, when you run it yourself, for hooks that run asink by name, on another Python or with other options: it rewrites them where they are, but never adds or takes out a hook, which is `init`'s job. Codex then asks you to trust them again in `/hooks`, since their command changed. If `asink sync --global` can't rewrite the hooks in one file, it still updates the others, then says what's wrong with that one and exits with 1.
 
 A hook never rewrites them, since in a session, the asink that runs could be a project's own. Instead, as a session starts, a global hook that finds them out of date tells you, not the AI: `asink: your global hooks run asink by name, as before 0.15.1. Run asink sync --global in a terminal, outside any project, to update them.` If the only ones left to update are ones asink can't write, such as Codex's when the path has a symbol, the line is `asink: asink can't update your global hooks. Run asink check --global in a terminal to see why.` If you set `GROK_SHELL` only for Grok Build, set it in that terminal too, or `check` can't see the problem. The hook says nothing of a settings file asink can't read, since its hooks may be up to date, but `asink check --global` does. Claude Code, Codex, Gemini CLI and Grok Build's Terminal UI show the line to you. Antigravity and Grok Build's Agents Window have no line for you alone at a session's start, so there the hook says nothing, and `asink check --global` is the way to find out.
 
-Run `asink init --global` and `asink sync --global` with asink installed by uv or pipx, as in [Installation](#installation), or with `pip install --user`. Before `init` changes any file, or `sync` rewrites a hook, each stops with an error if asink is running from uv's cache, as `uvx` and `uv run --with` run it, since uv deletes that when it cleans its cache or sooner, or from pipx's cache, as `pipx run` runs it, since pipx deletes that after 14 days or sooner, or on a Python inside the project you're in, such as the project's `.venv`, since that project's code would then run in every project. It also runs the command once, as `<python> -E -P -m asink --version`, and stops if that doesn't print its own version.
+Run `asink init --global` and `asink sync --global` with asink installed by uv or pipx, as in [Installation](#installation), or with pip in a virtualenv of its own, outside any project. They don't work with `pip install --user`: the hooks run Python with `-I`, which leaves out packages installed that way, since a project could change where Python looks for them. `init` then stops with an error before it changes any file, `sync` leaves the hooks as they are, and `asink check --global` says so too. Before `init` changes any file, or `sync` rewrites a hook, each stops with an error if asink is running from uv's cache, as `uvx` and `uv run --with` run it, since uv deletes that when it cleans its cache or sooner, or from pipx's cache, as `pipx run` runs it, since pipx deletes that after 14 days or sooner, or on a Python inside the project you're in, such as the project's `.venv`, since that project's code would then run in every project. It also runs the command once, as `<python> -I -m asink --version`, and stops if that doesn't print its own version.
 
 ## What it writes
 
@@ -152,11 +225,19 @@ Run `asink init --global` and `asink sync --global` with asink installed by uv o
 
 Grok Build comes in two forms. Its Terminal UI, the `grok` command, reads `.grok/`, and its Agents Window, which was Cursor, reads `.cursor/`. The Terminal UI reads `.cursor/hooks.json` too, but runs asink's hook only once, since it's the same in both files. Grok Build loads a project's agents, and runs its hooks, only once you trust the folder.
 
-`readonly: true` becomes `tools: Read, Grep, Glob` for Claude Code, `readonly: true` for Grok Build, only `read_file`, `read_many_files`, `list_directory`, `glob` and `grep_search` for Gemini CLI, and only `read_file` for Antigravity, which has no search tool. In Antigravity, a read-only agent can still use the MCP servers you've set up there, since it gives every agent their tools and no agent setting takes them away. Codex has no equivalent, so it isn't mapped.
-
 Each copy starts with a comment, `# Generated by asink from .asink/agents.toml. Edit that file instead.`, which ends with a fingerprint of the copy. In a Markdown copy, it's the line after the opening `---`. asink only ever removes or overwrites files that start with that line, so your own agent that just mentions it is left alone. If a file without it is where a copy belongs, such as your own agent with the same name, `asink sync` and `asink check` stop with an error that names it. A name that differs only in case counts as the same, since macOS takes it for the same file: `Reviewer.md` for `reviewer.md`, as Windows does too, and also `Weiß.md` for `weiss.md`, since macOS folds case as Unicode does. If someone edits a copy by hand, or its fingerprint, `asink sync` and `asink check` stop with an error that names it, instead of overwriting the change. A copy where git left a merge conflict at that line, after two branches changed the agent, is simply rewritten.
 
-In a project, asink changes files only inside it, and never in `.git`, and reads `.asink/` only inside it. If a symlink would take a write or a removal out of the project, as a cloned repository's `.claude` linked to `../../.claude` would, or into `.git`, or would take `.asink/` out of the project, `asink sync`, `check` and `init` stop with an error that names it and where it leads. So does a symlink asink can't follow to its end, such as a chain too long for the system to look up, rather than guess where it leads. Symlinks within the project work as usual. So do those in your home folder with `--global`, such as `~/.claude` linked to a dotfiles repository.
+In a project, asink changes files only inside it, and never in `.git`, and reads `.asink/` only inside it. If a symlink would take a write or a removal out of the project, as a cloned repository's `.claude` linked to `../../.claude` would, or into `.git`, or would take `.asink/` out of the project, `asink sync`, `check` and `init` stop with an error that names it and where it leads. So does a symlink asink can't follow to its end, such as a chain too long for the system to look up, rather than guess where it leads. Other symlinks within the project work as usual. So do those in your home folder with `--global`, such as `~/.claude` linked to a dotfiles repository.
+
+The exception, in both, is a link that lets a tool read a copy it shouldn't, or an old copy that's still where a tool reads it. asink stops with an error that names the paths, and the link if there's one, before it changes any file, if:
+
+- two copies that differ would be one file, as with `.cursor` linked to `.claude`, since each would replace the other.
+- a tool would read another tool's copy of an agent with `readonly` or `can`, whose limits it may ignore. That's so even if the agent doesn't go to the first tool, as when it goes only to Claude Code and Grok Build finds its copy through `.cursor`. asink follows every link in the folders where your tools read agents, including one that leads nowhere yet.
+- a tool would read an old copy of an agent with `readonly` or `can` in a subfolder of its agents, such as `.claude/agents/cursor/reviewer.md`. asink may have written it through a link you've since removed. asink doesn't delete it, in case you want it, so the error names it for you to delete, or if a link leads to it, names the link to remove, since another project may still use the copy. It doesn't look for old copies of other agents, or past the first 10,000 files and folders.
+
+Gemini CLI reads only the top of `.gemini/agents`, so asink allows both kinds of copy in a subfolder there.
+
+To fix the first two, remove the link the error names. That's one in a tool's folder of agents, or that folder itself, if removing it is enough, rather than one that holds all of a tool's settings, such as `~/.claude`. Taking one of the tools out of `config.toml` stops the error too, but that tool can still read the other's copies through the link. If a tool's folder of agents holds or links to more than 10,000 files and folders, asink can't check them all, and stops if there's another tool's copy of an agent with limits to look for. Move some of them out, or remove a link in that folder that leads to so many.
 
 On Windows, cmd.exe, which Antigravity runs hooks through, and Codex where it finds no PowerShell, looks for a program in the current folder before it looks on your PATH. So a cloned repository could leave an `asink.cmd` in its folder to run in asink's place whenever a hook runs. To stop that on your computer, set the environment variable `NoDefaultCurrentDirectoryInExePath` to `1`, for example with `setx NoDefaultCurrentDirectoryInExePath 1`, then restart your tools. It covers Gemini CLI too, which starts PowerShell by name to run each hook, and so could otherwise run a `powershell.exe` in the project's folder.
 
@@ -169,7 +250,7 @@ On Windows, cmd.exe, which Antigravity runs hooks through, and Codex where it fi
 If asink can't sync, for example after a typo in `.asink/agents.toml` or a hand edit to a copy, the hook doesn't fail. It replies with the problem, which goes to the AI, so it can fix it, and to you:
 
 ```text
-asink: .asink/agents.toml: [agents.reviewer]: unknown field 'readOnly'. The fields are description, readonly, tools, instructions.
+asink: .asink/agents.toml: [agents.reviewer]: unknown field 'readOnly'. The fields are description, readonly, can, mcp, model, tools, instructions.
 ```
 
 In messages, a name from asink's files, the name of a file in a tool's folder, or where a symlink leads, is in quotes unless it's plain, and any character that isn't printable, such as a line break of any kind or a control character, is escaped. So a cloned repository's files can't add lines of their own to a message or send escape codes to your terminal, and their words read as a name, not as asink's. A path in your home folder is shown from `~/`, so a message doesn't give the AI your user name.
@@ -207,7 +288,7 @@ Add `--global` to `init`, `sync`, `check` or `watch` for the agents in your home
 
 ```console
 $ asink check
-error  .asink/agents.toml: [agents.reviewer]: unknown field 'readOnly'. The fields are description, readonly, tools, instructions.
+error  .asink/agents.toml: [agents.reviewer]: unknown field 'readOnly'. The fields are description, readonly, can, mcp, model, tools, instructions.
 ok     .asink/agents.local.toml: 1 local agent
 error  no .asink/config.toml in /path/to/project. Run asink init to choose your tools.
        The copies are checked once the errors above are fixed.
@@ -220,7 +301,7 @@ With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`
 ```yaml
 repos:
   - repo: https://github.com/stevethetechguy/asink-cli
-    rev: v0.15.1
+    rev: v0.16.0
     hooks:
       - id: asink-check
 ```
@@ -234,6 +315,13 @@ uv tool uninstall asink-cli    # or: pipx uninstall asink-cli
 ```
 
 `asink upgrade` uses the tool that installed asink, uv or pipx. A version that doesn't exist is an error, and asink stays as it is. Plain `asink upgrade` never moves to an older version.
+
+From 0.16.0, a `readonly` agent can't go to Codex or Antigravity, since neither can enforce it: before, its Codex copy had no limits, and its Antigravity copy could use every MCP server. If one of yours goes to either, every sync, check and hook stops with [an error](#what-each-tool-can-enforce), and every copy stays as it was until you do one of these:
+
+- Give the agent the `tools` list the error names, which leaves those tools out. The next sync removes its copies there. If the agent goes only to Codex or Antigravity, the error has no list to name: to keep `readonly`, give the agent a tool from your `config.toml` that can enforce it, such as `tools = ["claude-code"]`.
+- Drop `readonly`, if the agent may edit files, run commands and use your MCP servers in every tool.
+
+Do the same in `.asink/agents.local.toml` and `~/.asink/agents.toml`. Other agents' copies don't change. Everyone who works in a project needs 0.16.0 before its agents use `can`, `mcp` or `model`: an older asink stops at a field it doesn't know, rather than write a copy without it.
 
 If you ran `asink init --global` before 0.15.1, run `asink sync --global` or `asink init --global` in a terminal, outside any project, after upgrading, so your global hooks name asink's Python by its full path. Until they do, Claude Code, Codex, Gemini CLI and Grok Build's Terminal UI show you a line as a session starts, if they run your global hooks there. It says to update the hooks, or, if asink can't, how to see why. Antigravity and Grok Build's Agents Window show nothing, so if you use only those, run `asink check --global` to find out. [Agents for every project](#agents-for-every-project) has the details.
 
