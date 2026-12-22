@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import shutil
+import site
 import subprocess
 import sys
 import time
@@ -527,6 +528,11 @@ def _hook_problems(root: Path) -> list[str]:
         changed = _hook_files(root, load_config(root))
     except (OSError, ValueError) as error:
         return [f"error  {_message(error)}"]
+    if _user_installed():  # which init would refuse, so not a line that says to run it
+        try:
+            _check_python()
+        except ValueError as error:
+            return [f"error  {error}"]
     by_name = [rel for rel, (_, stale) in changed.items() if any(command.startswith(HOOK_COMMAND) for command in stale)]
     moved = [rel for rel, (_, stale) in changed.items() if stale and rel not in by_name]
     other = [rel for rel in changed if rel not in by_name + moved]
@@ -534,8 +540,8 @@ def _hook_problems(root: Path) -> list[str]:
     return [f"error  {problem}" for rels, problem in [
         (by_name, f"asink's hooks in {names(by_name)} run asink by name, as asink wrote them before 0.15.1, so on Windows a tool could run "
                   f"a program named asink from a project's folder instead. Run {fix} to name asink's Python by its full path."),
-        (moved, f"asink's hooks in {names(moved)} run a Python other than this asink's, {_named(_from_home(Path(_python())))}, such as one "
-                f"asink was installed on before. Run {fix} to name this one."),
+        (moved, f"asink's hooks in {names(moved)} run asink on another Python than this asink's, {_named(_from_home(Path(_python())))}, such as one "
+                f"it was installed on before, or with other options. Run {fix} to update them."),
         (other, f"asink's hooks in {names(other)} aren't the ones {fix} adds for the tools in {CONFIG}. Run {fix} to update them."),
     ] if rels]
 
@@ -726,7 +732,7 @@ def _hook_notice(root: Path) -> str | None:
     stale = [command for _, commands in rewrites.values() for command in commands]
     if not stale:
         return "asink: asink can't update your global hooks. Run asink check --global in a terminal to see why." if any(isinstance(error, HookCommandError) for error in errors) else None
-    how = "run asink by name, as before 0.15.1" if any(command.startswith(HOOK_COMMAND) for command in stale) else "run a Python other than this asink's"
+    how = "run asink by name, as before 0.15.1" if any(command.startswith(HOOK_COMMAND) for command in stale) else "run asink on another Python, or with other options, than this asink does"
     return f"asink: your global hooks {how}. Run asink sync --global in a terminal, outside any project, to update them."
 
 
@@ -808,7 +814,7 @@ def _ours(command: object, event: str) -> bool:
     your home folder, a Python by its full path, quoted for a shell or not, which may be one asink has
     since moved from, or asink by name, as before 0.15.1. Not a list, which a command may be too."""
     word = r"""(?:'[^']*'|"[^"]*"|[^\s'";&|])+"""  # in or out of quotes, and only one command
-    python = rf"(?:{word} /d /c )?{word} -E -P -m "  # on Windows, Codex's may start with cmd.exe (_shell_word)
+    python = rf"(?:{word} /d /c )?{word} (?:-I|-E -P) -m "  # on Windows, Codex's may start with cmd.exe (_shell_word). -E -P came before -I
     found = isinstance(command, str) and re.fullmatch(rf"{HOOK_COMMAND} --hook {re.escape(event)}|(?:{python})?{HOOK_COMMAND} --global --hook {re.escape(event)}", command)
     return bool(found)
 
@@ -822,17 +828,18 @@ def _hook_command(root: Path, setting: str, event: str) -> str:
     name, since the file is committed. In your home folder, the Python asink runs on, by its full path,
     so no tool looks asink up. On Windows, cmd.exe looks in the folder it's in first, the project's,
     where a cloned repo can leave an asink.cmd, and Codex runs your hooks there even before you trust
-    the project. -E keeps that Python from reading PYTHONPATH and PYTHONHOME, and -P from importing a
-    module in the current folder. Not -I, which adds -s, and so leaves out pip install --user's asink."""
+    the project. -I keeps that Python from reading PYTHONPATH, PYTHONHOME and PYTHONUSERBASE, which a
+    project could set, and from importing a module in the current folder. It also leaves out user
+    site-packages, and so an asink installed with pip install --user, which _check_python refuses."""
     if not is_home(root):
         return f"{HOOK_COMMAND} --hook {event}"
     python = _shell_word(_python(), setting)
     if python is None:  # PowerShell and Git Bash, which read it differently in quotes, never look in the current folder
         return f"{HOOK_COMMAND} --global --hook {event}"
-    # Neither flag stops PYTHONEXECUTABLE, or on macOS __PYVENV_LAUNCHER__, from pointing Python at another
+    # -I doesn't stop PYTHONEXECUTABLE, or on macOS __PYVENV_LAUNCHER__, from pointing Python at another
     # virtualenv's asink. A project can set those for a tool, as with env in Claude Code's settings, but that's for
     # the tool's own trust step to stop: such a project could set DYLD_INSERT_LIBRARIES or LD_PRELOAD, or add a hook.
-    return f"{python} -E -P -m asink sync --global --hook {event}"
+    return f"{python} -I -m asink sync --global --hook {event}"
 
 
 def _python() -> str:
@@ -846,7 +853,7 @@ def _check_python() -> None:
     can't count on the Python asink runs on: one in uv's cache, as uvx and uv run --with run asink, which
     uv deletes when the command ends or it cleans the cache, or in pipx's, as pipx run runs asink, or one
     inside the project you're in, such as its .venv, which would run that project's code in every project,
-    or one that doesn't run this asink when the hooks run it."""
+    or one that doesn't run this asink when the hooks run it, as with pip install --user."""
     python, prefix = _python(), Path(sys.prefix).resolve()
     install = f"Install asink with uv tool install asink-cli or pipx install asink-cli, then run {_command(Path.home(), 'init')}"
     # uv's cache has a CACHEDIR.TAG, and folders such as archive-v0 and builds-v0 in it. A virtualenv uv makes has the tag too.
@@ -861,7 +868,7 @@ def _check_python() -> None:
             f"asink is running on a Python inside this project, in {_named(_from_home(prefix))}. Your global hooks would run it "
             f"in every project, and this project's code can change it. {install} outside this project."
         )
-    command = [python, "-E", "-P", "-m", "asink", "--version"]  # as the hooks run it
+    command = [python, "-I", "-m", "asink", "--version"]  # as the hooks run it
     try:
         ran = subprocess.run(command, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=60)
         said = ran.stdout.strip() or (ran.stderr.strip().splitlines() or [f"nothing, and exit code {ran.returncode}"])[-1]
@@ -870,10 +877,20 @@ def _check_python() -> None:
     except OSError as error:  # such as a Python that isn't there
         said = _message(error)
     if said != f"asink {__version__}":
+        if _user_installed():
+            raise ValueError(
+                "asink was installed with pip install --user, which your global hooks don't support. They run Python with -I, which leaves out packages "
+                f"installed that way, since a project could change where Python looks for them. {install}."
+            )
         raise ValueError(
-            f"your global hooks would run {_named(_from_home(Path(python)))} -E -P -m asink, and that gave {_named(said)}, "
+            f"your global hooks would run {_named(_from_home(Path(python)))} -I -m asink, and that gave {_named(said)}, "
             f"not asink {__version__}. {install}."
         )
+
+
+def _user_installed() -> bool:
+    """Whether this asink is in user site-packages, where pip install --user puts it."""
+    return Path(__file__).resolve().is_relative_to(Path(site.getusersitepackages()).resolve())
 
 
 def _check_hook_commands(root: Path, tools: list[str]) -> None:
