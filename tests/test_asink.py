@@ -950,6 +950,21 @@ def test_init_takes_out_only_the_hooks_it_adds(tmp_path):
     assert json.loads((root / ".claude/settings.json").read_text()) == yours
 
 
+@pytest.mark.parametrize("command, asinks", [
+    ("/x/python -E -P -m asink sync --global --hook SessionStart", True),
+    (r"C:\Users\José\python.exe -E -P -m asink sync --global --hook SessionStart", True),
+    (r'C:\Windows\System32\cmd.exe /d /c "C:\Users\Sam Lee\python.exe" -E -P -m asink sync --global --hook SessionStart', True),
+    (r'"C:\Users\Tom & Co\python.exe" -E -P -m asink sync --global --hook SessionStart', True),
+    ("'/home/o'\"'\"'brien; x/python' -E -P -m asink sync --global --hook SessionStart", True),
+    ("cd&&/x/python -E -P -m asink sync --global --hook SessionStart", False),
+    ("say;/x/python -E -P -m asink sync --global --hook SessionStart", False),
+    ("say|/x/python -E -P -m asink sync --global --hook SessionStart", False),
+    ("say&/x/python -E -P -m asink sync --global --hook SessionStart", False),
+])
+def test_only_one_program_by_its_path_is_asinks_command(command, asinks):
+    assert cli._ours(command, "SessionStart") == asinks
+
+
 @pytest.mark.parametrize("setting", [".claude/settings.json", ".cursor/hooks.json"])
 def test_running_init_again_keeps_your_hook_after_asinks(tmp_path, setting):
     root = make_project(tmp_path, BUILDER)

@@ -787,7 +787,7 @@ def _ours(command: object, event: str) -> bool:
     """Whether a hook's command is one asink adds for the event: in a project, asink sync by name, and in
     your home folder, a Python by its full path, quoted for a shell or not, which may be one asink has
     since moved from, or asink by name, as before 0.15.1. Not a list, which a command may be too."""
-    word = r"""(?:'[^']*'|"[^"]*"|[^\s'"])+"""  # in or out of quotes
+    word = r"""(?:'[^']*'|"[^"]*"|[^\s'";&|])+"""  # in or out of quotes, and only one command
     python = rf"(?:{word} /d /c )?{word} -E -P -m "  # on Windows, Codex's may start with cmd.exe (_shell_word)
     found = isinstance(command, str) and re.fullmatch(rf"{HOOK_COMMAND} --hook {re.escape(event)}|(?:{python})?{HOOK_COMMAND} --global --hook {re.escape(event)}", command)
     return bool(found)
@@ -806,8 +806,8 @@ def _hook_command(root: Path, setting: str, event: str) -> str:
     if python is None:  # PowerShell and Git Bash, which read it differently in quotes, never look in the current folder
         return f"{HOOK_COMMAND} --global --hook {event}"
     # Neither flag stops PYTHONEXECUTABLE, or on macOS __PYVENV_LAUNCHER__, from pointing Python at another
-    # virtualenv's asink. They'd come from the tool's own environment, which no project sets, so it's trusted,
-    # as its PATH is: whoever sets it could set DYLD_INSERT_LIBRARIES or LD_PRELOAD as well.
+    # virtualenv's asink. A project can set those for a tool, as with env in Claude Code's settings, but that's for
+    # the tool's own trust step to stop: such a project could set DYLD_INSERT_LIBRARIES or LD_PRELOAD, or add a hook.
     return f"{python} -E -P -m asink sync --global --hook {event}"
 
 
