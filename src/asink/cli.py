@@ -627,7 +627,7 @@ def _hook_files(root: Path, tools: list[str]) -> dict[str, tuple[str | None, lis
         path = root / rel
         if setting not in hooked and HOOK_COMMAND not in (_read(path) or ""):
             continue  # a tool you don't use, with no asink hook to take out
-        raw = path.read_text(encoding="utf-8") if path.exists() else "{}"
+        raw = _read_settings(path, rel) if path.exists() else "{}"
         settings, before = _settings(raw, rel), _settings(raw, rel)  # before, to see whether init changes anything
         command = lambda event: {"type": "command", "command": _hook_command(root, setting, event)}
         taken: list[tuple[str, str]] = []  # asink's commands in the file, and the event of each
@@ -676,7 +676,7 @@ def _hook_rewrites(root: Path) -> tuple[dict[str, tuple[str, list[str]]], list[s
         rel = _at(root, setting)
         path = root / rel
         try:
-            raw = path.read_text(encoding="utf-8") if path.exists() else ""
+            raw = _read_settings(path, rel) if path.exists() else ""
             if HOOK_COMMAND not in raw:
                 continue  # no hook of asink's
             settings, grouped, stale = _settings(raw, rel), setting == GROUPED_HOOK_FILE, []
@@ -726,6 +726,14 @@ def _hook_notice(root: Path) -> str | None:
         return "asink: asink can't update your global hooks. Run asink check --global in a terminal to see why." if problems else None
     how = "run asink by name, as before 0.15.1" if any(command.startswith(HOOK_COMMAND) for command in stale) else "run a Python other than this asink's"
     return f"asink: your global hooks {how}. Run asink sync --global in a terminal, outside any project, to update them."
+
+
+def _read_settings(path: Path, rel: str) -> str:
+    """A settings file's text, or an error that names it if it isn't UTF-8, as JSON must be."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{rel} isn't UTF-8 text, at byte {error.start}. Save it as UTF-8.") from None
 
 
 def _settings(raw: str, rel: str) -> dict:

@@ -1401,6 +1401,19 @@ def test_a_global_hook_tells_you_when_asink_cant_update_its_global_hooks(home, t
     assert "Install asink where its path has no " in capsys.readouterr().out
 
 
+def test_a_settings_file_that_isnt_utf_8_is_named(home, capsys):
+    write(home / ".asink/agents.toml", BUILDER)
+    init(home, ["gemini-cli"])
+    (home / ".gemini/settings.json").write_bytes(b'{"theme": "\xff"}')
+    capsys.readouterr()
+    message = "~/.gemini/settings.json isn't UTF-8 text, at byte 11. Save it as UTF-8."
+    for command in ("sync", "init"):
+        assert cli.main([command, "--global"]) == 1
+        assert capsys.readouterr() == ("", f"asink: {message}\n")
+    assert cli.main(["check", "--global"]) == 1
+    assert capsys.readouterr().out.splitlines()[-1] == f"error  {message}"
+
+
 def test_a_global_hook_tells_you_first_of_the_hooks_sync_global_can_update(home, monkeypatch, capsys):
     old_global_hooks(home, monkeypatch)
     monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
