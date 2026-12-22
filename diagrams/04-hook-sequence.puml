@@ -10,7 +10,7 @@ participant "Hook table" as table
 participant "Program resolver" as resolver
 participant "Your script\n(.asink/hooks/...)" as script
 
-tool -> runner : project: asink hook <tool> before-tool h<64 hex>\nglobal: <python> -I -m asink hook ~-~-global <tool> before-tool h<64 hex>\n(the tool's JSON on stdin)
+tool -> runner : project: asink hook <tool> before-tool h<64 hex>\nglobal: <python> -I -m asink hook ~-~-global <tool> before-tool h<64 hex>\n(as approved; 0.15.1's sync entries use -E -P: still open)\n(the tool's JSON on stdin)
 
 alt asink can't start, or Python takes past the entry's margin to start
   runner --> tool : no answer

@@ -10,9 +10,12 @@ participant "Path guard\n_inside()" as guard
 participant "Writer\n_apply()" as writer
 collections "Project files" as files
 
-tool -> main : asink sync ~-~-hook <event>\n(session start, or after an AI edit)
+tool -> main : project: asink sync ~-~-hook <event>\nglobal (0.15.1): <python> -E -P -m asink sync ~-~-global ~-~-hook <event>\n(session start, or after an AI edit)
 main -> main : find_root(): nearest folder with .git or .asink/
 main -> plan : root
+group 0.15.1, in a project
+  plan -> files : a program named asink in the project's folder,\n.asink/ or .agents/? Then a ValueError that names it
+end
 plan -> reader : agents.toml, agents.local.toml, config.toml
 reader -> guard : each file's real place
 alt a file breaks the schema, isn't UTF-8, or leads out of the project
@@ -45,6 +48,11 @@ else the files hold
     writer -> files : removals first, then each copy\nwritten whole: temp file, then replace
     writer --> main : wrote / updated / removed lines
     main --> tool : nothing printed, exit 0
+    note right of main
+      0.15.1: at session start, a global hook that finds
+      asink's global entries out of date prints one line
+      for you, in systemMessage. It never rewrites them.
+    end note
   end
 end
 

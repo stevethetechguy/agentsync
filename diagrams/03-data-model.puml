@@ -52,7 +52,7 @@ class Copy {
 class "HookFile\n(per tool)" as HookFile {
   sync entries : session start, after an edit
   sync command : asink sync ~-~-hook <event>
-  global sync command (0.15.1) : <python> -I -m asink sync ~-~-global ~-~-hook <event>
+  global sync command (0.15.1) : <python> -E -P -m asink sync ~-~-global ~-~-hook <event>
 }
 
 enum "Word (0.16.0)" as Word {
@@ -149,7 +149,7 @@ note bottom of HookEntry
   so the Terminal UI, which reads both, runs it once.
   The sync hook and watch only update and remove entries;
   asink sync or init, run by hand, add them.
-  0.15.1 brings the <python> -I -m asink form;
-  hooks inherit it for their global entries.
+  The global command is as approved, with -I. 0.15.1 built
+  its sync entries with -E -P: which hooks use is still open.
 end note
 @enduml
