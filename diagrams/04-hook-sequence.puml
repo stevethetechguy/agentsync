@@ -30,7 +30,7 @@ else asink runs
     runner -> fp : from the outermost in: check .asink/hooks/ with stat\n(16 MiB, 1,000 entries, no symlinks, no compiled Python),\nthen hash raw bytes
     runner -> table : place the tool name in an action;\nread the shell command as a non-empty string
     alt TOML invalid, a hook invalid, no folder matches, a limit or refusal,\ninput unreadable, a key missing or of the wrong type, or a tool name in no action
-      runner --> tool : block, with what went wrong and the fix\n(exit 2 and the tool's deny; exit 0 in Antigravity)
+      runner --> tool : block, with what went wrong and the fix\n(exit 2 and the tool's deny; exit 0 in Antigravity.\nCodex before 0.174.0 on Windows loses exit 2 through PowerShell: open question)
     else no hook matches this tool, event and action
       runner --> tool : {} and exit 0: the tool's own rules decide
     else hooks match
