@@ -1019,9 +1019,34 @@ def _real(path: Path) -> Path:
     chain of them too long for the system to look up, where Python's lenient realpath would guess.
     Only the part that doesn't exist yet, as for a file asink is about to write, is taken as it is."""
     try:
+        if os.name == "nt":  # where realpath, for a link to nothing yet, can leave links in the path it gives
+            try:
+                return Path(os.path.realpath(path, strict=True))
+            except FileNotFoundError:
+                if path == path.parent:  # a drive that isn't there
+                    return path
+            # So the folder is followed first, then the link in it, if it's one, a step at a time.
+            path = _real(path.parent) / path.name
+            target = _link_target(path)
+            return path if target is None else _real(Path(os.path.normpath(path.parent / target)))
         return Path(os.path.realpath(path, strict=os.path.ALLOW_MISSING))  # from Python 3.12.11 and 3.13.4
     except RecursionError:  # Python 3.12's follows each link one call deeper, so 1,100 in a chain run out of stack
         raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path)) from None
+
+
+def _link_target(path: Path) -> str | None:
+    """Where the link at path leads, or None if there's no link."""
+    try:
+        target = os.readlink(path)
+    except OSError as error:
+        # 4390: Windows' error for a file that isn't a link, as one a hook running at the same time has just written
+        if isinstance(error, FileNotFoundError) or getattr(error, "winerror", None) == 4390:
+            return None
+        raise
+    # Windows gives a full path as \\?\C:\... or \\?\UNC\server\..., and _inside compares it with the project's, C:\...
+    if target.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + target.removeprefix("\\\\?\\UNC\\")
+    return target.removeprefix("\\\\?\\") if re.match(r"\\\\\?\\[A-Za-z]:", target) else target
 
 
 def _inside(root: Path, rel: str) -> Path:
