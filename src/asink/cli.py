@@ -546,7 +546,7 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
     changes |= writes | dict.fromkeys(stale)
     for rel in changes:
         _inside(root, rel)
-    _check_reach(root, tools, limited)
+    _check_reach(root, tools, limited, stale)
     # Names that differ only in case, such as Reviewer.md and reviewer.md, or Weiß.md and weiss.md, are one
     # file on macOS, which folds case as Unicode does, and the first two on Windows, so they count as one everywhere.
     # None: removed as it was read, as by a hook running at the same time, so not yours
@@ -617,10 +617,12 @@ def _check_links(root: Path, wanted: dict[str, str]) -> set[tuple[int, int, str]
     return needed
 
 
-def _check_reach(root: Path, tools: list[str], limited: dict[str, tuple[str, str]]) -> None:
+def _check_reach(root: Path, tools: list[str], limited: dict[str, tuple[str, str]], stale: list[str]) -> None:
     """An error if a tool would find another tool's copy of an agent with limits, since it may ignore them:
     if its folder of agents, or anywhere a symlink in that folder leads, is or holds where the copy goes.
-    Links are followed as a tool would, each folder once, and one that leads nowhere yet counts too."""
+    Links are followed as a tool would, each folder once, and one that leads nowhere yet counts too.
+    Also if a tool would find an old copy of such an agent below its folder, as one a link put there leaves once
+    the link is gone. Only one asink wrote, by its header, and won't remove now, as it does those in stale."""
     holds: dict[tuple[int, int, str], list[tuple[str, Path, Path]]] = {}  # the copies in each place, where each is, and that place's path
     place_of = functools.cache(lambda path: _folded(_place(path)))  # since most copies share their folders
     for rel in limited:
@@ -630,9 +632,9 @@ def _check_reach(root: Path, tools: list[str], limited: dict[str, tuple[str, str
             continue
         for above in (copy, *copy.parents):
             holds.setdefault(place_of(above), []).append((rel, copy, above))
-    for tool, fmt in [(tool, fmt) for tool in dict.fromkeys(tools) for fmt in TOOLS[tool][1] if fmt != "codex"]:  # Codex reads only TOML
-        if all(owner == tool for owner, _ in limited.values()):  # no other tool's copy to find
-            continue
+    names = {f"{agent}{suffix}.md": agent for _, agent in limited.values() for suffix in ("", LOCAL)}
+    known = {*holds, *(_folded(hops[0]) for rel in stale if (hops := _hops(root / rel)))}
+    for tool, fmt in [(tool, fmt) for tool in dict.fromkeys(tools) for fmt in TOOLS[tool][1] if limited and fmt != "codex"]:  # Codex reads only TOML
         folder = _at(root, MARKDOWN_FOLDERS[fmt])
         seen, entries, todo = set(), 0, [Path(folder)]
         while todo:
@@ -648,6 +650,14 @@ def _check_reach(root: Path, tools: list[str], limited: dict[str, tuple[str, str
                             f"{TOOLS[tool][0]} would read {TOOLS[owner][0]}'s copy of {agent}, {_named(rel)}, as {_named(found)}{_joined(root, found, rel)}, "
                             f"and may ignore its limits. Remove the link, then run {_command(root, 'sync')}."
                         )
+                agent = names.get(real.name.casefold())
+                if agent and path.parent != Path(folder) and place not in known and generated(_read(real)):
+                    link = next(reversed(_links_on(root, path.as_posix())), None)
+                    fix = f"Remove the link {_named(link)}, or delete the file" if link else "Delete it"
+                    raise ValueError(
+                        f"{TOOLS[tool][0]} would read {_named(path.as_posix())}, a copy of {agent} that asink wrote but no longer updates, "
+                        f"which may not have its limits. {fix}, then run {_command(root, 'sync')}."
+                    )
                 if place in seen or not real.is_dir():
                     continue
                 seen.add(place)
@@ -656,11 +666,13 @@ def _check_reach(root: Path, tools: list[str], limited: dict[str, tuple[str, str
                         entries += 1
                         if entries > MOST_ENTRIES:
                             break
-                        if entry.is_symlink() or entry.is_junction() or entry.is_dir():
+                        if entry.is_symlink() or entry.is_junction() or entry.is_dir() or entry.name.casefold() in names:
                             todo.append(path / entry.name)
             except OSError:  # a loop, or a folder you can't read, and nor can the tool
                 continue
             if entries > MOST_ENTRIES:
+                if all(owner == tool for owner, _ in limited.values()):  # no other tool's copy to find, so your own files never stop a sync
+                    break
                 raise ValueError(
                     f"{_named(folder)} holds, or links to, more than {MOST_ENTRIES:,} files and folders, too many for asink to check that no link there "
                     f"leads to another tool's copy of an agent with limits. Move some of them out, or remove a link to so many, then run {_command(root, 'sync')}."

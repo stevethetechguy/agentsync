@@ -2456,6 +2456,59 @@ def test_a_link_to_nothing_yet_in_a_linked_folder_is_followed_from_where_it_is(t
     assert cli._inside(tmp_path, ".cursor/agents/x.md") == tmp_path.resolve() / "elsewhere/agents/x.md"
 
 
+@pytest.mark.parametrize("mode", ["project", "--global"])
+@pytest.mark.parametrize("tools", [["claude-code", "grok-build"], ["claude-code"]])
+@pytest.mark.parametrize("before", ["", "readonly = true"])  # as 0.15.0 wrote it for Grok Build, whose readonly Claude Code ignores
+@pytest.mark.parametrize("links, left, fix", [
+    ({".cursor/agents": ".claude/agents/cursor"}, ".claude/agents/cursor/a.md", "Delete it, then run asink sync"),
+    ({".cursor/agents": "shared", ".claude/agents/sub": "shared"}, ".claude/agents/sub/a.md", "Remove the link .claude/agents/sub, or delete the file, then run asink sync"),
+])
+def test_an_old_copy_a_removed_link_leaves_in_a_tools_folder_is_an_error(home, tmp_path, monkeypatch, capsys, mode, tools, before, links, left, fix):
+    root = home if mode == "--global" else tmp_path / "project"
+    write(root / ".asink/agents.toml", agent_with(before, "a"))
+    set_tools(root, "grok-build")
+    (root / ".claude/agents").mkdir(parents=True)
+    for link, target in links.items():
+        (root / target).mkdir(parents=True, exist_ok=True)
+        link_to(root / link, root / target)
+    sync(root)
+    write(root / ".asink/agents.toml", agent_with("readonly = true", "a"))
+    os.unlink(root / ".cursor/agents")  # as the error for the link says to
+    set_tools(root, *tools)
+    for run in (sync, check):
+        with pytest.raises(ValueError) as error:
+            run(root)
+        assert str(error.value).startswith(f"Claude Code would read {left}, a copy of a that asink wrote but no longer updates, ")
+        assert fix in str(error.value)
+    assert (root / left).exists() and not (root / ".claude/agents/a.md").exists()  # it's yours to delete, and nothing was written
+    (root / left).unlink()
+    sync(root)
+    assert check(root) == []
+
+
+def test_other_files_in_a_tools_subfolder_are_left_alone(tmp_path):
+    root = make_project(tmp_path, agent_with("", "a"), agent_with("", "b"))
+    set_tools(root, "claude-code")
+    sync(root)
+    (root / ".claude/agents/sub").mkdir()
+    shutil.copy(root / ".claude/agents/b.md", root / ".claude/agents/sub/b.md")  # a copy, but of an agent without limits
+    write(root / ".claude/agents/sub/a.md", "---\nname: a\n---\nMine.\n")  # and your own agent
+    write(root / ".asink/agents.toml", agent_with("readonly = true", "a") + agent_with("", "b"))
+    assert sync(root) == ["wrote .claude/agents/a.md"]
+    assert check(root) == []
+
+
+def test_a_dropped_tools_old_copy_goes_even_if_a_link_still_leads_to_it(tmp_path):
+    root = make_project(tmp_path, agent_with(""))
+    set_tools(root, "claude-code", "grok-build")
+    sync(root)
+    link_to(root / ".claude/agents/sub", root / ".cursor/agents")
+    write(root / ".asink/agents.toml", agent_with("readonly = true"))
+    set_tools(root, "claude-code")
+    assert "removed .cursor/agents/x.md" in sync(root)
+    assert check(root) == [] and not (root / ".claude/agents/sub/x.md").exists()
+
+
 def test_a_link_to_more_files_than_asink_will_look_through_is_an_error(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "MOST_ENTRIES", 5)  # a sync runs in hooks, so it can't walk a whole disk
     root = make_project(tmp_path, agent_with("readonly = true"))
