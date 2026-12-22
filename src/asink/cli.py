@@ -546,7 +546,7 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
     changes |= writes | dict.fromkeys(stale)
     for rel in changes:
         _inside(root, rel)
-    _check_reach(root, tools, limited, stale)
+    _check_reach(root, tools, limited, stale, [agent.name for agent in agents if agent.limited])
     # Names that differ only in case, such as Reviewer.md and reviewer.md, or Weiß.md and weiss.md, are one
     # file on macOS, which folds case as Unicode does, and the first two on Windows, so they count as one everywhere.
     # None: removed as it was read, as by a hook running at the same time, so not yours
@@ -617,7 +617,7 @@ def _check_links(root: Path, wanted: dict[str, str]) -> set[tuple[int, int, str]
     return needed
 
 
-def _check_reach(root: Path, tools: list[str], limited: dict[str, tuple[str, str]], stale: list[str]) -> None:
+def _check_reach(root: Path, tools: list[str], limited: dict[str, tuple[str, str]], stale: list[str], agents: list[str]) -> None:
     """An error if a tool would find another tool's copy of an agent with limits, since it may ignore them:
     if its folder of agents, or anywhere a symlink in that folder leads, is or holds where the copy goes.
     Links are followed as a tool would, each folder once, and one that leads nowhere yet counts too.
@@ -632,11 +632,11 @@ def _check_reach(root: Path, tools: list[str], limited: dict[str, tuple[str, str
             continue
         for above in (copy, *copy.parents):
             holds.setdefault(place_of(above), []).append((rel, copy, above))
-    names = {f"{agent}{suffix}.md": agent for _, agent in limited.values() for suffix in ("", LOCAL)}
+    names = {f"{agent}{suffix}.md": agent for agent in agents for suffix in ("", LOCAL)}
     known = {*holds, *(_folded(hops[0]) for rel in stale if (hops := _hops(root / rel)))}
-    for tool, fmt in [(tool, fmt) for tool in dict.fromkeys(tools) for fmt in TOOLS[tool][1] if limited and fmt != "codex"]:  # Codex reads only TOML
-        folder = _at(root, MARKDOWN_FOLDERS[fmt])
-        seen, entries, todo = set(), 0, [Path(folder)]
+    for tool, fmt in [(tool, fmt) for tool in dict.fromkeys(tools) for fmt in TOOLS[tool][1] if agents and fmt != "codex"]:  # Codex reads only TOML
+        folder = Path(_at(root, MARKDOWN_FOLDERS[fmt]))
+        seen, entries, todo = set(), 0, [folder]
         while todo:
             path = todo.pop()  # as the tool reaches it, from root
             try:
@@ -644,21 +644,25 @@ def _check_reach(root: Path, tools: list[str], limited: dict[str, tuple[str, str
                 place = place_of(real)
                 for rel, copy, above in holds.get(place, ()):
                     owner, agent = limited[rel]
-                    if owner != tool:
-                        found = (path / copy.relative_to(above)).as_posix()
+                    found = path / copy.relative_to(above)
+                    if owner != tool and (fmt != "gemini" or found.parent == folder):  # Gemini CLI reads no subfolder
+                        found = found.as_posix()
                         raise ValueError(
                             f"{TOOLS[tool][0]} would read {TOOLS[owner][0]}'s copy of {agent}, {_named(rel)}, as {_named(found)}{_joined(root, found, rel)}, "
                             f"and may ignore its limits. Remove the link, then run {_command(root, 'sync')}."
                         )
                 agent = names.get(real.name.casefold())
-                if agent and path.parent != Path(folder) and place not in known and generated(_read(real)):
-                    link = next(reversed(_links_on(root, path.as_posix())), None)
-                    fix = f"Remove the link {_named(link)}, or delete the file" if link else "Delete it"
+                if agent and fmt != "gemini" and path.parent != folder and place not in known and generated(_read(real)):
+                    # The first link below the tool's folder. Never one above it, such as ~/.claude to your dotfiles, which holds far more.
+                    below = [step for step in (*reversed(path.parents), path) if step != folder and step.is_relative_to(folder)]
+                    link = next((step for step in below if (root / step).is_symlink() or (root / step).is_junction()), None)
+                    # Through a link, it may be another project's, which still updates it, so it's not for you to delete.
+                    origin = f"elsewhere, through the link {_named(link.as_posix())}" if link else "but no longer updates"
                     raise ValueError(
-                        f"{TOOLS[tool][0]} would read {_named(path.as_posix())}, a copy of {agent} that asink wrote but no longer updates, "
-                        f"which may not have its limits. {fix}, then run {_command(root, 'sync')}."
+                        f"{TOOLS[tool][0]} would read {_named(path.as_posix())}, a copy of {agent} that asink wrote {origin}, "
+                        f"which may not have its limits. {'Remove the link' if link else 'Delete it'}, then run {_command(root, 'sync')}."
                     )
-                if place in seen or not real.is_dir():
+                if place in seen or not real.is_dir() or fmt == "gemini" and path != folder:
                     continue
                 seen.add(place)
                 with os.scandir(real) as inside:
@@ -674,7 +678,7 @@ def _check_reach(root: Path, tools: list[str], limited: dict[str, tuple[str, str
                 if all(owner == tool for owner, _ in limited.values()):  # no other tool's copy to find, so your own files never stop a sync
                     break
                 raise ValueError(
-                    f"{_named(folder)} holds, or links to, more than {MOST_ENTRIES:,} files and folders, too many for asink to check that no link there "
+                    f"{_named(folder.as_posix())} holds, or links to, more than {MOST_ENTRIES:,} files and folders, too many for asink to check that no link there "
                     f"leads to another tool's copy of an agent with limits. Move some of them out, or remove a link to so many, then run {_command(root, 'sync')}."
                 )
 

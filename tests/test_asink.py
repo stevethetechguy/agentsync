@@ -2460,8 +2460,10 @@ def test_a_link_to_nothing_yet_in_a_linked_folder_is_followed_from_where_it_is(t
 @pytest.mark.parametrize("tools", [["claude-code", "grok-build"], ["claude-code"]])
 @pytest.mark.parametrize("before", ["", "readonly = true"])  # as 0.15.0 wrote it for Grok Build, whose readonly Claude Code ignores
 @pytest.mark.parametrize("links, left, fix", [
-    ({".cursor/agents": ".claude/agents/cursor"}, ".claude/agents/cursor/a.md", "Delete it, then run asink sync"),
-    ({".cursor/agents": "shared", ".claude/agents/sub": "shared"}, ".claude/agents/sub/a.md", "Remove the link .claude/agents/sub, or delete the file, then run asink sync"),
+    ({".cursor/agents": ".claude/agents/cursor"}, ".claude/agents/cursor/a.md", ", a copy of a that asink wrote but no longer updates, which may not have its limits. Delete it, then"),
+    # Another project may still update this one, so the error doesn't say to delete it.
+    ({".cursor/agents": "shared", ".claude/agents/sub": "shared"}, ".claude/agents/sub/a.md",
+     ", a copy of a that asink wrote elsewhere, through the link .claude/agents/sub, which may not have its limits. Remove the link, then"),
 ])
 def test_an_old_copy_a_removed_link_leaves_in_a_tools_folder_is_an_error(home, tmp_path, monkeypatch, capsys, mode, tools, before, links, left, fix):
     root = home if mode == "--global" else tmp_path / "project"
@@ -2478,12 +2480,72 @@ def test_an_old_copy_a_removed_link_leaves_in_a_tools_folder_is_an_error(home, t
     for run in (sync, check):
         with pytest.raises(ValueError) as error:
             run(root)
-        assert str(error.value).startswith(f"Claude Code would read {left}, a copy of a that asink wrote but no longer updates, ")
-        assert fix in str(error.value)
+        assert str(error.value).startswith(f"Claude Code would read {left}{fix} run asink sync")
     assert (root / left).exists() and not (root / ".claude/agents/a.md").exists()  # it's yours to delete, and nothing was written
     (root / left).unlink()
     sync(root)
     assert check(root) == []
+
+
+@pytest.mark.parametrize("links, left, fix", [
+    ({}, "old", "Delete it, then"),
+    ({".claude/agents/sub": "team"}, "sub", "through the link .claude/agents/sub, which may not have its limits. Remove the link, then"),
+    ({".claude/agents/sub": "team", "team/more": "far"}, "sub/more", "through the link .claude/agents/sub, which"),  # the one in the tool's folder
+])
+def test_the_error_for_an_old_copy_never_says_to_remove_the_link_to_your_dotfiles(home, links, left, fix):
+    # Without ~/.claude, Claude Code would lose all your settings.
+    (home / "dotfiles/claude/agents").mkdir(parents=True)
+    link_to(home / ".claude", home / "dotfiles/claude")
+    for link, target in links.items():
+        (home / target).mkdir(parents=True)
+        link_to(home / link.replace(".claude", "dotfiles/claude"), home / target)
+    write(home / ".asink/agents.toml", agent_with("", "a"))
+    set_tools(home, "claude-code")
+    sync(home)
+    (home / ".claude/agents" / left).mkdir(exist_ok=True)
+    shutil.copy(home / ".claude/agents/a.md", home / ".claude/agents" / left / "a.md")
+    write(home / ".asink/agents.toml", agent_with("readonly = true", "a"))
+    with pytest.raises(ValueError) as error:
+        sync(home)
+    assert str(error.value).startswith(f"Claude Code would read .claude/agents/{left}/a.md, a copy of a ")
+    assert fix in str(error.value)
+    assert "link .claude," not in str(error.value)
+
+
+@pytest.mark.parametrize("links", [
+    {".gemini/agents/sub": ".claude/agents"}, {".claude/agents": ".gemini/agents/claude"}, {".gemini/agents/one": "shared", ".claude/agents": "shared/two"},
+])
+def test_gemini_cli_reads_no_subfolder_so_whats_there_is_fine(tmp_path, links):
+    root = make_project(tmp_path, agent_with(""))
+    set_tools(root, "claude-code", "gemini-cli")
+    for link, target in links.items():
+        (root / target).mkdir(parents=True, exist_ok=True)
+        link_to(root / link, root / target)
+    sync(root)
+    (root / ".gemini/agents/old").mkdir()
+    shutil.copy(root / ".gemini/agents/x.md", root / ".gemini/agents/old/x.md")
+    write(root / ".asink/agents.toml", agent_with("readonly = true"))
+    sync(root)
+    assert check(root) == []
+
+
+def test_a_link_at_the_top_of_gemini_clis_folder_to_another_tools_copy_is_an_error(tmp_path):
+    root = make_project(tmp_path, agent_with("readonly = true"))
+    set_tools(root, "claude-code", "gemini-cli")
+    link_to(root / ".gemini/agents/extra.md", root / ".claude/agents/x.md")
+    with pytest.raises(ValueError, match="Gemini CLI would read Claude Code's copy of x"):
+        sync(root)
+
+
+def test_an_old_copy_is_an_error_even_if_its_agent_goes_to_none_of_your_tools(tmp_path):
+    root = make_project(tmp_path, agent_with(""))
+    set_tools(root, "claude-code")
+    sync(root)
+    (root / ".claude/agents/old").mkdir()
+    shutil.copy(root / ".claude/agents/x.md", root / ".claude/agents/old/x.md")
+    write(root / ".asink/agents.toml", agent_with("readonly = true\ntools = ['grok-build']"))
+    with pytest.raises(ValueError, match=r"^Claude Code would read \.claude/agents/old/x\.md, a copy of x "):
+        sync(root)
 
 
 def test_other_files_in_a_tools_subfolder_are_left_alone(tmp_path):
