@@ -603,6 +603,7 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
     tools = check_tools(tools, "--tools") if tools is not None else load_config(root, missing_ok=True)
     if is_home(root):
         _check_python()
+        _check_hook_commands(root, tools)
     files: dict[str, str | None] = {}  # each file init changes, and its new text, or None to remove it
     config = CONFIG_HEADER.format(init=_command(root, "init")) + f"tools = [{', '.join(json.dumps(tool) for tool in tools)}]\n"
     if _read(root / CONFIG) != config:
@@ -861,6 +862,27 @@ def _check_python() -> None:
             f"your global hooks would run {_named(_from_home(Path(python)))} -E -P -m asink, and that gave {_named(said)}, "
             f"not asink {__version__}. {install}."
         )
+
+
+def _check_hook_commands(root: Path, tools: list[str]) -> None:
+    """An error, before init --global changes any file, if asink's Python can't be named in a tool's hooks. It
+    says how to go on without the tools that's true of, and what that removes."""
+    errors: dict[str, ValueError] = {}
+    for tool in tools:
+        for setting in TOOLS[tool][2]:
+            try:
+                _hook_command(root, setting, "")  # the event makes no difference
+            except ValueError as error:
+                errors.setdefault(tool, error)
+    if not errors:
+        return
+    message = str(next(iter(errors.values())))
+    if others := [tool for tool in tools if tool not in errors]:
+        message += (
+            f" Or run {_command(root, 'init')} --tools {','.join(others)}, which leaves out {' and '.join(errors)} and removes any hooks and "
+            f"agent copies asink made for {'them' if len(errors) > 1 else 'it'}."
+        )
+    raise ValueError(message)
 
 
 def _shell_word(path: str, setting: str, windows: bool = os.name == "nt") -> str | None:

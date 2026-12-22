@@ -1197,8 +1197,12 @@ def test_with_grok_shell_cmd_a_path_that_needs_quotes_stops_init_global(home, mo
     monkeypatch.setattr(cli, "_shell_word", functools.partial(cli._shell_word, windows=True))
     monkeypatch.setattr(cli, "_python", lambda: r"C:\Users\Sam Lee\python.exe")
     monkeypatch.setattr(cli, "_check_python", lambda: None)  # which would run that Python
-    with pytest.raises(ValueError, match="^with GROK_SHELL set to cmd"):
+    with pytest.raises(ValueError, match="^with GROK_SHELL set to cmd") as raised:
         init(home, list(cli.TOOLS))
+    assert str(raised.value).endswith(
+        " Or run asink init --global --tools codex,gemini-cli,antigravity, which leaves out claude-code and grok-build and removes any hooks and "
+        "agent copies asink made for them."
+    )
     assert list(home.iterdir()) == []
 
 
@@ -1215,7 +1219,13 @@ def test_a_path_no_quoting_gives_codexs_shells_alike_stops_init_and_sync_updates
     )
     capsys.readouterr()
     assert cli.main(["init", "--global"]) == 1
-    assert capsys.readouterr() == ("", f"asink: {cli.shown(message, home)}\n")
+    without = (
+        " Or run asink init --global --tools claude-code,gemini-cli,grok-build,antigravity, which leaves out codex and removes any hooks and "
+        "agent copies asink made for it."
+    )
+    assert capsys.readouterr() == ("", f"asink: {cli.shown(message + without, home)}\n")
+    assert cli.main(["init", "--global", "--tools", "codex"]) == 1
+    assert capsys.readouterr() == ("", f"asink: {cli.shown(message, home)}\n")  # with no other tool to go on with
     assert {rel: (home / rel).read_text() for rel in old} == old  # no tool's hooks, not only Codex's
     assert cli.main(["sync", "--global"]) == 1
     # Antigravity's run the path in quotes. The others' never look in the project's folder, so they run asink by name.
@@ -1226,7 +1236,8 @@ def test_a_path_no_quoting_gives_codexs_shells_alike_stops_init_and_sync_updates
     assert capsys.readouterr() == ("", f"asink: {cli.shown(message, home)}\n")
     assert cli.main(["check", "--global"]) == 1
     assert capsys.readouterr().out.splitlines()[-1] == f"error  {cli.shown(message, home)}"
-    init(home, ["antigravity"])  # the others don't need Codex's
+    assert cli.main(["init", "--global", "--tools", "claude-code,gemini-cli,grok-build,antigravity"]) == 0  # as init said
+    assert not (home / ".codex/hooks.json").exists() and not (home / ".codex/agents/demo-builder.toml").exists()
     assert cli.main(["check", "--global"]) == 0
 
 
