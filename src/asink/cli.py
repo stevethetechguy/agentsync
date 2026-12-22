@@ -820,13 +820,17 @@ def _python() -> str:
 def _check_python() -> None:
     """An error, before init --global changes any file, or sync --global any hook, if your global hooks
     can't count on the Python asink runs on: one in uv's cache, as uvx and uv run --with run asink, which
-    uv deletes when the command ends or it cleans the cache, or one inside the project you're in, such as its .venv, which would run
-    that project's code in every project, or one that doesn't run this asink when the hooks run it."""
+    uv deletes when the command ends or it cleans the cache, or in pipx's, as pipx run runs asink, or one
+    inside the project you're in, such as its .venv, which would run that project's code in every project,
+    or one that doesn't run this asink when the hooks run it."""
     python, prefix = _python(), Path(sys.prefix).resolve()
     install = f"Install asink with uv tool install asink-cli or pipx install asink-cli, then run {_command(Path.home(), 'init')}"
     # uv's cache has a CACHEDIR.TAG, and folders such as archive-v0 and builds-v0 in it. A virtualenv uv makes has the tag too.
     if any(re.fullmatch(r"[a-z]+-v\d+", folder.name) and (folder.parent / "CACHEDIR.TAG").is_file() for folder in prefix.parents):
         raise ValueError(f"asink is running from uv's cache, as uvx and uv run --with run it, and uv deletes it when it cleans the cache or sooner, so your global hooks would stop working. {install}.")
+    # pipx run names a virtualenv in its cache with a hash. pipx install's, in venvs, is named asink-cli, with the --suffix you gave.
+    if re.fullmatch(r"[0-9a-f]{15}(-[0-9a-f]{8})?", prefix.name) and (prefix / "pipx_metadata.json").is_file():
+        raise ValueError(f"asink is running from pipx's cache, as pipx run runs it, and pipx deletes it after 14 days or sooner, so your global hooks would stop working. {install}.")
     project = find_root(Path.cwd())
     if not is_home(project) and _is_project(project) and prefix.is_relative_to(project):
         raise ValueError(

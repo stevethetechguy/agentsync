@@ -1505,6 +1505,28 @@ def test_init_global_takes_a_python_outside_uvs_cache(home, tmp_path, monkeypatc
     assert "wrote .asink/config.toml" in init(home, ["codex"])
 
 
+@pytest.mark.parametrize("where", ["pipx/7a36a6549847463", "pipx/7a36a6549847463-9f86d081", ".cache/7a36a6549847463"])
+def test_init_global_refuses_a_python_in_pipxs_cache(home, tmp_path, monkeypatch, where):
+    # pipx run keeps each virtualenv in its cache, named with a hash, and with 8 more digits if another run is using that one.
+    write(tmp_path / where / "pipx_metadata.json", "{}")
+    monkeypatch.setattr(cli.sys, "prefix", str(tmp_path / where))
+    with pytest.raises(ValueError) as raised:
+        init(home, ["codex"])
+    assert str(raised.value) == (
+        f"asink is running from pipx's cache, as pipx run runs it, and pipx deletes it after 14 days or sooner, so your global hooks would stop working. {INSTALL}."
+    )
+    assert list(home.iterdir()) == []
+
+
+@pytest.mark.parametrize("where", ["pipx/venvs/asink-cli", ".cache/pipx/venvs/asink-cli", "pipx/venvs/asink-cli@7a36a6549847463"])
+def test_init_global_takes_a_python_pipx_installed_asink_on(home, tmp_path, monkeypatch, where):
+    # It has pipx_metadata.json too, and with pipx's uv backend, a CACHEDIR.TAG. PIPX_HOME and --suffix can be anything.
+    write(tmp_path / where / "pipx_metadata.json", "{}")
+    write(tmp_path / where / "CACHEDIR.TAG", "")
+    monkeypatch.setattr(cli.sys, "prefix", str(tmp_path / where))
+    assert "wrote .asink/config.toml" in init(home, ["codex"])
+
+
 def test_init_global_refuses_a_python_that_doesnt_run_this_asink(home, tmp_path, monkeypatch):
     # It runs <python> -E -P -m asink --version once, as the hooks will run asink, before it changes any file.
     version = cli.__version__
