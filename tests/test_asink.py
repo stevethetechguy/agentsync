@@ -219,10 +219,13 @@ def test_grok_builds_copies_of_a_limited_agent_are_readonly(tmp_path):
      'Leave it out with tools = ["claude-code"], or drop can.'),
     ("can = ['web']\nmcp = ['github']", ["claude-code", "grok-build"],
      "Grok Build can't keep an agent to the MCP servers it names, so x can't have mcp = [\"github\"] there. "
-     'Leave it out with tools = ["claude-code"], or drop mcp. Grok Build can still load x\'s Claude Code copy, without its limits.'),
+     'Leave it out with tools = ["claude-code"], or drop mcp. If you leave it out, Grok Build can still load x\'s Claude Code copy, without its limits.'),
     ("can = []\nmcp = ['github']", ["gemini-cli", "grok-build"],
      "Grok Build can't keep an agent to the MCP servers it names, so x can't be held to can = [] with mcp = [\"github\"] there. "
      'Leave it out with tools = ["gemini-cli"], or drop can and mcp.'),
+    ("can = []\ntools = ['gemini-cli', 'grok-build']", ["claude-code", "gemini-cli", "grok-build"],  # nor here, by the agent's own tools
+     "Grok Build can't keep an agent off the web, so x can't be held to can = [] there. "
+     'Leave it out with tools = ["gemini-cli"], or drop can.'),
     ("can = []\ntools = ['claude-code', 'gemini-cli', 'grok-build']", ["gemini-cli", "grok-build"],  # no Claude Code copy to load
      "Grok Build can't keep an agent off the web, so x can't be held to can = [] there. "
      'Leave it out with tools = ["claude-code", "gemini-cli"], or drop can.'),
@@ -2211,16 +2214,17 @@ def test_two_tools_linked_folders_never_share_a_limited_copy(home, tmp_path, mon
         pytest.skip("this file system tells .CLAUDE from .claude")
     symlink(root / link, root / target)
     before = sorted(root.rglob("*"))
-    with pytest.raises(ValueError, match="lead to the same file") as error:
+    problem = "would read .* copy of a," if "tools" in fields else "lead to the same file"
+    with pytest.raises(ValueError, match=problem) as error:
         sync(root)
     named = str(error.value)
     folder = ".cursor/agents" if tool == "grok-build" else ".gemini/agents"
     assert ".claude/agents/a.md" in named and f"{folder}/a.md" in named and f"through the link {link}," in named
-    assert "Remove the link, or keep only one of Claude Code and " in named
-    with pytest.raises(ValueError, match="lead to the same file"):
+    assert "Remove the link, then run asink sync" in named  # not only drop a tool, which could still read the copy through it
+    with pytest.raises(ValueError, match=problem):
         init(root, ["claude-code", tool]) if mode == "project" else check(root)
     lines, ok = cli.report(root)
-    assert not ok and any("lead to the same file" in line for line in lines)
+    assert not ok and any(re.search(problem, line) for line in lines)
     assert sorted(root.rglob("*")) == before and not list(root.rglob("a.md"))
 
 
@@ -2237,6 +2241,123 @@ def test_a_copy_linked_to_another_tools_copy_is_an_error_if_they_differ(tmp_path
     with pytest.raises(ValueError, match=rf"through the link {re.escape(link)}/agents/x\.md,"):
         sync(root)
     assert (root / target / "agents/x.md").read_text() == before
+
+
+def link_to(link, target):
+    """symlink(), with a relative target, as a repository commits one, and which may not exist yet."""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(os.path.relpath(target, link.parent), link, target_is_directory=target.suffix != ".md")
+    except OSError:
+        pytest.skip("can't make symlinks here")
+
+
+@pytest.mark.parametrize("mode", ["project", "--global"])
+@pytest.mark.parametrize("tools", ["", "\ntools = ['grok-build']"])
+@pytest.mark.parametrize("synced", [False, True])
+@pytest.mark.parametrize("links, reads", [
+    ({".claude/agents/sub": ".cursor/agents"}, ".claude/agents/sub/a.md"),
+    ({".claude/agents/sub/deep/b.md": ".cursor/agents/a.md"}, ".claude/agents/sub/deep/b.md"),
+    ({".claude/agents/extra.md": ".cursor/agents/a.md"}, ".claude/agents/extra.md"),
+    ({".claude/agents/up": ".cursor"}, ".claude/agents/up/agents/a.md"),
+    ({".claude/agents/loop": ".claude/agents", ".claude/agents/one": "shared", "shared/two": ".grok/agents"}, ".claude/agents/one/two/a.md"),
+    ({".cursor/agents": ".claude/agents/cursor"}, ".claude/agents/cursor/a.md"),  # the other tool's folder, inside this one's
+])
+def test_no_link_in_a_tools_folder_leads_to_another_tools_limited_copy(home, tmp_path, mode, tools, synced, links, reads):
+    root = home if mode == "--global" else tmp_path / "project"
+    write(root / ".asink/agents.toml", "")
+    set_tools(root, "claude-code", "grok-build")
+    if synced:  # the copies are there already, or else the links lead nowhere yet
+        write(root / ".asink/agents.toml", agent_with("", "a"))
+        sync(root)
+        if ".cursor/agents" in links:
+            shutil.rmtree(root / ".cursor/agents")
+    (root / "shared").mkdir()
+    for link, target in links.items():
+        link_to(root / link, root / target)
+    before = {path: path.read_bytes() for path in root.rglob("*.md") if path.is_file()}
+    write(root / ".asink/agents.toml", agent_with(f"readonly = true{tools}", "a"))
+    for run in (sync, check):
+        with pytest.raises(ValueError) as error:
+            run(root)
+        named = str(error.value)
+        assert named.startswith("Claude Code would read Grok Build's copy of a, ") and f" as {reads}, " in named
+        assert re.search(r"through the link (\S+),", named).group(1) in links and "Remove the link, then run asink sync" in named
+    assert {path: path.read_bytes() for path in root.rglob("*.md") if path.is_file()} == before
+
+
+@pytest.mark.parametrize("links", [
+    {".claude/agents/loop": ".claude/agents/loop", ".claude/agents/round": ".claude/agents"},  # to itself, and around
+    {".claude/agents/docs": "docs", ".claude/agents/gone.md": "nowhere.md"},
+    {".cursor/agents": ".grok/agents"},
+    {".grok/agents": ".cursor/agents"},
+])
+def test_links_that_lead_to_no_other_tools_limited_copy_are_fine(tmp_path, links):
+    root = make_project(tmp_path, agent_with("readonly = true"))
+    set_tools(root, "claude-code", "grok-build")
+    write(root / "docs/note.md", "Mine.")
+    for link, target in links.items():
+        link_to(root / link, root / target)
+    sync(root)
+    assert check(root) == []
+    assert "tools: Read, Grep, Glob" in (root / ".claude/agents/x.md").read_text()
+    assert all("readonly: true" in (root / f"{folder}/agents/x.md").read_text() for folder in (".cursor", ".grok"))
+
+
+def test_a_link_to_more_files_than_asink_will_look_through_is_an_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "MOST_ENTRIES", 5)  # a sync runs in hooks, so it can't walk a whole disk
+    root = make_project(tmp_path, agent_with("readonly = true"))
+    set_tools(root, "claude-code", "grok-build")
+    for number in range(6):
+        write(root / f"docs/{number}.md", "")
+    link_to(root / ".claude/agents/docs", root / "docs")
+    with pytest.raises(ValueError, match=r"\.claude/agents holds, or links to, more than 5 files"):
+        sync(root)
+    write(root / ".asink/agents.toml", agent_with(""))
+    sync(root)  # nothing to look for without limits
+
+
+def test_the_error_names_the_link_that_joins_two_folders_not_others_on_the_way(home, tmp_path):
+    dotfiles = home / "dotfiles"
+    (dotfiles / "claude/agents").mkdir(parents=True)
+    (dotfiles / "cursor").mkdir()
+    for tool in ("claude", "cursor"):
+        link_to(home / f".{tool}", dotfiles / tool)
+    link_to(dotfiles / "cursor/agents", dotfiles / "claude/agents")
+    write(home / ".asink/agents.toml", agent_with("readonly = true"))
+    set_tools(home, "claude-code", "grok-build")
+    with pytest.raises(ValueError, match="through the link dotfiles/cursor/agents, "):
+        sync(home)
+
+
+def test_every_folder_linked_into_a_dotfiles_repository_is_fine(home):
+    for folder in (".claude", ".cursor", ".grok", ".gemini"):
+        (home / "dotfiles" / folder[1:]).mkdir(parents=True)
+        link_to(home / folder, home / "dotfiles" / folder[1:])
+    write(home / ".asink/agents.toml", agent_with("readonly = true"))
+    set_tools(home, "claude-code", "gemini-cli", "grok-build")
+    assert len(sync(home)) == 4
+    assert check(home) == []
+
+
+def test_an_agent_without_limits_can_go_to_one_of_two_linked_tools(tmp_path):
+    root = make_project(tmp_path, agent_with("tools = ['claude-code']"))
+    set_tools(root, "claude-code", "grok-build")
+    (root / ".claude").mkdir()
+    link_to(root / ".cursor", root / ".claude")
+    assert sync(root) == ["wrote .claude/agents/x.md"]
+    assert check(root) == []
+
+
+def test_a_copy_linked_to_another_in_a_different_case_settles(tmp_path):
+    root = make_project(tmp_path, agent_with("", "q"))
+    set_tools(root, "grok-build")
+    (root / ".grok/agents").mkdir(parents=True)
+    link_to(root / ".cursor/agents/q.md", root / ".grok/agents/Q.md")
+    sync(root)
+    sync(root)
+    assert check(root) == []
+    assert "name: q" in (root / ".cursor/agents/q.md").read_text()
 
 
 def test_one_agents_copy_linked_to_anothers_is_an_error(tmp_path):

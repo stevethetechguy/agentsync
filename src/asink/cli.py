@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import errno
+import functools
 import hashlib
 import json
 import math
@@ -123,6 +124,9 @@ LIMITS = {
     "antigravity": ("no MCP",),
 }
 ANTIGRAVITY_MODELS = ("inherit", "flash", "pro")
+
+# The most files and folders _check_reach looks at in each tool's folder of agents, since it runs in hooks.
+MOST_ENTRIES = 10_000
 
 # The hooks init adds: each tool's settings file, the events that run a sync, and
 # the tool calls each event matches (None matches all).
@@ -511,23 +515,30 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
     agents = load_agents(root, missing_ok=SOURCE in (files or {}))
     tools = load_config(root) if tools is None else tools
     _check_limits(agents, tools)
-    wanted, readers = {}, {}  # the copies' text, and the tool that reads each
+    wanted, limited = {}, {}  # the copies' text, and the tool and agent of each one with limits
     for agent in agents:
         for tool, fmt in [(tool, fmt) for tool in tools for fmt in TOOLS[tool][1]]:
             rel = f"{CODEX_FOLDER}/{agent.stem}.toml" if fmt == "codex" else f"{_at(root, MARKDOWN_FOLDERS[fmt])}/{agent.stem}.md"
             # An agent's tools that aren't in config.toml are skipped, so dropping a tool removes all its copies.
             if not agent.tools or tool in agent.tools:
                 wanted[rel] = _fingerprinted(render_codex(agent) if fmt == "codex" else render_markdown(fmt, agent))
-                readers[rel] = tool
-            elif agent.limited:  # no copy, but the tool would still read one that a symlink puts here
-                readers[rel] = tool
+                if agent.limited:
+                    limited[rel] = tool, agent.name
     current = {  # but not files whose names start with a dot: no copy's does, and _write writes those first
         f"{folder}/{path.name}": _read(path) for folder in _copy_folders(root) for path in sorted((root / folder).glob("[!.]*"))
     }
     writes = {rel: text for rel, text in wanted.items() if current.get(rel) != text}
-    needed = _check_links(root, wanted, readers)
-    # A copy that's no longer wanted stays if a symlink makes it the only file of one that is.
-    stale = [rel for rel, text in current.items() if rel not in wanted and generated(text) and needed.isdisjoint(_hops(root / rel)[:1])]
+    needed, folded = _check_links(root, wanted), {rel.casefold(): rel for rel in wanted}
+
+    def can_go(rel: str) -> bool:
+        """Whether a file no longer wanted can go: not if a symlink makes it the only file of a copy that is
+        wanted, unless it's that copy under a name that differs only in case, which is how it gets renamed."""
+        if needed.isdisjoint(_hops(root / rel)[:1]):
+            return True
+        copy = root / folded.get(rel.casefold(), "")
+        return copy != root and os.path.lexists(copy) and os.path.samestat(copy.lstat(), (root / rel).lstat())
+
+    stale = [rel for rel, text in current.items() if rel not in wanted and generated(text) and can_go(rel)]
     changes = dict(files or {})
     # The .gitignore lines go before the copies, so git never sees a local agent's. init adds them before there is one.
     if not is_home(root) and (files is not None or (root / LOCAL_SOURCE).is_file()) and (ignored := ignore_local(root)):
@@ -535,9 +546,9 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
     changes |= writes | dict.fromkeys(stale)
     for rel in changes:
         _inside(root, rel)
+    _check_reach(root, tools, limited)
     # Names that differ only in case, such as Reviewer.md and reviewer.md, or Weiß.md and weiss.md, are one
     # file on macOS, which folds case as Unicode does, and the first two on Windows, so they count as one everywhere.
-    folded = {rel.casefold() for rel in wanted}
     # None: removed as it was read, as by a hook running at the same time, so not yours
     theirs = [rel for rel, text in current.items() if rel.casefold() in folded and text is not None and not generated(text)]
     if theirs:  # such as your own agent with the same name, or a copy whose header was lost
@@ -578,7 +589,7 @@ def _check_limits(agents: list[Agent], tools: list[str]) -> None:
         rest = [tool for tool in dict.fromkeys(agent.tools or tools) if not _unmet(tool, agent)]
         fix = f"Leave {'it' if len(unmet) == 1 else 'them'} out with tools = {json.dumps(rest)}, or {drop}." if rest else f"{drop.capitalize()}."
         if "grok-build" in unmet and "claude-code" in rest and "claude-code" in tools:  # it reads .claude/agents/ too
-            fix += f" Grok Build can still load {agent.name}'s Claude Code copy, without its limits."
+            fix += f" If you leave it out, Grok Build can still load {agent.name}'s Claude Code copy, without its limits."
         problems.append(f"{LOCAL_SOURCE if agent.local else SOURCE}: [agents.{agent.name}]: {reason}, so {agent.name} can't {limit} there. {fix}")
     if problems:
         raise ValueError(" ".join(problems))
@@ -589,41 +600,93 @@ def _unmet(tool: str, agent: Agent) -> list[str]:
     return [ask for ask in LIMITS[tool] if ASKS[ask][0](agent)]
 
 
-def _check_links(root: Path, wanted: dict[str, str], readers: dict[str, str]) -> set[tuple[int, int, str]]:
-    """An error if symlinks lead two of the paths tools read copies at to one file, and the copies differ:
-    each would replace the other, so a tool could read a copy whose limits only the other tool enforces.
+def _check_links(root: Path, wanted: dict[str, str]) -> set[tuple[int, int, str]]:
+    """An error if symlinks lead two copies that differ to one file, where each would replace the other.
     Returns each place a wanted copy's path goes through (_hops), where nothing may be removed."""
     needed, found = set(), {}
-    for rel in readers:
+    for rel, text in wanted.items():
         if not (hops := _hops(root / rel)):
             continue
-        if rel in wanted:
-            needed.update(hops)
-        device, folder, name = hops[-1]
-        other = found.setdefault((device, folder, name.casefold()), rel)  # one file on macOS and Windows, whatever its case
-        if wanted.get(other) == wanted.get(rel):
-            continue
-        links = " and ".join(dict.fromkeys(_named(link) for path in (other, rel) if (link := _link_in(root, path))))
-        names = [TOOLS[readers[path]][0] for path in (other, rel)]
-        raise ValueError(
-            f"{_named(other)} and {_named(rel)} lead to the same file{links and f', through the link{'s' * (' and ' in links)} {links}'}, but each needs a copy of its own. "
-            f"Remove the link{'' if names[0] == names[1] else f', or keep only one of {names[0]} and {names[1]} in {CONFIG}'}, then run {_command(root, 'sync')}."
-        )
+        needed.update(hops)
+        other = found.setdefault(_folded(hops[-1]), rel)
+        if wanted[other] != text:
+            raise ValueError(
+                f"{_named(other)} and {_named(rel)} lead to the same file{_joined(root, other, rel)}, but each needs a copy of its own. "
+                f"Remove the link, then run {_command(root, 'sync')}."
+            )
     return needed
 
 
+def _check_reach(root: Path, tools: list[str], limited: dict[str, tuple[str, str]]) -> None:
+    """An error if a tool would find another tool's copy of an agent with limits, since it may ignore them:
+    if its folder of agents, or anywhere a symlink in that folder leads, is or holds where the copy goes.
+    Links are followed as a tool would, each folder once, and one that leads nowhere yet counts too."""
+    holds: dict[tuple[int, int, str], list[tuple[str, Path, Path]]] = {}  # the copies in each place, where each is, and that place's path
+    place_of = functools.cache(lambda path: _folded(_place(path)))  # since most copies share their folders
+    for rel in limited:
+        try:
+            copy = _real(root / rel)
+        except OSError:  # a loop, which is no copy
+            continue
+        for above in (copy, *copy.parents):
+            holds.setdefault(place_of(above), []).append((rel, copy, above))
+    for tool, fmt in [(tool, fmt) for tool in dict.fromkeys(tools) for fmt in TOOLS[tool][1] if limited and fmt != "codex"]:  # Codex reads only TOML
+        folder = _at(root, MARKDOWN_FOLDERS[fmt])
+        seen, entries, todo = set(), 0, [Path(folder)]
+        while todo:
+            path = todo.pop()  # as the tool reaches it, from root
+            try:
+                real = _real(root / path)
+                place = place_of(real)
+                for rel, copy, above in holds.get(place, ()):
+                    owner, agent = limited[rel]
+                    if owner != tool:
+                        found = (path / copy.relative_to(above)).as_posix()
+                        raise ValueError(
+                            f"{TOOLS[tool][0]} would read {TOOLS[owner][0]}'s copy of {agent}, {_named(rel)}, as {_named(found)}{_joined(root, found, rel)}, "
+                            f"and may ignore its limits. Remove the link, then run {_command(root, 'sync')}."
+                        )
+                if place in seen or not real.is_dir():
+                    continue
+                seen.add(place)
+                with os.scandir(real) as inside:
+                    for entry in inside:
+                        entries += 1
+                        if entries > MOST_ENTRIES:
+                            break
+                        if entry.is_symlink() or entry.is_junction() or entry.is_dir():
+                            todo.append(path / entry.name)
+            except OSError:  # a loop, or a folder you can't read, and nor can the tool
+                continue
+            if entries > MOST_ENTRIES:
+                raise ValueError(
+                    f"{_named(folder)} holds, or links to, more than {MOST_ENTRIES:,} files and folders, too many for asink to check that no link there "
+                    f"leads to another tool's copy of an agent with limits. Remove the link to so many, then run {_command(root, 'sync')}."
+                )
+
+
+def _place(path: Path) -> tuple[int, int, str]:
+    """Where a path with no symlinks in it is: the nearest folder that exists, by its device and inode, and the rest of
+    the path from there. Not a file's own inode, since hard links share one, and a copy is always written as a new file."""
+    folder, rest = path, ""
+    while not folder.is_dir():
+        folder, rest = folder.parent, f"{folder.name}/{rest}" if rest else folder.name
+    return folder.stat().st_dev, folder.stat().st_ino, rest
+
+
+def _folded(place: tuple[int, int, str]) -> tuple[int, int, str]:
+    """place, the same for names that differ only in case, which are one file on macOS and Windows."""
+    return *place[:2], place[2].casefold()
+
+
 def _hops(path: Path) -> list[tuple[int, int, str]]:
-    """Each place path leads through: where it is, then where each symlink there leads, up to the file itself.
-    A place is the nearest folder that exists, by its device and inode, and the rest of the path from there.
+    """Each place (_place) path leads through: where it is, then where each symlink there leads, up to the file itself.
     Empty for links that can't be followed, such as a loop: plan() refuses to change a file there."""
     hops = []
     try:
         _real(path)  # first, so a loop is an error here, not below
         while True:
-            folder, rest = _real(path.parent), path.name
-            while not folder.exists():
-                folder, rest = folder.parent, f"{folder.name}/{rest}"
-            hops.append((folder.stat().st_dev, folder.stat().st_ino, rest))
+            hops.append(_place(_real(path.parent) / path.name))
             if not path.is_symlink():
                 return hops
             path = path.parent / os.readlink(path)
@@ -631,10 +694,32 @@ def _hops(path: Path) -> list[tuple[int, int, str]]:
         return []
 
 
-def _link_in(root: Path, rel: str) -> str | None:
-    """The first symlink, or on Windows, junction, on the way to rel, if there is one."""
-    paths = [*reversed(Path(rel).parents), Path(rel)][1:]
-    return next((path.as_posix() for path in paths if (root / path).is_symlink() or (root / path).is_junction()), None)
+def _joined(root: Path, one: str, other: str) -> str:
+    """For an error: the link that leads two paths to one file. Not a link both follow, nor one on the way to it, as from
+    ~/.claude to a dotfiles repository: the last that the path with more of them follows. Both paths' last, if they have as many."""
+    first, second = _links_on(root, one), _links_on(root, other)
+    ends = [[link for link in links if link not in others] for links, others in ((first, second), (second, first))]
+    most = max(map(len, ends))
+    links = [_named(links[-1]) for links in ends if links and len(links) == most]
+    return f", through the link{'s' if len(links) > 1 else ''} {' and '.join(links)}" if links else ""
+
+
+def _links_on(root: Path, rel: str) -> list[str]:
+    """Each symlink, or on Windows, junction, followed on the way to rel, in order, as a path from root."""
+    root = _real(root)
+    place, parts, links = root, [*reversed(Path(rel).parts)], []
+    while parts and len(links) < 100:
+        part = parts.pop()
+        if part == "..":
+            place = place.parent
+            continue
+        place /= part
+        if place.is_symlink() or place.is_junction():
+            links.append(place.relative_to(root).as_posix() if place.is_relative_to(root) else _from_home(place))
+            target = Path(os.readlink(place).removeprefix("\\\\?\\"))  # which Windows puts before a whole path
+            place = Path(target.anchor) if target.is_absolute() else place.parent
+            parts += reversed(target.parts[1:] if target.is_absolute() else target.parts)
+    return links
 
 
 def _copy_folders(root: Path) -> tuple[str, ...]:
