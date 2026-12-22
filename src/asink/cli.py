@@ -632,18 +632,19 @@ def _hook_files(root: Path, tools: list[str]) -> dict[str, tuple[str | None, lis
         taken: list[tuple[str, str]] = []  # asink's commands in the file, and the event of each
         if setting == GROUPED_HOOK_FILE:  # asink's hooks are a group of their own, with no "hooks" list around an event's
             group = settings.pop(HOOK_GROUP, None)
-            for entries in group.values() if isinstance(group, dict) else []:
-                for entry in entries if isinstance(entries, list) else []:
-                    _without_asink(entry, "antigravity", taken)
+            group = group if isinstance(group, dict) else {}
+            for entries in group.values():
+                taken += [(hook["command"], "antigravity") for _, hook in _asinks_hooks(entries, "antigravity")]
             if setting in hooked:  # "--hook antigravity", for a reply in Antigravity's format
+                ours = lambda matcher: {"matcher": matcher, "hooks": [command("antigravity")]} if matcher else command("antigravity")
                 settings[HOOK_GROUP] = {
-                    event: [{"matcher": matcher, "hooks": [command("antigravity")]}] if matcher else [command("antigravity")]
-                    for event, matcher in events.items()
+                    event: _updated(group.get(event), "antigravity", ours(matcher)) or [ours(matcher)] for event, matcher in events.items()
                 }
         else:
             hooks = settings.setdefault("hooks", {})
             if not isinstance(hooks, dict) or not all(isinstance(entries, list) for entries in hooks.values()):
                 raise ValueError(f'{rel}: "hooks" must be an object with a list of hooks for each event, such as {{"Stop": [...]}}.')
+            was = dict(hooks)  # each event's hooks before init
             for event in list(hooks):  # take out asink's hooks first, so running it again adds nothing
                 hooks[event] = [kept for entry in hooks[event] if (kept := _without_asink(entry, event, taken))]
                 if not hooks[event]:
@@ -652,11 +653,7 @@ def _hook_files(root: Path, tools: list[str]) -> dict[str, tuple[str | None, lis
                 for event, matcher in events.items():
                     entry = command(event) if setting == FLAT_HOOK_FILE else {"hooks": [command(event)]}
                     ours = {"matcher": matcher, **entry} if matcher else entry
-                    was = before.get("hooks", {}).get(event, [])  # the event's hooks before init
-                    if was.count(ours) == 1 and [kept for kept in was if kept != ours] == hooks.get(event, []):
-                        hooks[event] = was  # asink's hook is there already, and stays where it is
-                    else:
-                        hooks.setdefault(event, []).append(ours)
+                    hooks[event] = _updated(was.get(event), event, ours) or [*hooks.get(event, []), ours]
                 if setting == FLAT_HOOK_FILE:
                     settings = {"version": 1, **settings}
             if not hooks and before.get("hooks") != {}:  # an empty one of yours stays
@@ -683,13 +680,10 @@ def _hook_rewrites(root: Path) -> dict[str, tuple[str, list[str]]]:
         events = settings.get(HOOK_GROUP if grouped else "hooks")
         for name, entries in events.items() if isinstance(events, dict) else []:
             event = "antigravity" if grouped else name
-            for entry in entries if isinstance(entries, list) else []:
-                hooks = entry.get("hooks", [entry]) if isinstance(entry, dict) else []  # the Agents Window's has no "hooks" list
-                for hook in hooks if isinstance(hooks, list) else []:
-                    command = hook.get("command") if isinstance(hook, dict) else None
-                    if _ours(command, event) and command != (now := _hook_command(root, setting, event)):
-                        stale.append(command)
-                        hook["command"] = now
+            for _, hook in _asinks_hooks(entries, event):
+                if hook["command"] != (now := _hook_command(root, setting, event)):
+                    stale.append(hook["command"])
+                    hook["command"] = now
         if stale:
             rewrites[rel] = _settings_text(settings, raw), stale
     return rewrites
@@ -764,6 +758,29 @@ def _without_asink(entry: object, event: str, taken: list[tuple[str, str]]) -> o
     if len(kept) == len(hooks):
         return entry
     return {**entry, "hooks": kept} if kept and "hooks" in entry else None
+
+
+def _asinks_hooks(entries: object, event: str) -> list[tuple[dict, dict]]:
+    """asink's hooks for the event among its entries in a settings file, each with the entry it's in."""
+    found = []
+    for entry in entries if isinstance(entries, list) else []:
+        hooks = entry.get("hooks", [entry]) if isinstance(entry, dict) else []  # the Agents Window's has no "hooks" list
+        found += [(entry, hook) for hook in (hooks if isinstance(hooks, list) else []) if isinstance(hook, dict) and _ours(hook.get("command"), event)]
+    return found
+
+
+def _updated(entries: object, event: str, ours: dict) -> list | None:
+    """The event's entries, with asink's hook where it is, now running the command in ours, the entry asink
+    adds, and any field you added to it, such as a timeout, kept. None if it isn't there once, for the same
+    tool calls, for init to add it."""
+    found = _asinks_hooks(entries, event)
+    if len(found) != 1:
+        return None
+    [(entry, hook)], [command] = found, ours.get("hooks", [ours])
+    if entry.get("matcher") != ours.get("matcher") or ("hooks" in entry) != ("hooks" in ours) or hook.get("type") != command["type"]:
+        return None
+    hook["command"] = command["command"]
+    return entries
 
 
 def _ours(command: object, event: str) -> bool:

@@ -1393,6 +1393,38 @@ def test_sync_global_by_hand_leaves_asinks_global_hooks_if_its_python_wont_do(ho
     assert {rel: (home / rel).read_text() for rel in old} == old
 
 
+def test_fields_you_add_to_asinks_global_hooks_are_yours(home, monkeypatch, capsys):
+    # asink owns a hook's command and the tool calls it matches. A timeout, or a hook of yours beside it, is yours.
+    old_global_hooks(home, monkeypatch, "/opt/old/bin/python -E -P -m ")
+
+    expected = {}
+    for setting in cli.HOOK_FILES:
+        rel = cli._at(home, setting)
+        settings = json.loads((home / rel).read_text())
+        for entries in settings[cli.HOOK_GROUP if setting == cli.GROUPED_HOOK_FILE else "hooks"].values():
+            for hook in entries[0].get("hooks", entries):
+                hook["timeout"] = 5
+            if "hooks" in entries[0]:
+                entries[0]["hooks"].append({"type": "command", "command": "say synced"})
+            entries.append({"hooks": [{"type": "command", "command": "say done"}]})
+        write(home / rel, json.dumps(settings, indent=2))
+        python = cli._shell_word(cli._python(), setting)
+        now = json.dumps(f"{python} -E -P -m " if python else "", ensure_ascii=False)[1:-1]
+        expected[rel] = json.loads(json.dumps(settings).replace("/opt/old/bin/python -E -P -m ", now))
+    init(home, list(cli.TOOLS))  # names this asink's Python, where the hooks are
+    assert {rel: json.loads((home / rel).read_text(encoding="utf-8")) for rel in expected} == expected
+    capsys.readouterr()
+    assert cli.main(["check", "--global"]) == 0
+    assert init(home, list(cli.TOOLS)) == []
+
+    settings = expected[".claude/settings.json"]
+    settings["hooks"]["PostToolUse"][0]["matcher"] = "Write"  # but the tool calls it matches are asink's
+    write(home / ".claude/settings.json", json.dumps(settings, indent=2))
+    assert cli.main(["check", "--global"]) == 1
+    assert init(home, list(cli.TOOLS)) == ["updated .claude/settings.json"]
+    assert cli.main(["check", "--global"]) == 0
+
+
 def test_check_global_names_settings_files_without_the_hooks_for_your_tools(home, capsys):
     write(home / ".asink/agents.toml", BUILDER)
     init(home, ["claude-code", "codex"])
