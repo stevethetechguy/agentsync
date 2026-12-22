@@ -1,0 +1,63 @@
+@startuml
+title asink sync, from a tool's hook, with its error branches
+
+participant "Coding tool" as tool
+participant "main()" as main
+participant "plan()" as plan
+participant "Source reader" as reader
+participant "Renderers" as render
+participant "Path guard\n_inside()" as guard
+participant "Writer\n_apply()" as writer
+collections "Project files" as files
+
+tool -> main : project: asink sync ~-~-hook <event>\nglobal (0.15.1): <python> -E -P -m asink sync ~-~-global ~-~-hook <event>\n(session start, or after an AI edit)
+main -> main : find_root(): nearest folder with .git or .asink/
+main -> plan : root
+group 0.15.1, in a project
+  plan -> files : a program named asink in the project's folder,\n.asink/ or .agents/? Then a ValueError that names it
+end
+plan -> reader : agents.toml, agents.local.toml, config.toml
+reader -> guard : each file's real place
+alt a file breaks the schema, isn't UTF-8, or leads out of the project
+  reader --> plan : ValueError naming the file and section
+  plan --> main : ValueError
+else the files hold
+  reader --> plan : agents, tools
+  group 0.16.0
+    plan -> plan : limits check: can every tool the agent\ngoes to enforce its readonly, can and mcp?
+    note right of plan
+      If not: one ValueError for the agent, naming each
+      tool that can't, why, and a tools list without them.
+      asink reads no tool's settings for this, so the
+      answer is the same on every machine and in CI.
+    end note
+  end
+  plan -> render : each agent, each format it goes to
+  render --> plan : copy text, fingerprinted
+  plan -> files : read every copy folder
+  plan -> guard : every write and removal
+  alt a symlink takes a change out of the project or into .git
+    guard --> plan : ValueError
+  else a file of yours is where a copy belongs (no asink header)
+    plan --> main : ValueError: rename the agent or delete the file
+  else a copy was edited by hand (fingerprint doesn't match)
+    plan --> main : ValueError: make the change in agents.toml
+  else all checked
+    plan --> main : changes: new text, or None to remove
+    main -> writer : changes
+    writer -> files : removals first, then each copy\nwritten whole: temp file, then replace
+    writer --> main : wrote / updated / removed lines
+    main --> tool : nothing printed, exit 0
+    note right of main
+      0.15.1: at session start, a global hook that finds
+      asink's global entries out of date prints one line
+      for you, in systemMessage. It never rewrites them.
+    end note
+  end
+end
+
+alt any ValueError or OSError above
+  main -> main : hook_reply(): the problem as the tool's JSON
+  main --> tool : JSON for the AI and you, exit 0.\nNothing was written; every tool keeps\nits last good copies.
+end
+@enduml
