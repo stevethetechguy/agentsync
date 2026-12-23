@@ -822,6 +822,67 @@ def test_overlapping_syncs_of_two_versions_never_leave_a_false_edit(tmp_path, mo
     assert (root / COPY / "a").read_bytes() == b"3" and sync(root) == []
 
 
+class Stopped(Exception):
+    """Where a test stops a sync halfway."""
+
+
+def stop_after_the_mark(patch):
+    """Make the next sync stop once it has written its mark, as if it was slow, or was closed."""
+    real = skills._write
+
+    def write_then_stop(*args):
+        real(*args)
+        raise Stopped
+
+    patch.setattr(skills, "_write", write_then_stop)
+
+
+@pytest.mark.parametrize("other", ["has only begun", "has finished a newer version"])
+def test_a_mark_written_over_another_syncs_still_lists_every_file_asink_wrote(tmp_path, monkeypatch, other):
+    root = with_skills(tmp_path)
+    put(root, a=b"1", b=b"1")
+    sync(root)
+    put(root, a=b"2", b=b"2")
+    changes, real = cli.plan(root), skills._files
+
+    def with_the_other(folder, where, left):  # this sync has read the copy's SKILL.md, and now reads the files its header is for
+        monkeypatch.setattr(skills, "_files", real)
+        read = real(folder, where, left)
+        if other == "has only begun":
+            with monkeypatch.context() as patch, pytest.raises(Stopped):
+                stop_after_the_mark(patch)
+                skills.make_changes(root, changes)
+            return real(folder, where, left)
+        put(root, a=b"3", b=b"3", c=b"3")
+        with monkeypatch.context() as patch:
+            patch.setattr(skills, "_write", paths._write)
+            sync(root)
+        return read
+
+    with monkeypatch.context() as patch, pytest.raises(Stopped):
+        stop_after_the_mark(patch)
+        patch.setattr(skills, "_files", with_the_other)
+        skills.make_changes(root, changes)
+    put(root, a=b"4", b=b"4", c=b"4")  # so only the mark can show what's there is asink's
+    sync(root)  # not "edited by hand"
+    assert sync(root) == []
+
+
+def test_a_copy_another_sync_begins_during_the_plan_is_asinks(tmp_path, monkeypatch):
+    root = with_skills(tmp_path)
+    put(root, a=b"1")
+    real = skills._is_free
+
+    def the_other_first(path):  # there was no SKILL.md yet a moment ago
+        monkeypatch.setattr(skills, "_is_free", real)
+        sync(root)
+        return real(path)
+
+    monkeypatch.setattr(skills, "_is_free", the_other_first)
+    sync(root)  # not "is not asink's"
+    assert sync(root) == []
+
+
 # The commands.
 
 

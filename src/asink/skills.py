@@ -256,11 +256,15 @@ def plan_skills(root: Path, tools: list[str]) -> dict[str, str | None]:
         if _is_link(path):
             links += [f"{SKILL_COPIES}/{path.name}"] if wanted else []
             continue
-        if path.name != name or not _header_in(name, _skill_file(path))[0]:
-            if wanted and not _is_free(path):
-                theirs.append(f"{SKILL_COPIES}/{path.name}")
-            elif wanted:
+        ours = _is_ours(name, path)
+        if not ours and wanted:
+            if _is_free(path):
                 changes |= {f"{where}/{rel}": _text(data) for rel, (data, _) in wanted.items()}
+                continue
+            # Another sync may have begun this copy since that first look. It writes SKILL.md before any other file, so it's there by now.
+            ours = _is_ours(name, path)
+        if not ours:
+            theirs += [f"{SKILL_COPIES}/{path.name}"] if wanted else []
             continue
         current = _read_copy(name, path, wanted)
         if current is None:
@@ -316,6 +320,11 @@ def _only_skills(folder: Path) -> bool:
 def _has_skill(folder: Path) -> bool:
     """Whether a folder has a SKILL.md of its own, not a link to one."""
     return not _is_link(folder / SKILL_FILE) and (folder / SKILL_FILE).is_file()
+
+
+def _is_ours(name: str, path: Path) -> bool:
+    """Whether a folder in .claude/skills/ has asink's header for this skill."""
+    return path.name == name and _header_in(name, _skill_file(path))[0] is not None
 
 
 def _read_copy(name: str, path: Path, wanted: Files) -> Files | None:
@@ -502,17 +511,27 @@ def _is_whole(folder: Path, text: bytes | None) -> bool:
 
 
 def _written(name: str, folder: Path) -> set[bytes]:
-    """The sums of the files in a copy that asink can show it wrote, by its mark or its fingerprint."""
-    text = _skill_file(folder)
-    sums = _marked(name, text)
-    if sums is not None or not _header_in(name, text)[0]:
-        return sums or set()
+    """The sums of the files in a copy that asink can show it wrote, by its mark or its fingerprint. A mark another sync writes meanwhile
+    can list files this one didn't see, and would be lost under this one's, so it all counts only if SKILL.md is the same before and after."""
+    after = _skill_file(folder)
+    for _ in range(20):
+        text, sums = after, _marked(name, after)
+        if sums is None:
+            sums = _signed(name, folder) if _header_in(name, text)[0] else set()
+        after = _skill_file(folder)
+        if text == after:
+            break
+    return sums
+
+
+def _signed(name: str, folder: Path) -> set[bytes]:
+    """The sums of the files in a copy, if its fingerprint is right."""
     try:
         files = _files(folder, SKILL_COPIES, [MOST_FILES, MOST_BYTES])
     except (OSError, ValueError):
         return set()
-    signed = _header_in(name, files.get(SKILL_FILE, (b"", False))[0])[0]
-    return {_sum(rel, data) for rel, (data, _) in files.items()} if signed and _fingerprint(files) == signed[2] else set()
+    header = _header_in(name, files.get(SKILL_FILE, (b"", False))[0])[0]
+    return {_sum(rel, data) for rel, (data, _) in files.items()} if header and _fingerprint(files) == header[2] else set()
 
 
 def watched_skills(root: Path) -> dict[str, Files] | str | None:
