@@ -16,7 +16,8 @@ from pathlib import Path
 import pytest
 
 from asink import cli, paths
-from asink.cli import ask_tools, check, find_root, init, parse_agents, render_codex, sync, watch
+from asink.cli import ask_tools, check, find_root, init, render_codex, sync, watch
+from asink.source import parse_agents
 
 QA = """
 [agents.demo-qa]
