@@ -117,7 +117,7 @@ Your own hooks are in your home folder only. They run before a shell command, an
 | Threat | Mitigation | Status |
 |---|---|---|
 | A cloned repository adds an `allow`, so its code runs without a question | `[permissions.<name>]` in a project is an error | Mitigated |
-| Something in a session changes your rules through asink | Only `sync --global` and `init --global` change them, and they print each change. Without a terminal, or where an AI tool's variables are set, they never add an `allow`, or remove or weaken an `ask` or `deny` (provisional). An AI can get past both, or edit the tools' files itself. | Partly |
+| Something in a session changes your rules through asink | Only `sync --global` and `init --global` change them, and they print each change. Without a terminal, or where an AI tool's variables are set, they never add an `allow`, or remove or weaken an `ask` or `deny`. An AI can get past both, or edit the tools' files itself. | Partly |
 | A command breaks out of its rule and allows more | Commands hold only characters that mean nothing special in any tool's rules | Mitigated |
 | An `allow` covers more than it seems to | A shell, or a program that starts others, is refused unless what it runs comes right after it. No list is complete. | Partly |
 | An `allow` lets a command leave the sandbox | asink writes no `allow` for Codex or Antigravity | Mitigated |
@@ -148,13 +148,13 @@ Your own hooks are in your home folder only. They run before a shell command, an
 | Antigravity lets a command through if asink can't start | It has no setting for it. The README and `check` say so. | Maintainer, 2026-12-23 | Antigravity adds one |
 | An AI with a shell can act as you: edit `~/.asink/`, or run `asink sync --global` | asink can't tell it from you. The tool's permissions can. | Maintainer, 2026-12-23 | A tool offers a way to tell them apart |
 | `asink approve` records a program's path, not its contents, nor what a script loads from elsewhere | It would block after every update of Python or Node | Maintainer, 2026-12-23 | Hooks start in projects |
-| A hook's own code can change unseen if `run` names it in a way asink doesn't recognise, such as `python3 -m name` or `--config=path` | asink can't know what every program does with its arguments. The README says to keep a hook's code in `~/.asink/hooks/`, and `approve` prints a note about these two forms. | **Proposed** | Hooks start in projects |
-| A script swapped between asink's check and its run would run unapproved | It needs a program already running as you, at that moment | **Proposed** | Hooks start in projects |
-| A project's environment can change what your hook's script imports, and so let a command through | As for asink's Python: by then the tool trusts the project. `-I` in `run` closes it for `PYTHONPATH`. | **Proposed** | As for asink's Python |
-| A Gemini CLI project you trust can switch off every rule in your home folder | The switch, `policyPaths`, is the tool's. The README says to look for it before you trust a project. | **Proposed** | Gemini CLI lets your own rules win |
-| After Grok Build's `/import-claude`, an `allow` you remove from asink lives on in Grok Build's own settings | asink doesn't edit that file. The README says to remove it by hand. | **Proposed** | asink writes Grok Build's own rules |
-| In Gemini CLI, asink's `ask` can turn your own `deny` into a question | A lower number would let your own `allow` beat asink's `ask`. The README says to give your `deny` 999. | **Proposed** | Gemini CLI lets the strictest rule win |
-| An `allow` can cover a program that runs anything, such as `python` or `make` | No list is complete, and you wrote the rule. The README says so. | **Proposed** | Rules come from anywhere but your own file |
+| A hook's own code can change unseen if `run` names it in a way asink doesn't recognise, such as `python3 -m name` or `--config=path` | asink can't know what every program does with its arguments. The README says to keep a hook's code in `~/.asink/hooks/`, and `approve` prints a note about these two forms. | Maintainer, 2026-12-23 | Hooks start in projects |
+| A script swapped between asink's check and its run would run unapproved | It needs a program already running as you, at that moment | Maintainer, 2026-12-23 | Hooks start in projects |
+| A project's environment can change what your hook's script imports, and so let a command through | As for asink's Python: by then the tool trusts the project. `-I` in `run` closes it for `PYTHONPATH`. | Maintainer, 2026-12-23 | As for asink's Python |
+| A Gemini CLI project you trust can switch off every rule in your home folder | The switch, `policyPaths`, is the tool's. The README says to look for it before you trust a project. | Maintainer, 2026-12-23 | Gemini CLI lets your own rules win |
+| After Grok Build's `/import-claude`, an `allow` you remove from asink lives on in Grok Build's own settings | asink doesn't edit that file. The README says to remove it by hand. | Maintainer, 2026-12-23 | asink writes Grok Build's own rules |
+| In Gemini CLI, asink's `ask` can turn your own `deny` into a question | A lower number would let your own `allow` beat asink's `ask`. The README says to give your `deny` 999. | Maintainer, 2026-12-23 | Gemini CLI lets the strictest rule win |
+| An `allow` can cover a program that runs anything, such as `python` or `make` | No list is complete, and you wrote the rule. The README says so. | Maintainer, 2026-12-23 | Rules come from anywhere but your own file |
 | A skill's `@path` after a quote or closing bracket can pass | Claude Code doesn't seem to read one there, though its docs don't say. A repository can commit `.claude/skills/` itself anyway. | Maintainer, 2026-12-23 | Claude Code documents where an `@path` counts |
 | A skill's folder, swapped for a link and back while asink reads it, can bring in outside text | It needs a program already running as you | Maintainer, 2026-12-23 | Skills are read from anywhere but your own files |
 | A forged mark can delete a file in a skill's copy | Only one whose exact contents the attacker knows | Maintainer, 2026-12-23 | The mark's format changes |
@@ -169,7 +169,7 @@ Your own hooks are in your home folder only. They run before a shell command, an
 | Injected fields and text | A closed list of fields, one escaping function per format, `_named` and `escaped` | Tests with hostile values |
 | Limits a tool can't enforce | The `LIMITS` table in `cli.py` | A test for each row. Checked in the real tools on each release. |
 | Power from a project | MCP servers, hooks and permissions are refused outside your home folder | Tests |
-| Home settings changed behind your back | MCP servers, hook entries and permissions change only when you run asink, and permissions loosen only in a terminal of your own (provisional) | Tests that a hook changes none of them, and of each way to loosen a rule |
+| Home settings changed behind your back | MCP servers, hook entries and permissions change only when you run asink, and permissions loosen only in a terminal of your own | Tests that a hook changes none of them, and of each way to loosen a rule |
 | Unapproved hooks | The approval record, checked before any hook runs | A test for each kind of edit and deletion |
 | Hooks switched off by a project | The random group name in Antigravity, and the README's wording | A real run in each tool on each release |
 | Copies out of date | `asink check` in CI, or as a pre-commit hook | Your own project's setup |
