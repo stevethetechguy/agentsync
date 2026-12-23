@@ -8,7 +8,7 @@ It describes:
   - **0.16.0:** the per-agent fields `can`, `mcp` and `model`, the limits check and the link check ([#35](https://github.com/stevethetechguy/asink-cli/pull/35)).
 - Hooks you write once for every tool, **approved on 2026-12-21 but not built yet**. On 2026-12-23 the owner asked to go ahead with them. The [split of `cli.py`](#splitting-clipy) that prepares for them was merged that day. Their parts are marked **Hooks**. This is the design's second revision, after a security review. The owner decided all seven of its decisions (hooks D1 to D7), each as recommended, and they're in the [Decision record](#decision-record). On 2026-12-22 the owner amended D2 and D3, and settled the form of global entries. Seven tests in the real tools (T9 to T15) are still open: see [Open questions](#open-questions).
 - Permission rules for each tool's main AI, **approved on 2026-12-23 but not built yet**. The owner decided P1 to P9, each as recommended. It's all in one section, [Permissions](#permissions). Seven checks in the real tools (PT1 to PT7) are still open.
-- MCP servers you define once for every tool, **approved on 2026-12-23 but not built yet**. The owner decided M1 to M8, each as recommended. It's all in one section, [MCP servers](#mcp-servers). Seven checks in the real tools (MT1 to MT7) are still open.
+- MCP servers you define once for every tool, **approved on 2026-12-23 but not built yet**. The owner decided M1 to M8, each as recommended. It's all in one section, [MCP servers](#mcp-servers). MT1 and MT3 are answered, and MT4 in part. MT2, MT5, MT6 and MT7 are still open.
 - What else the tools share, **proposed on 2026-12-23, not approved and not built**: skills, slash commands, ignore files, project instructions, and the rules every synced thing must keep. It's all in one section, [Skills and the rest](#skills-and-the-rest), with the decisions it needs (S1 to S6).
 
 **Release order, decided by the owner:** 0.15.1 first, then 0.16.0, both released, then MCP servers, then hooks, then packages (sharing agents between projects, with a lock file). MCP servers went ahead of hooks on 2026-12-23 (M8). Permissions come after hooks (P9), before or after packages. 0.15.1 makes asink's own global sync entries name its Python by an absolute path, as the hooks design worked out, ahead of hooks; the owner chose to release 0.15.0 as it was and fix this there. Hooks use the same form. The hooks design builds on 0.16.0's `can` words and its strict rule, which are in the code now. Packages bring no hooks in their first release.
@@ -998,15 +998,15 @@ env = ["FILES_TOKEN"]
 
 ### What each tool takes
 
-Marks as in [Permissions](#what-each-tool-supports): **D** docs, **S** source, **T** tested here, **?** unknown. The tests ran on 2026-12-23 with a throwaway home folder, a dummy local server and no model call: Claude Code 2.1.357, Codex 0.180.0, Gemini CLI 0.71.1, Grok Build 2.0.25, Antigravity CLI 1.6.3. Codex's source was read at 0.160.1.
+Marks as in [Permissions](#what-each-tool-supports): **D** docs, **S** source, **T** tested here, **?** unknown. The tests ran on 2026-12-23 with a throwaway home folder, a dummy local server and no model call: Claude Code 2.1.357, Codex 0.180.0, Gemini CLI 0.71.1, Grok Build 2.0.25, Antigravity CLI 1.6.3. Codex's source was read at 0.160.1. Later that day, MT1, MT3 and MT4 were run in the same versions: see [Before MCP is built](#before-mcp-is-built).
 
 | | Home file | Project file | Remote server is written as | A variable is written as |
 |---|---|---|---|---|
-| Claude Code | `~/.claude.json`, `mcpServers` (D, T) | `.mcp.json` (D) | `type = "http"`, `url` (D, T) | `${VAR}` in `command`, `args`, `env`, `url`, `headers` (D; T for `headers`) |
-| Codex | `~/.codex/config.toml`, `[mcp_servers.<name>]` (D, T) | `.codex/config.toml` (D) | `url` (D) | No `${VAR}` in its docs. Names only: `env_vars`, `bearer_token_env_var`, `env_http_headers` (D; T that it reads them) |
+| Claude Code | `~/.claude.json`, `mcpServers` (D, T) | `.mcp.json` (D) | `type = "http"`, `url` (D, T) | `${VAR}` in `command`, `args`, `env`, `url`, `headers` (D; T for `env`, `headers`) |
+| Codex | `~/.codex/config.toml`, `[mcp_servers.<name>]` (D, T) | `.codex/config.toml` (D) | `url` (D) | No `${VAR}` in its docs. Names only: `env_vars`, `bearer_token_env_var`, `env_http_headers` (D; T: all three reach the server) |
 | Gemini CLI | `~/.gemini/settings.json`, `mcpServers` (D, T) | `.gemini/settings.json` (D) | `type = "http"`, `url` (S, T). `httpUrl` is deprecated (S). | `${VAR}` in any text (S; T for `args`, `env`, `headers`) |
-| Grok Build, both forms | `~/.cursor/mcp.json`, `mcpServers` (D; T in the Terminal UI) | `.cursor/mcp.json` (D) | `url` (D, T) | `${env:VAR}` (D; T in the Terminal UI for `args`, `env`, `headers`) |
-| Antigravity | `~/.gemini/config/mcp_config.json`, `mcpServers` (D, T) | `.agents/mcp_config.json` (D) | `serverUrl` (D, T) | **?** Its docs show only fixed values |
+| Grok Build, both forms | `~/.cursor/mcp.json`, `mcpServers` (D; T in the Terminal UI) | `.cursor/mcp.json` (D) | `url` (D, T) | `${env:VAR}` (D; T in the Terminal UI for `args`, `env`, `headers`). The Terminal UI takes `${VAR}` too (T). |
+| Antigravity | `~/.gemini/config/mcp_config.json`, `mcpServers` (D, T) | `.agents/mcp_config.json` (D) | `serverUrl` (D, T) | **Nothing works** in `env` or `headers`: the text arrives as written (T) |
 
 All five take `command` and `args`, and all five support OAuth for remote servers (D).
 
@@ -1027,13 +1027,15 @@ All five take `command` and `args`, and all five support OAuth for remote server
 
 | You write | Claude Code, Gemini CLI | Grok Build | Codex | Antigravity |
 |---|---|---|---|---|
-| `env = ["K"]` | `env: {"K": "${K}"}` | `"${env:K}"` | `env_vars = ["K"]` | error, until MT1 |
-| `bearer = "K"` | `Authorization: "Bearer ${K}"` | `"Bearer ${env:K}"` | `bearer_token_env_var = "K"` | error, until MT1 |
-| `headers = {H = "K"}` | `H: "${K}"` | `"${env:K}"` | `env_http_headers = {H = "K"}` | error, until MT1 |
+| `env = ["K"]` | `env: {"K": "${K}"}` | `"${env:K}"` | `env_vars = ["K"]` | no `env` entry, and a `note` |
+| `bearer = "K"` | `Authorization: "Bearer ${K}"` | `"Bearer ${env:K}"` | `bearer_token_env_var = "K"` | error |
+| `headers = {H = "K"}` | `H: "${K}"` | `"${env:K}"` | `env_http_headers = {H = "K"}` | error |
 
+- **Antigravity and `env`.** A local server gets the variables Antigravity was started with, so it needs no `env` entry. Writing `"${K}"` would replace the good value with that text (T, in the CLI). The `note` in `check --global` says the server works only if the variable is set where Antigravity starts.
+- **Antigravity, `bearer` and `headers`.** An error that says to leave it out with `tools`.
 - **A secret in `url` or `args` is an error** when asink can recognise it: a user or password in the URL, a query field such as `token` or `api_key`, a known key prefix such as `ghp_` or `sk-`, or the value after a flag such as `--api-key`. The list can't be complete, and the README says so.
 - **`$` in `command`, `args` or `url` is an error.** Tools expand it differently, and Codex's docs don't mention it at all.
-- **A variable that isn't set** isn't asink's to catch: it can't know what each tool will see. An app started from the Dock often doesn't get your shell's variables, so a server can work in a terminal and fail in an app (MT5).
+- **A variable that isn't set** isn't asink's to catch: it can't know what each tool will see. Claude Code and Grok Build's Terminal UI send the text as written, such as `${K}`. Codex leaves out the variable or the header, and a server whose `bearer` variable isn't set doesn't start (T). An app started from the Dock often doesn't get your shell's variables, so a server can work in a terminal and fail in an app (MT5).
 - **Claude Code sends some variables as empty** in a remote server's `url` and `headers`: its own keys, cloud keys, and others such as `NPM_TOKEN` (D). Use another name for those.
 
 ### Home only, or projects too
@@ -1062,11 +1064,16 @@ The record is written first, with the old and new values, and tidied last. So a 
 
 | File | How | Why |
 |---|---|---|
-| Claude Code's | Its own commands: `claude mcp add-json --scope user` and `claude mcp remove --scope user` | The file also holds sign-in and trust state, and Claude Code rewrites it as it runs. The commands keep `${VAR}` as written and refuse a name already there (T). They need `claude` on PATH. |
+| Claude Code's | Its own commands: `claude mcp add-json --scope user` and `claude mcp remove --scope user` | The file also holds sign-in and trust state, and Claude Code rewrites it as it runs. The commands keep `${VAR}` as written and refuse a name already there (T). They need `claude` on PATH. The rules for an update are below. |
 | Codex's | As text: asink adds a whole `[mcp_servers.<name>]` table at the end, and later replaces or removes it | Python reads TOML but can't write it. Every other line, comments included, stays as it was. |
 | The other three | As JSON, through `entries.py`, keeping everything else. An empty file counts as `{}`: Antigravity's was empty. | As the sync hooks do today. A file with comments isn't valid JSON, so it's an error. |
 
 asink reads each file just before writing it, and replaces it whole. If a tool writes at the same moment, one change can be lost.
+
+**Updating a server in Claude Code,** from tests on 2.1.357:
+- **Only on a real change.** `claude mcp remove` deletes the server's OAuth sign-in, and `add-json` doesn't bring it back. A changed URL or header loses it even when the file is edited directly. So asink removes and adds a server only when its definition changed, and then `sync` says to sign in again.
+- **Put back what the tool added.** `remove` drops the whole entry, so asink reads it first, and adds it back with the settings that aren't asink's.
+- **An open session** isn't harmed, but keeps the old server until it's restarted. `sync` says so.
 
 **Codex's file needs three rules,** from tests on 0.180.0:
 - **Check before writing.** asink parses the new text with `tomllib`. It must equal the old settings plus only asink's change, or nothing is written. That catches a `[mcp_servers.x]` line inside a long string, and `mcp_servers = {...}` on one line, which can't be added to.
@@ -1097,18 +1104,19 @@ Decided by the owner on 2026-12-23, each as recommended.
 | M3 | What about a key that looks real in `url` or `args`? | (a) An error. (b) A warning. | **(a).** Cost: a rare false alarm, with no way around it yet. |
 | M4 | What if you already have a server with that name? | (a) An error, and yours stays. (b) asink takes it over. | **(a).** asink never changes what you wrote. Cost: you remove your old ones by hand once. |
 | M5 | How do we change Codex's file? | (a) As text, checked before writing. (b) Add the `tomlkit` library. (c) Run `codex mcp add`. | **(a).** No new dependency. Cost: careful code, and an error for unusual files. |
-| M6 | How do we change Claude Code's file? | (a) Run `claude mcp`. (b) Edit it directly. | **(a).** That file holds your sign-in. Cost: `claude` must be installed, and an update is a remove, then an add. |
-| M7 | What about Antigravity and secrets? | (a) An error until we've tested it. (b) Leave it out quietly. | **(a).** Servers with no secret, or with OAuth, still go there. Cost: other servers need a `tools` list for now. |
+| M6 | How do we change Claude Code's file? | (a) Run `claude mcp`. (b) Edit it directly. | **(a).** That file holds your sign-in. Cost: `claude` must be installed, and an update is a remove, then an add, after which you sign in again. |
+| M7 | What about Antigravity and secrets? | (a) An error until we've tested it. (b) Leave it out quietly. | **(a).** Tested later that day (MT1): servers with `env` go there, with a `note`. `bearer` and `headers` stay an error. Cost: those servers need a `tools` list. |
 | M8 | In what order? | (a) MCP servers, then hooks, then permissions. (b) Hooks first. | **(a).** It needs less, and has fewer open tests. Cost: hooks wait. |
 
 ### Before MCP is built
 
 | # | Check in the real tool |
 |---|---|
-| MT1 | Antigravity: does `${VAR}` work in `env` and `headers`? If not, does a local server get your variables anyway? `agy mcp list` doesn't connect, so this needs a session. |
+| MT1 | **Answered** (Antigravity CLI 1.6.3): no form of variable expands in `env` or `headers`. A local server gets the variables the CLI was started with. The App wasn't tested. |
 | MT2 | The Agents Window: `${env:VAR}` in `~/.cursor/mcp.json`, and one server, not two, when Claude Code's file has it as well. |
-| MT3 | Claude Code: a local server gets its `env`. Do `remove` and `add-json` keep the OAuth sign-in, and are they safe while a session is open? |
-| MT4 | Codex: a real call with `env_vars`, `bearer_token_env_var` and `env_http_headers`. Does the desktop app keep asink's table when it saves settings? |
+| MT3 | **Answered** (Claude Code 2.1.357): `${VAR}` expands in `env` and `headers`. `remove` deletes the OAuth sign-in, and `add-json` doesn't restore it (tested with a made-up token). Both are safe with a session open. |
+| MT4 | **Answered in the CLI** (Codex 0.180.0): `env_vars`, `bearer_token_env_var` and `env_http_headers` all reach the server, and nothing else is passed on. **Still open:** does the desktop app keep asink's table when it saves settings? |
+| Grok Build | Tested in the Terminal UI 2.0.25: `${env:VAR}` and `${VAR}` expand in `env` and `headers`. **Still open:** what else a local server gets. In one test nothing else was passed on, but under `grok mcp doctor` the server did get other variables. |
 | MT5 | On macOS, which variables the Agents Window and the Antigravity App see when started from the Dock. |
 | MT6 | OAuth sign-in with only `url`, in all five. |
 | MT7 | Windows: `npx` as a `command` in every tool. Nothing here was run on it. |
@@ -1326,8 +1334,8 @@ The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by o
 | How an MCP secret is written (M2, M3, decided 2026-12-23) | Only as a variable's name. A value that looks like a key, in `url` or `args`, is an error. | `${VAR}` inside text; a warning | It works the same in every tool that takes variables, and no key reaches a synced file unnoticed where asink can recognise it | No fixed `env` values, no variable inside a URL, and a rare false alarm |
 | A server you already have (M4, decided 2026-12-23) | An error, and yours stays | asink takes it over | asink never changes what you wrote | You remove your old servers by hand once |
 | Changing Codex's settings (M5, decided 2026-12-23) | As text, checked with `tomllib` before writing | The `tomlkit` library; `codex mcp add` | No new dependency, and your comments stay | Careful code, and an error for unusual files |
-| Changing Claude Code's settings (M6, decided 2026-12-23) | Its own `claude mcp` commands | Edit `~/.claude.json` directly | That file holds your sign-in, and Claude Code rewrites it as it runs | `claude` must be installed, and an update is a remove, then an add |
-| Antigravity and MCP secrets (M7, decided 2026-12-23) | An error until MT1 is answered | Leave the server out quietly | A gap is never silent | Servers with a secret need a `tools` list for now |
+| Changing Claude Code's settings (M6, decided 2026-12-23) | Its own `claude mcp` commands, and only when a definition changed | Edit `~/.claude.json` directly | That file holds your sign-in, and Claude Code rewrites it as it runs. A direct edit of a URL or header loses the server's OAuth sign-in too (MT3). | `claude` must be installed, and after an update you sign in to that server again |
+| Antigravity and MCP secrets (M7, decided 2026-12-23) | `env`: no entry is written, with a `note`. `bearer` and `headers`: an error. Settled by MT1. | Leave the server out quietly | No variable expands there, but a local server gets the ones Antigravity started with. A gap is never silent. | Servers with `bearer` or `headers` need a `tools` list |
 | When MCP servers are built (M8, decided 2026-12-23) | Before hooks and permissions | Hooks first | It needs less, and has fewer open tests | Hooks wait |
 
 ## Security
@@ -1476,7 +1484,7 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 | T3b | Does Antigravity still give restricted agents MCP tools? | On each asink release | Whether Antigravity can take restricted agents |
 | Q3 | Rename asink's own `tools` field, since every tool uses `tools` for a tool allowlist? | A later breaking release | The schema. Hooks use the same field. |
 | D1, M1 to M8 | MCP server definitions | Answered on 2026-12-23: the owner approved [M1 to M8](#decisions-m1-to-m8). | Nothing more |
-| MT1 to MT7 | The [checks in the real tools](#before-mcp-is-built) for MCP servers | Before they're built | Which tools take variables, and how each file is changed |
+| MT2, MT4 to MT7 | The [checks in the real tools](#before-mcp-is-built) for MCP servers. MT1 and MT3 were answered on 2026-12-23, and MT4 except for the desktop app. | Before they're released | Which tools take variables, and how each file is changed |
 | PT1 to PT7 | The [checks in the real tools](#before-its-built) for permissions | Before permissions are built | Each tool's row in the rules table |
 | S1 to S6 | Whether and how asink syncs [skills](#skills-and-the-rest) | The owner | A `[skills]` section, and the build order |
 | ST1 to ST4 | The [checks in the real tools](#before-skills-are-built) for skills and `AGENTS.md` | Before skills are built | Whether a copy is needed, and the README |
