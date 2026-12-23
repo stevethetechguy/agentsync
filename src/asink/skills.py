@@ -190,6 +190,7 @@ def _outside(path: str, before: str, files: Files) -> bool:
     parts = re.split(r"[\\/]", path)
     if path.startswith(("~", "\\")) or ".." in parts or re.match(r"[A-Za-z]:[\\/]", path):
         return True
+    # This assumes Claude Code needs a line's start or a space before the @, which its docs don't say.
     if before and before in "'\"`)]}>":
         return False
     if path.startswith("/"):
