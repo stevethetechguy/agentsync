@@ -7,7 +7,7 @@ It describes:
   - **0.15.1:** the Windows fix for asink's own global sync entries ([#33](https://github.com/stevethetechguy/asink-cli/pull/33), [#36](https://github.com/stevethetechguy/asink-cli/pull/36), [#37](https://github.com/stevethetechguy/asink-cli/pull/37) and [#39](https://github.com/stevethetechguy/asink-cli/pull/39)). It's tagged `v0.15.1` at `cf87f89`. [#38](https://github.com/stevethetechguy/asink-cli/pull/38), in the same tag, runs one macOS test job on a pull request, and all three on `main` and for a release.
   - **0.16.0:** the per-agent fields `can`, `mcp` and `model`, the limits check and the link check ([#35](https://github.com/stevethetechguy/asink-cli/pull/35)).
 - Hooks you write once for every tool, **approved on 2026-12-21 but not built yet**. On 2026-12-23 the owner asked to go ahead with them. The [split of `cli.py`](#splitting-clipy) that prepares for them was merged that day. Their parts are marked **Hooks**. This is the design's third revision, after two security reviews and tests in the real tools. The owner decided all seven of its decisions (hooks D1 to D7), each as recommended, and they're in the [Decision record](#decision-record). On 2026-12-22 the owner amended D2 and D3, and settled the form of global entries. T9 to T14 were partly answered in the real tools on 2026-12-23. What they change was approved that day too, as H1 to H5, and H1 after a security review: [What the tests changed](#what-the-tests-changed).
-- Permission rules for each tool's main AI, **approved on 2026-12-23 but not built yet**. The owner decided P1 to P9, each as recommended. It's all in one section, [Permissions](#permissions). Seven checks in the real tools (PT1 to PT7) are still open.
+- Permission rules for each tool's main AI, **approved on 2026-12-23. The first version, command rules at home, is built, and the rest isn't**. The owner decided P1 to P9, each as recommended. It's all in one section, [Permissions](#permissions). PT1 to PT4 are answered, and PT5 to PT7 are open.
 - MCP servers you define once for every tool, **approved on 2026-12-23, built, and in review** in [#46](https://github.com/stevethetechguy/asink-cli/pull/46). The owner decided M1 to M8, each as recommended. It's all in one section, [MCP servers](#mcp-servers). MT1 and MT3 are answered, and MT4 in part. MT2, MT5, MT6 and MT7 are still open.
 - What else the tools share, **approved on 2026-12-23**. Skills are built, and in review in [#47](https://github.com/stevethetechguy/asink-cli/pull/47). It covers skills, slash commands, ignore files, project instructions, and the rules every synced thing must keep. It's all in one section, [Skills and the rest](#skills-and-the-rest). The owner decided S1 to S6, each as recommended. ST1 is answered, and ST2 to ST4 are still open.
 
@@ -36,7 +36,7 @@ For whoever picks this up next. As of 2026-12-23, in build order:
 | 4 | Skills | Built, in review ([#47](https://github.com/stevethetechguy/asink-cli/pull/47)) | [Skills](#skills) | ST2, ST3 |
 | 5 | Hooks, step 1: at home, block a shell command | Approved, not started | [A smaller phase 1](#a-smaller-phase-1), [Approving hooks](#approving-hooks-h1), then the rest of [Hooks](#hooks) | T16, an older Codex, and a 600-second timeout in Grok Build and Antigravity |
 | 6 | Hooks, steps 2 to 4 | Approved, not started | The same | For step 4, the three points in [Approving hooks](#approving-hooks-h1) |
-| 7 | Permissions at home, then in projects | Approved, not started | [Permissions](#permissions) | PT1 to PT7 |
+| 7 | Permissions at home, then in projects | At home: built, not released. In projects: not started. | [Permissions](#permissions) | PT6, PT7 |
 | | Packages | Not designed. After hooks. | "Packages" in [Open questions](#open-questions) | |
 
 - **The designs:** MCP servers (#43) are merged. #45 holds the rest: skills (#44) and hooks.
@@ -111,7 +111,7 @@ The code is in `src/asink/`. Each module imports only from those above it in thi
 | `entries.py` | Global entry command, and the Hook installer's settings code |
 | `cli.py` | The rest: Command line, Planner, Renderers, Ownership check, Hook installer, Hook reply, Reporter, Watcher, Upgrader, Stand-in check, Grant table, Limits table and check, Link check |
 
-Two more are in review: `mcp.py` for [MCP servers](#mcp-servers), below `entries.py`, and `skills.py` for [Skills](#skills), below `source.py`.
+Two more are in review: `mcp.py` for [MCP servers](#mcp-servers), below `entries.py`, and `skills.py` for [Skills](#skills), below `source.py`. `permissions.py`, for [Permissions](#permissions), comes after `mcp.py`.
 
 In `02-components.puml`, the 0.15.1 parts are green, the 0.16.0 parts grey, and the hooks parts, which aren't built, blue.
 
@@ -885,7 +885,7 @@ Not mapped yet, and later at the earliest: answers that rewrite a tool's input, 
 
 ## Permissions
 
-**Approved on 2026-12-23, with P1 to P9 decided as recommended. Not built.** It covers what a tool's **main AI** may do without asking, must ask about, or may never do. The decisions are [P1 to P9](#decisions-p1-to-p9). PT1 to PT7 come [before it's built](#before-its-built).
+**Approved on 2026-12-23, with P1 to P9 decided as recommended. The first version is built: command rules in your home folder.** [Settled while building it](#settled-while-building-it) has what the design left open. It covers what a tool's **main AI** may do without asking, must ask about, or may never do. The decisions are [P1 to P9](#decisions-p1-to-p9). What the real tools did is in [PT1 to PT7](#before-its-built).
 
 ### What it could mean
 
@@ -928,7 +928,7 @@ Each fact is marked **D** (read in the tool's docs), **S** (read in its source),
 | | A rule is | `git push` also matches `git pushx` | `git a && git b` | Doesn't match a deny on `git push` |
 |---|---|---|---|---|
 | Claude Code | text with `*` anywhere (D) | no, written `git push *` or `git push:*` (D) | each part checked (D) | `git -C . push`; a program named by its path (D) |
-| Codex | a list of whole words from the start (D, T) | no (T, with `git` and `gitleaks`) | each part checked if the script is simple. With a redirect, a variable or a `*`, it's one unit, and the rule misses it (D). `codex execpolicy check` didn't split even a simple `bash -lc` script (T), so this needs a real run. | `git -C . push`; a program named by its path (T) |
+| Codex | a list of whole words from the start (D, T) | no (T, with `git` and `gitleaks`) | each part checked if the script is simple. In a real run it split `a && b`, but missed a command with a redirect or a variable, and one inside `bash -lc '...'` (T, 0.180.0). | `git -C . push` (T). It does match a program named by its path (T, in a real run). |
 | Gemini CLI | a prefix that ends at a space, or a regular expression (D, S) | no (S) | each part checked (S) | `git -C . push`; a program named by its path (S) |
 | Grok Build, Terminal UI | a prefix **with no word end**, or a glob (D) | **yes**, written `git push:*` (D) | each part checked (D) | `git -C . push` (from the docs' rules). It does match a program named by its path (D). |
 | Antigravity | whole words from the start, or `regex:` (D). On Windows the whole line must match, unless it's a `regex:` rule (D). | no (D) | each part checked (D) | `git -C . push` (from the docs' rules) |
@@ -1040,7 +1040,7 @@ Added on 2026-12-23, from its docs. The first version writes no rules for it, an
 
 ### Permissions and hooks
 
-- **Shared code.** Both add entries to JSON settings files and keep the rest, so both use `entries.py` for reading, merging and writing. What differs is how an entry is known: a hook by its command, a rule by the record. The rules' own table and text go in a new `permissions.py`, about 200 lines (an estimate).
+- **Shared code.** Both add entries to JSON settings files and keep the rest, so both use `entries.py` for reading, merging and writing. What differs is how an entry is known: a hook by its command, a rule by the record. The rules' own table and text are in `permissions.py`.
 - **A `before-tool` hook can deny a command where a tool has no rule for it:** Gemini CLI and Antigravity in a project, and the Agents Window anywhere. That's how project rules can come later.
 - **What a hook can't do:**
   - `allow`: asink never approves a call.
@@ -1074,6 +1074,25 @@ Why "deny reading `.env`" isn't in the first version:
 
 One line in `agents.toml` would look like protection and mean five different things. Until then, set it in each tool, and keep real secrets out of the project folder.
 
+### Settled while building it
+
+- **`permissions.py` reads the `[permissions.<name>]` sections,** as `mcp.py` does its own. A problem there stops the permissions, and nothing else.
+- **The record holds each rule by file and list,** as `{"rules": {"<file>": {"ask": [...]}}}`. asink refuses one with a rule it wouldn't write itself. Its code isn't shared with the MCP servers' record, whose entries have another form.
+- **Gemini CLI's `allow` has priority 997,** below `ask` at 998 and `deny` at 999.
+- **`allow` for a shell or a starter is refused with only options or variables after it too,** such as `bash -c` or `env A=b`, and when it's named by its path. The list also has a few more shells and starters than the design's.
+- **What looks like a key in a command is an error,** and isn't repeated.
+- **`check` lists rules it takes for yours** in two cases: one that a section asks for but that was there already, and with no record, every rule in asink's form.
+- **On Windows, Antigravity's rule** is `command(regex:git push( .*)?)`, the form in its docs. Not run.
+- **Only your home folder's usual files:** asink ignores `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, as for MCP servers.
+
+**Known gaps, all in the README:**
+- **Gemini CLI:** a trusted project's `.gemini/settings.json` with `policyPaths` replaces every rule in your home folder.
+- **Grok Build:** `/import-claude` copies Claude Code's rules into `~/.grok/config.toml`. A rule asink removes later lives on there, and a new `allow` is ignored.
+- **Antigravity:** its CLI may drop asink's rules when it rewrites its settings file. Not known.
+- **Windows:** nothing was run on it.
+
+In the cases tried, a project couldn't loosen an `ask` or `deny` from your home folder in Claude Code, Codex, Grok Build's Terminal UI or Antigravity's CLI.
+
 ### Decisions P1 to P9
 
 Decided by the owner on 2026-12-23, each as recommended.
@@ -1092,17 +1111,17 @@ Decided by the owner on 2026-12-23, each as recommended.
 
 ### Before it's built
 
-Each needs the real tool, and most need a session:
+Run on 2026-12-23 in the real tools, as far as one Mac allows: Claude Code 2.1.357, Codex 0.180.0, Gemini CLI 0.71.1, Grok Build's Terminal UI 2.0.25 and Antigravity CLI 1.6.3.
 
-| # | Check |
+| # | Check, and what was found |
 |---|---|
-| PT1 | Claude Code: `ask` and `deny` in `:*` form, and `allow` with ` *`, on a bare command and one with arguments. A word with `:` in it, such as `test:unit`. |
-| PT2 | Codex: it loads `~/.codex/rules/asink.rules` beside your own files, and in a project you haven't trusted. |
-| PT3 | Gemini CLI: it loads `asink.toml` beside your own files, in trusted and untrusted folders, and our priorities win over its built-in rules. |
-| PT4 | Grok Build's Terminal UI: it applies the rules in `~/.claude/settings.json`, before and after `/import-claude`. Does `Bash(git status *)` match a bare `git status`? |
-| PT5 | Does the Agents Window read any rule from `.claude/settings.json`? If it does, its gap closes. |
-| PT6 | Antigravity: which file holds the App's rules, and which holds the Shared scope? If asink can write the Shared one, one file could cover the App and the CLI. Does the CLI keep our rules when it rewrites its file? |
-| PT7 | Windows: every tool. Nothing here was run on it. |
+| PT1 | **Answered.** Claude Code: `:*` rules catch a bare command and one with arguments, and not `pushx`. `allow` with ` *` covers a bare command. `test:unit` works. `ask` and `deny` hold under `bypassPermissions`. |
+| PT2 | **Answered.** Codex loads `asink.rules` beside `default.rules`, in trusted and untrusted folders. |
+| PT3 | **Answered.** Gemini CLI loads `asink.toml` beside another file, and it beats the built-in rules. But a trusted project's `policyPaths` replaces all the rules in your home folder. |
+| PT4 | **Answered.** Grok Build's Terminal UI applies Claude Code's rules before and after `/import-claude`. `Bash(git status *)` doesn't match a bare `git status`, so it may ask. After an import, a new `allow` is ignored, and rules asink removes live on in Grok Build's own `config.toml`. |
+| PT5 | **Not run,** so `partial` stays. Does the Agents Window read any rule from `.claude/settings.json`? If it does, its gap closes. |
+| PT6 | **In part.** The CLI follows `allow` and `deny` on a bare command and one with arguments, and `ask` refuses with no one there to answer. The rules were given with `--settings`, not in its settings file. **Still open:** which file holds the App's rules, and which holds the Shared scope? If asink can write the Shared one, one file could cover the App and the CLI. Does the CLI keep our rules when it rewrites its file? |
+| PT7 | **Not run.** Windows: every tool. Nothing here was run on it. |
 
 **First thing to break:** the matching rules. Five tools change how they read a command, and a deny could stop matching with no error. Each tool's row needs a test, re-run on each asink release.
 
@@ -1240,7 +1259,7 @@ asink reads each file just before writing it, and replaces it whole. If a tool w
 - **asink always uses the files in your home folder.** It ignores `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.
 
 - **It doesn't need hooks.** Nothing runs while a tool works.
-- **The record's code is shared** with permissions, whichever comes first.
+- **The record works as the permissions' does,** but each has its own code, since what they hold differs.
 - **Two 0.16.0 messages change:** a definition in an agent's `mcp`, and `[mcp]` in a project, now point to `[mcp.<name>]` in `~/.asink/agents.toml`.
 - **An older asink** stops at the unknown section, so nothing is ignored in silence.
 
@@ -1652,7 +1671,7 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 | Q3 | Rename asink's own `tools` field, since every tool uses `tools` for a tool allowlist? | A later breaking release | The schema. Hooks use the same field. |
 | D1, M1 to M8 | MCP server definitions | Answered on 2026-12-23: the owner approved [M1 to M8](#decisions-m1-to-m8). | Nothing more |
 | MT2, MT4 to MT7 | The [checks in the real tools](#before-mcp-is-built) for MCP servers. MT1 and MT3 were answered on 2026-12-23, and MT4 except for the desktop app. | Before they're released | Which tools take variables, and how each file is changed |
-| PT1 to PT7 | The [checks in the real tools](#before-its-built) for permissions | Before permissions are built | Each tool's row in the rules table |
+| PT5 to PT7 | The [checks in the real tools](#before-its-built) for permissions that are still open: the Agents Window, Antigravity's settings file, and Windows | Before permissions are released, PT6 above all | Each tool's row in the rules table, and `partial` |
 | S1 to S6 | Whether and how asink syncs [skills](#skills-and-the-rest) | Answered on 2026-12-23: the owner approved [S1 to S6](#decisions-s1-to-s6). | Nothing more |
 | ST2 to ST4 | The [checks in the real tools](#before-skills-are-built) for skills and `AGENTS.md` | Before skills are released. ST1 was answered on 2026-12-23, and ST3 for two tools. | Where skills reach, and the README |
 | R6 | A `skills` list per agent | Parked | One more list field, like `mcp`. Nothing in the schema blocks it. |
@@ -1719,7 +1738,7 @@ Lines are non-blank and non-comment, at `c454c64`. The size of `hooks.py` is the
 ## Drift
 
 - There was no earlier architecture document, so there's no drift against one.
-- **This document is ahead of the code for hooks and [permissions](#permissions),** on purpose, and every such part is marked.
+- **This document is ahead of the code for hooks, and for [permissions](#permissions) in a project,** on purpose, and every such part is marked.
 - **0.15.1 goes beyond the hooks design in two ways** that hooks phase 1 has to fit in:
   - `init` keeps fields you add to asink's entries, such as a `timeout`. In the hooks design, asink sets a hook entry's `timeout` itself.
   - The check for a program named asink looks in the project's folder, `.asink/` and `.agents/`, in `sync`, `check` and `init` alike. It covers the extensions in Windows' default `PATHEXT`, `.py`, `.pyw` and `.ps1`, and on Windows your own `PATHEXT`. The hooks design has `check` walk the whole project and `sync` look at the root and `.asink/`, for five extensions.
