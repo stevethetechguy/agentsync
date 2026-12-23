@@ -330,6 +330,8 @@ asink keeps a list of what it added in `~/.asink/mcp.json`. It names variables, 
 
 A hook is a script of yours that runs before the AI's shell commands, and can block one. Write it once, and asink runs it in Claude Code, Codex, Grok Build and Antigravity, in every project. It needs macOS or Linux. On Windows, a `[hooks.<name>]` section is an error for now, and everything else asink does there still works.
 
+A hook catches mistakes, such as an AI running `git push --force`. It isn't a security boundary. A project's own settings can switch your hooks off in Claude Code, Codex and Antigravity, and the tool may not tell you. The AI can also get around a hook. In a project you don't trust, use the tool's own permissions and sandbox.
+
 Define it in `~/.asink/agents.toml`:
 
 ```toml

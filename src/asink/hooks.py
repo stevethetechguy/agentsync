@@ -59,6 +59,14 @@ GATE_NOTES = {
     "antigravity": "Antigravity lets a command through, and says nothing, if asink can't run.",
 }
 
+# What asink approve and check say about every hook, as the README does.
+LIMITS = (
+    "A hook catches mistakes, such as an AI running git push --force. It isn't a security boundary. A project's own settings can switch your hooks off "
+    "in Claude Code, Codex and Antigravity, and the tool may not tell you. The AI can also get around a hook. In a project you don't trust, use the "
+    "tool's own permissions and sandbox."
+)
+APPROVED = "These hooks catch mistakes. A project's settings can switch them off in some tools: see the README."
+
 # What you approved: hashes, and where each hook's program is. Outside ~/.asink/, which people keep in their dotfiles, since an
 # approval is for one machine. Only asink approve writes it.
 RECORD = ".local/state/asink/home-hooks.json"
@@ -375,7 +383,9 @@ def approve() -> int:
             print(escaped(f"{prefix}{name} (removed)"))
     for note in notes:
         print(escaped(f"note: {note}"))
-    if not hooks:
+    if hooks:
+        print(LIMITS)
+    else:
         print("There are no hooks now, so asink would let every command through.")
     try:
         answer = input("Approve these? They run before every shell command your AI tools run. [y/N] ")
@@ -388,7 +398,7 @@ def approve() -> int:
         _remove(home, RECORD)
     _apply(home, {RECORD: json.dumps(new, indent=2) + "\n"}, {RECORD: 0o600})
     path.parent.chmod(0o700)
-    print("Approved.")
+    print(f"Approved. {APPROVED}" if hooks else "Approved.")
     return 0
 
 

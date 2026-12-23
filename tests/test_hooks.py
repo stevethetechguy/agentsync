@@ -825,3 +825,14 @@ def test_the_readmes_table_of_entries_is_what_sync_writes():
         files, _ = written.get(cli.TOOLS[tool][0], ([], None))
         written[cli.TOOLS[tool][0]] = [*files, f"`~/{paths.HOME_PATHS.get(setting, setting)}`"], bool(closed)
     assert {row.split(" | ")[0].strip("| "): (row.split(" | ")[1].split(" and "), "is blocked" in row) for row in rows} == written
+
+
+@not_on_windows
+def test_you_are_told_what_a_hook_cant_do(home, capsys, terminal):
+    define(home)
+    out = approve(capsys)
+    assert hooks.LIMITS in out and out.endswith(f"Approved. {hooks.APPROVED}\n")
+    assert f"note   {hooks.LIMITS}" in run(capsys, "check")[1]
+    root = Path(__file__).parent.parent
+    for name in ("README.md", "ARCHITECTURE.md"):
+        assert hooks.LIMITS in (root / name).read_text(encoding="utf-8").replace("`", "")

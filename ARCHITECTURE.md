@@ -667,7 +667,7 @@ Everything approved for phase 1 is still wanted. This is the order, smallest fir
 
 | Step | What | Why there |
 |---|---|---|
-| **1** | **In your home folder, `before-tool`, for `shell`, and one answer: block** | It covers a common need, such as stopping `git push --force`, in every project. No cloned repository can add to it, and there's no project to find. |
+| **1** | **In your home folder, `before-tool`, for `shell`, and one answer: block** | It covers a common need, such as stopping `git push --force`, in every project. A cloned repository can't add a hook to it, and there's no project to find. A hook catches mistakes, such as an AI running `git push --force`. It isn't a security boundary. A project's own settings can switch your hooks off in Claude Code, Codex and Antigravity, and the tool may not tell you. The AI can also get around a hook. In a project you don't trust, use the tool's own permissions and sandbox. |
 | 2 | `edit` and `mcp` | Only more rows in the table |
 | 3 | `after-tool`, `turn-end`, `session-start` | Three more kinds of answer, and the rules for subagents and turns that end twice |
 | 4 | Hooks in a project | Needs the table of folders above, the three points in [Approving hooks](#approving-hooks-h1), and a planted `asink` on Windows ruled out |
@@ -682,7 +682,7 @@ Decided by the owner on 2026-12-23, each as recommended. H1 was approved subject
 |---|---|---|---|
 | H1 | How does asink notice that a hook changed? | (a) A steady command. asink keeps a hash of what you approved, and blocks a changed hook until you approve it. (b) As approved in D6: the fingerprint in each command. | **(a).** With (b), every edit to a hook switches it off in Codex until you review it. Cost: you approve each change once on each machine. It also replaces F4's way of finding a project, which reads the fingerprint in the command, with the table of folders above. |
 | H2 | Do we use Codex's `onFailure` now? | (a) Yes. (b) Wait until its docs describe it, as D3 said. | **(a).** It worked in every test. It works in 0.173.0, and 0.170.0 ignores it. Cost: Codex could change it without notice. |
-| H3 | Where do hooks start? | (a) Your home folder first, projects later. (b) Projects first. (c) Both at once. | **(a).** It's smaller and safer, and most guards belong there. Cost: a team can't share a hook yet. |
+| H3 | Where do hooks start? | (a) Your home folder first, projects later. (b) Projects first. (c) Both at once. | **(a).** It's smaller and safer, and most guards belong there. Cost: a team can't share a hook yet. A hook catches mistakes, such as an AI running `git push --force`. It isn't a security boundary. A project's own settings can switch your hooks off in Claude Code, Codex and Antigravity, and the tool may not tell you. The AI can also get around a hook. In a project you don't trust, use the tool's own permissions and sandbox. |
 | H4 | What about tools we couldn't test? | (a) Gemini CLI is an error until a real run. Grok Build goes ahead, with a `note` for the Agents Window until it's tested. (b) Write them all, with a `note`. | **(a).** A guard that may not work is worse than none. Cost: a hook needs a `tools` list if you use Gemini CLI. |
 | H5 | What's in the first release of hooks? | (a) Step 1 only. (b) Steps 1 to 3. (c) All of phase 1. | **(a).** You get a working guard soon, and learn from it. Cost: more releases. |
 
@@ -1553,7 +1553,7 @@ There's no `THREAT-MODEL.md` yet. This section, the security review behind 0.15.
 - Define hooks that run its code. That's the baseline: it can write the same entries directly, and they run after the same gate.
 - Make a review in Codex's `/hooks` show only `asink hook codex before-tool`, not the program behind it, unless T12 shows a `statusMessage` works there. `asink check` lists what each hook runs, and the README says to read it before trusting asink's entries in a project you didn't write.
 - Steer what your global hooks get, through the AI, and the environment they run in, through Gemini CLI's `.env` or Claude Code's settings `env`.
-- Switch your global hooks off in Claude Code, with `disableAllHooks`.
+- Switch your global hooks off, with its own settings, in Claude Code, Codex and Antigravity, and the tool may not tell you.
 - Change what a hook does through files it reaches outside `.asink/hooks/`, which the fingerprint doesn't cover.
 
 **What it can't do with hooks:**

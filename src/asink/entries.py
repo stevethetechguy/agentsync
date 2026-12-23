@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import __version__
 from .hooks import (
-    ENTRY_TIMEOUT, EVENT, GATE_NOTES, GATES, SCRIPTS, SHELL_TOOLS, Files, Hook, _described, account_home, approval_problem, by_hand, check_hooks,
+    ENTRY_TIMEOUT, EVENT, GATE_NOTES, GATES, LIMITS, SCRIPTS, SHELL_TOOLS, Files, Hook, _described, account_home, approval_problem, by_hand, check_hooks,
     check_scripts, load_hooks, read_scripts,
 )
 from .paths import (
@@ -583,7 +583,7 @@ def report_gates(root: Path) -> tuple[list[str], bool]:
         problems.append(problem)
     lines = [escaped(f"ok     hook {hook.name}: {_described(hook)}") for hook in hooks]  # shown() would write ~/ before a path in what it runs
     goes = {GATES[setting][0] for setting in gates if gates[setting].change != "removed"}
-    notes = [*notes, *(GATE_NOTES[tool] for tool in GATE_NOTES if tool in goes)]
+    notes = [*([LIMITS] if hooks else []), *notes, *(GATE_NOTES[tool] for tool in GATE_NOTES if tool in goes)]
     codex = gates.get(".codex/hooks.json")
     if codex and codex.place and not codex.change and (last := _last_place(root)) is not None and last != codex.place:
         notes.append(MOVED.format(rel=codex.rel))
