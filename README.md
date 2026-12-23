@@ -336,6 +336,14 @@ A hook catches mistakes, such as an AI running `git push --force`. It isn't a se
 
 If a project switches hooks off, run `asink sync --global` yourself after a change.
 
+When you run `asink sync` or `asink check` yourself, asink looks at the folder you're in, with `--global` too, and prints a note if a settings file there switches off your own hooks in Claude Code or Codex:
+
+```text
+note   Claude Code: this project's .claude/settings.json switches your own hooks off
+```
+
+The exit code stays the same. You get it only for a tool that has asink's hooks in your home folder. **No note doesn't mean your hooks are on.** asink doesn't see a setting given for one run, one an administrator makes, or every other case, and says nothing about a file it can't read safely. A note can be wrong too: Claude Code ignores a settings file with some other mistakes in it, which asink doesn't look for.
+
 Hooks need `asink init --global` first, as in [Agents for every project](#agents-for-every-project). Then define one in `~/.asink/agents.toml`:
 
 ```toml
@@ -608,7 +616,7 @@ With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`
 ```yaml
 repos:
   - repo: https://github.com/stevethetechguy/asink-cli
-    rev: v0.17.0
+    rev: v0.18.0
     hooks:
       - id: asink-check
 ```
@@ -633,6 +641,8 @@ Do the same in `.asink/agents.local.toml` and `~/.asink/agents.toml`. Other agen
 Everyone who works in a project needs 0.17.0 before its `agents.toml` has `[skills]`, and so does every machine that shares your `~/.asink/agents.toml` before it has `[skills]`, `[mcp.<name>]`, `[hooks.<name>]` or `[permissions.<name>]`.
 
 From 0.17.0, on Windows, a link in a project that leads to a network folder is an error, wherever asink reads: [What it writes](#what-it-writes) says which links those are. Remove the link, or use a relative one that stays in the project. Links in your home folder work as before.
+
+From 0.18.0, asink stops at a few things that could make it hang: a key or `[section]` name with more than 50 parts in one of its TOML files, and a skill with more than 20 of `$ARGUMENTS[` or `${CLAUDE_` left open on one line, or with names such as `$1` more than 4 deep inside one another.
 
 If you ran `asink init --global` before 0.15.1, run `asink sync --global` or `asink init --global` in a terminal, outside any project, after upgrading, so your global hooks name asink's Python by its full path. Until they do, Claude Code, Codex, Gemini CLI and Grok Build's Terminal UI show you a line as a session starts, if they run your global hooks there. It says to update the hooks, or, if asink can't, how to see why. Antigravity and Grok Build's Agents Window show nothing, so if you use only those, run `asink check --global` to find out. [Agents for every project](#agents-for-every-project) has the details.
 

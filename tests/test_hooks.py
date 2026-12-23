@@ -16,6 +16,8 @@ import pytest
 
 from asink import cli, entries, hooks, paths
 from asink.hooks import parse_hooks
+from asink.source import MOST_SOURCE
+from test_asink import away, opens_of, plain_link, symlink  # noqa: F401, away is a fixture
 
 on_windows = pytest.mark.skipif(os.name != "nt", reason="hooks are an error only on Windows")
 not_on_windows = pytest.mark.skipif(os.name == "nt", reason="hooks don't run on Windows yet")
@@ -1278,3 +1280,441 @@ def test_a_program_in_a_git_repository_such_as_homebrews_is_fine(home, capsys, t
     monkeypatch.chdir(home)
     define(home, section(run=["python3", "-I", "-B", ".asink/hooks/guard.py"]))
     assert f"program: {brew / 'python3'}" in approve(capsys)
+
+
+# The note when the project you're in switches your own hooks off.
+
+OFF, ON, TOML_OFF, TOML_ON = '{"disableAllHooks": true}', '{"disableAllHooks": false}', "[features]\nhooks = false\n", "[features]\nhooks = true\n"
+CLAUDE_NOTE, CODEX_NOTE = "Claude Code: {} switches your own hooks off", "Codex: {} switches your own hooks off"
+
+
+@pytest.fixture
+def app(home, tmp_path, monkeypatch):
+    """A project you're in, with asink's sync hooks in your home folder, which every system has."""
+    write(home / ".asink/agents.toml", "")
+    assert cli.main(["init", "--global", "--tools", "claude-code,codex"]) == 0
+    app = (tmp_path / "app").resolve()
+    (app / ".git").mkdir(parents=True)
+    monkeypatch.chdir(app)
+    return app
+
+
+def trust(home, *folders, level="trusted", text=""):
+    write(home / ".codex/config.toml", text + "".join(f"[projects.{json.dumps(str(folder))}]\ntrust_level = {json.dumps(level)}\n" for folder in folders))
+
+
+def worktree(app, tmp_path, monkeypatch):
+    """A worktree of app, as git lays one out, which you're in."""
+    tree = (tmp_path / "tree").resolve()
+    write(tree / ".git", f"gitdir: {app / '.git/worktrees/tree'}\n")
+    write(app / ".git/worktrees/tree/gitdir", f"{tree / '.git'}\n")
+    monkeypatch.chdir(tree)
+    return tree
+
+
+def in_claude(*files):
+    return [CLAUDE_NOTE.format(file) for file in files]
+
+
+def in_codex(*files):
+    return [CODEX_NOTE.format(file) for file in files]
+
+
+LOCAL, SHARED, CONFIG = ".claude/settings.local.json", ".claude/settings.json", ".codex/config.toml"
+
+
+@pytest.mark.parametrize("files, by", [
+    ({}, None),
+    ({SHARED: OFF}, SHARED),
+    ({LOCAL: OFF}, LOCAL),
+    ({SHARED: ON}, None),
+    ({SHARED: OFF, LOCAL: ON}, None),  # the local file decides, either way
+    ({SHARED: ON, LOCAL: OFF}, LOCAL),
+    ({SHARED: OFF, LOCAL: '{"disableAllHooks": "false"}'}, SHARED),  # not a boolean, so not set
+    ({SHARED: OFF, LOCAL: "{"}, SHARED),
+    ({SHARED: OFF, LOCAL: "[]"}, SHARED),
+    *(({SHARED: text}, None) for text in ('{"disableAllHooks": 1}', '{"disableAllHooks": "true"}', '{"disableAllHooks": null}', "[true]", "{", "", OFF + ",", "[" * 50_000)),
+    ({SHARED: "\ufeff" + OFF}, SHARED),
+])
+def test_claude_codes_switch_in_the_folder_youre_in(app, files, by):
+    for rel, text in files.items():
+        write(app / rel, text)
+    assert entries.switched_off() == in_claude(*[f"this project's {by}"] if by else [])
+
+
+@pytest.mark.parametrize("files, by", [
+    ({SHARED: OFF}, None),  # a shared file above you doesn't count
+    ({"sub/" + SHARED: OFF}, "sub/" + SHARED),
+    ({"sub/" + LOCAL: OFF}, "sub/" + LOCAL),
+    ({"mid/" + LOCAL: OFF, "mid/" + SHARED: OFF}, None),
+])
+def test_claude_codes_switch_from_a_subfolder(app, monkeypatch, files, by):
+    for rel, text in files.items():
+        write(app / rel, text)
+    (app / "sub").mkdir(exist_ok=True)
+    (app / "mid/deep").mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(app / ("mid/deep" if any("mid" in rel for rel in files) else "sub"))
+    assert entries.switched_off() == in_claude(*[f"this project's {by}"] if by else [])
+
+
+@pytest.mark.parametrize("windows", [False, True])
+@pytest.mark.parametrize("files, by, by_on_windows", [
+    ({LOCAL: OFF}, LOCAL, None),  # Claude Code's docs say that on Windows it reads only this folder's
+    ({LOCAL: OFF, "sub/" + LOCAL: ON}, LOCAL, None),
+    ({LOCAL: ON, "sub/" + LOCAL: OFF}, None, "sub/" + LOCAL),
+    ({LOCAL: ON, "sub/" + SHARED: OFF}, None, "sub/" + SHARED),
+])
+def test_the_local_file_at_the_git_root_comes_first_but_on_windows(app, home, files, by, by_on_windows, windows):
+    for rel, text in files.items():
+        write(app / rel, text)
+    found = entries._claude_switch(app / "sub", app, home.resolve(), {}, windows)
+    expected = by_on_windows if windows else by
+    assert found == (app / expected if expected else None)
+
+
+@not_on_windows
+def test_a_worktree_reads_the_main_checkouts_local_file(app, home, tmp_path, monkeypatch):
+    tree = worktree(app, tmp_path, monkeypatch)
+    write(app / SHARED, OFF)
+    assert entries.switched_off() == []
+    write(app / LOCAL, OFF)
+    [note] = entries.switched_off()
+    assert note == CLAUDE_NOTE.format(paths._named((app / LOCAL).as_posix()))
+    write(app / LOCAL, ON)
+    write(tree / LOCAL, OFF)
+    assert entries.switched_off() == []
+    (app / LOCAL).unlink()
+    assert entries.switched_off() == in_claude(f"this project's {LOCAL}")
+
+
+def test_a_folder_in_no_repository_is_its_own_project(app, monkeypatch):
+    (app / ".git").rmdir()
+    write(app / LOCAL, OFF)
+    write(app / "sub" / CONFIG, TOML_OFF)
+    trust(Path.home(), app, app / "sub")
+    monkeypatch.chdir(app / "sub")
+    assert entries.switched_off() == in_codex(f"this project's {CONFIG}")
+
+
+def test_no_note_when_your_own_settings_have_hooks_off(app, home):
+    settings = json.loads((home / SHARED).read_text(encoding="utf-8"))
+    write(home / SHARED, json.dumps({**settings, "disableAllHooks": True}))
+    write(app / LOCAL, OFF)
+    write(app / SHARED, OFF)
+    write(app / CONFIG, TOML_OFF)
+    trust(home, app, text=TOML_OFF)
+    assert entries.switched_off() == []
+
+
+@pytest.mark.parametrize("yours, files, by", [
+    ("[features]\ncodex_hooks = true\n", {CONFIG: TOML_OFF}, CONFIG),
+    ("", {CONFIG: TOML_OFF}, CONFIG),
+    ("", {CONFIG: "features.hooks = false\n"}, CONFIG),
+    ("", {CONFIG: "[features]\ncodex_hooks = false\n"}, CONFIG),
+    ("", {CONFIG: "[features]\ncodex_hooks = false\nhooks = true\n"}, None),
+    ("", {CONFIG: "[features]\ncodex_hooks = true\nhooks = false\n"}, CONFIG),
+    (TOML_ON, {CONFIG: "[features]\ncodex_hooks = false\n"}, None),  # hooks anywhere beats the older name
+    ("[features]\ncodex_hooks = false\n", {CONFIG: TOML_OFF}, None),  # off at home already
+    ("", {"sub/" + CONFIG: TOML_OFF}, "sub/" + CONFIG),
+    ("", {CONFIG: TOML_ON, "sub/" + CONFIG: TOML_OFF}, "sub/" + CONFIG),
+    ("", {CONFIG: TOML_OFF, "sub/" + CONFIG: TOML_ON}, None),
+    ("", {CONFIG: TOML_OFF, "sub/" + CONFIG: "[features]\ncodex_hooks = true\n"}, CONFIG),
+    ("", {CONFIG: TOML_OFF, "sub/" + CONFIG: "[features"}, None),  # Codex wouldn't start
+    ("", {CONFIG: TOML_OFF, "sub/" + CONFIG: "features = 1\n"}, None),
+    ("", {CONFIG: "[features]\nhooks = 0\n"}, None),
+    ("", {CONFIG: '[features]\nhooks = "false"\n'}, None),
+    ("", {CONFIG: "[features]\nhooks = false\ncodex_hooks = 0\n"}, None),
+    ("[features]\nhooks = 1\n", {CONFIG: TOML_OFF}, None),
+    ("a = " + "[" * 50_000 + "\n", {CONFIG: TOML_OFF}, None),
+    ('project_root_markers = [".hg"]\n', {CONFIG: TOML_OFF}, None),  # so the project may start elsewhere
+])
+def test_codexs_switch(app, home, monkeypatch, yours, files, by):
+    trust(home, app, text=yours)
+    for rel, text in files.items():
+        write(app / rel, text)
+    (app / "sub").mkdir(exist_ok=True)
+    monkeypatch.chdir(app / "sub")
+    assert entries.switched_off() == in_codex(*[f"this project's {by}"] if by else [])
+
+
+@pytest.mark.parametrize("trusted, untrusted, off, by", [
+    ((), (), CONFIG, None),
+    ((), ("app",), CONFIG, None),
+    (("",), (), CONFIG, None),  # only the folder above the project
+    (("app",), ("app/sub",), "sub/" + CONFIG, None),  # the folder's own entry decides
+    (("app",), ("app/sub",), CONFIG, CONFIG),
+    (("app/sub",), ("app",), "sub/" + CONFIG, "sub/" + CONFIG),
+    (("app/sub",), ("app",), CONFIG, None),
+])
+def test_codex_reads_only_folders_you_trust(app, home, monkeypatch, trusted, untrusted, off, by):
+    entry = lambda name, level: f"[projects.{json.dumps(str(app.parent / name))}]\ntrust_level = {json.dumps(level)}\n"
+    write(home / CONFIG, "".join([*(entry(name, "trusted") for name in trusted), *(entry(name, "untrusted") for name in untrusted)]))
+    write(app / off, TOML_OFF)
+    (app / "sub").mkdir(exist_ok=True)
+    monkeypatch.chdir(app / "sub")
+    assert entries.switched_off() == in_codex(*[f"this project's {by}"] if by else [])
+
+
+@not_on_windows
+def test_codex_trusts_a_worktree_as_it_does_the_main_checkout(app, home, tmp_path, monkeypatch):
+    tree = worktree(app, tmp_path, monkeypatch)
+    write(tree / CONFIG, TOML_OFF)
+    trust(home, app)
+    assert entries.switched_off() == in_codex(f"this project's {CONFIG}")
+    trust(home, tree, level="untrusted", text=f"[projects.{json.dumps(str(app))}]\ntrust_level = 'trusted'\n")
+    assert entries.switched_off() == []
+
+
+@pytest.mark.parametrize("command", [["check"], ["sync"], ["check", "--global"], ["sync", "--global"]])
+def test_check_and_sync_print_the_note_and_exit_as_before(app, home, capsys, monkeypatch, command):
+    write(app / ".asink/agents.toml", "")
+    write(app / ".asink/config.toml", 'tools = ["claude-code"]\n')
+    trust(home, app)
+    cli.main(["sync"])
+    capsys.readouterr()
+    before = cli.main(command), capsys.readouterr().out
+    write(app / SHARED, OFF)
+    write(app / CONFIG, TOML_OFF)
+    after = cli.main(command), capsys.readouterr().out
+    mark = "note   " if command[0] == "check" else "note: "
+    assert after == (before[0], before[1] + f"{mark}{CLAUDE_NOTE}\n{mark}{CODEX_NOTE}\n".replace("{}", "this project's {}").format(SHARED, CONFIG))
+    assert before[0] == 0
+
+
+def test_check_still_fails_with_the_note(app, capsys):
+    write(app / SHARED, OFF)
+    assert cli.main(["check"]) == 1  # no agents.toml
+    assert capsys.readouterr().out.endswith(f"note   {CLAUDE_NOTE.format(f'this project{chr(39)}s {SHARED}')}\n")
+
+
+@pytest.mark.parametrize("command", [["sync", "--hook", "SessionStart"], ["sync", "--global", "--hook", "SessionStart"]])
+def test_a_sync_run_by_a_tool_never_looks_for_the_switch(app, capsys, monkeypatch, command):
+    def look():
+        raise AssertionError("a hook looked")
+
+    monkeypatch.setattr(cli, "switched_off", look)
+    write(app / ".asink/agents.toml", "")
+    write(app / ".asink/config.toml", 'tools = ["claude-code"]\n')
+    write(app / SHARED, OFF)
+    capsys.readouterr()
+    assert cli.main(command) == 0
+    assert "hooks off" not in capsys.readouterr().out
+
+
+def test_only_a_tool_with_asinks_hooks_gets_the_note(app, home):
+    write(app / SHARED, OFF)
+    write(app / CONFIG, TOML_OFF)
+    trust(home, app)
+    write(home / SHARED, json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]}}))
+    assert entries.switched_off() == in_codex(f"this project's {CONFIG}")
+    (home / ".codex/hooks.json").unlink()
+    assert entries.switched_off() == []
+
+
+@not_on_windows
+def test_your_own_hooks_count_without_asinks_sync_hooks(approved, tmp_path, monkeypatch):
+    assert cli.main(["sync", "--global"]) == 0
+    settings = json.loads((approved / SHARED).read_text())
+    assert list(settings["hooks"]) == ["PreToolUse"]
+    write(tmp_path / "app" / SHARED, OFF)
+    monkeypatch.chdir(tmp_path / "app")
+    assert entries.switched_off() == in_claude(f"this project's {SHARED}")
+
+
+def test_your_home_folder_is_no_project(app, home, monkeypatch):
+    write(home / LOCAL, OFF)
+    monkeypatch.chdir(home)
+    assert entries.switched_off() == []
+
+
+@not_on_windows
+def test_a_home_folder_in_git_is_named_from_your_home_folder(app, home, monkeypatch):
+    (home / ".git").mkdir()
+    write(home / LOCAL, OFF)
+    (home / "notes").mkdir()
+    monkeypatch.chdir(home / "notes")
+    assert entries.switched_off() == in_claude(f"~/{LOCAL}")
+
+
+def test_a_link_out_of_a_folder_is_refused_where_your_home_folder_is_in_git(app, home, tmp_path, monkeypatch):
+    (home / ".git").mkdir()
+    write(tmp_path / "outside", OFF)
+    symlink(home / "notes" / SHARED, tmp_path / "outside")
+    monkeypatch.chdir(home / "notes")
+    assert entries.switched_off() == []
+
+
+@pytest.mark.parametrize("rel, off", [(SHARED, OFF), (LOCAL, OFF), (CONFIG, TOML_OFF)])
+def test_a_file_asink_cant_read_safely_gives_no_note(app, home, tmp_path, monkeypatch, rel, off):
+    trust(home, app)
+    path = app / rel
+    write(path, off)
+    assert len(entries.switched_off()) == 1
+
+    write(path, off + ("\n" if rel == CONFIG else " ") * (MOST_SOURCE - 100))  # padded, which the tools still read
+    assert len(entries.switched_off()) == 1
+    padded = off + ("\n" if rel == CONFIG else " ") * MOST_SOURCE
+    write(path, padded)  # too big
+    assert entries.switched_off() == []
+    path.write_bytes(off.encode() + b"\n# \xff")  # not UTF-8
+    assert entries.switched_off() == []
+    path.unlink()
+    path.mkdir()
+    assert entries.switched_off() == []
+    path.rmdir()
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(path)  # which would wait for a writer
+        assert entries.switched_off() == []
+        path.unlink()
+
+    write(tmp_path / "outside", off)
+    symlink(path, tmp_path / "outside")  # out of the project
+    assert entries.switched_off() == []
+    path.unlink()
+    symlink(path, path)  # a loop
+    assert entries.switched_off() == []
+    path.unlink()
+    write(app / "kept", off)
+    symlink(path, app / "kept")  # and one that stays in the project is followed, as the tools do
+    assert len(entries.switched_off()) == 1
+
+
+def test_a_local_file_asink_cant_read_leaves_the_shared_one_out_too(app, tmp_path):
+    write(app / SHARED, OFF)
+    write(tmp_path / "outside", ON)
+    symlink(app / LOCAL, tmp_path / "outside")  # Claude Code follows it, so it may leave hooks on
+    assert entries.switched_off() == []
+
+
+@pytest.mark.parametrize("place", [LOCAL, SHARED, ".claude", CONFIG, ".codex", ".git", "sub/.git", "sub/.claude", "sub/.codex", "sub/" + CONFIG])
+@pytest.mark.parametrize("command", [["check", "--global"], ["sync", "--global"]])
+def test_a_link_to_a_network_path_is_never_opened(app, home, monkeypatch, capsys, away, place, command):
+    """--global, since in the project itself other checks stop first."""
+    trust(home, app)
+    (app / "sub").mkdir()
+    monkeypatch.chdir(app / "sub")
+    before = cli.main(command)
+    if place == ".git":
+        (app / ".git").rmdir()
+    plain_link(app / place, away)
+    with opens_of(away) as opened:
+        assert cli.main(command) == before
+    assert opened == []
+    assert "switches" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("target", [
+    "//server/share/app/.git/worktrees/tree", r"\\server\share\app\.git\worktrees\tree", r"\\?\UNC\server\share\app\.git\worktrees\tree",
+    "/net/server/app/.git/worktrees/tree", "../../../../..", "\0", "",
+])
+def test_a_forged_git_file_never_makes_asink_open_what_it_names_on_windows(app, home, monkeypatch, target):
+    monkeypatch.setattr(entries._main_checkout, "__defaults__", (True,))
+    (app / ".git").rmdir()
+    write(app / ".git", f"gitdir: {target}\n")
+    write(app / SHARED, OFF)
+    write(app / CONFIG, TOML_OFF)
+    trust(home, "/somewhere/else")  # so the main checkout's trust is asked for
+    opened = []
+    for module, name in ((os, "lstat"), (os, "stat"), (os, "open"), (os, "readlink")):
+        real = getattr(module, name)
+        monkeypatch.setattr(module, name, lambda path, *args, real=real, **kwargs: opened.append(str(path)) or real(path, *args, **kwargs))
+    assert entries._claude_switch(app, app, home.resolve(), {}, True) == app / SHARED
+    assert entries._codex_switch(app, app, home.resolve(), {}) is None
+    assert str(app / ".git") not in opened
+    assert not [path for path in opened if "server" in path]
+
+
+def forge(app, other, back=None):
+    """Make app's .git a file that names a worktree of other, which has one unless back is None, that names back."""
+    (app / ".git").rmdir()
+    write(app / ".git", f"gitdir: {other / '.git/worktrees/tree'}\n")
+    if back is not None:
+        write(other / ".git/worktrees/tree/gitdir", f"{back}\n")
+
+
+@pytest.mark.parametrize("back", [None, "/another/tree/.git", "", "\0"])
+def test_a_forged_git_file_cant_borrow_another_folders_settings_or_trust(app, home, tmp_path, back):
+    other = (tmp_path / "other").resolve()
+    forge(app, other, back)
+    write(other / LOCAL, OFF)
+    write(app / CONFIG, TOML_OFF)
+    trust(home, other)
+    assert entries.switched_off() == []  # not from the other folder's hooks being off, nor from your trust in it
+    write(other / LOCAL, ON)
+    write(app / SHARED, OFF)
+    assert entries.switched_off() == in_claude(f"this project's {SHARED}")  # and its hooks being on hide nothing
+
+
+def test_a_main_checkout_inside_the_project_is_forged(app, home):
+    """Claude Code keeps hooks off there, so one with hooks on must not hide the note."""
+    forge(app, app / "decoy", app / ".git")
+    write(app / "decoy" / LOCAL, ON)
+    write(app / SHARED, OFF)
+    write(app / CONFIG, TOML_OFF)
+    trust(home, app / "decoy")
+    assert entries.switched_off() == in_claude(f"this project's {SHARED}")
+
+
+@not_on_windows
+@pytest.mark.parametrize("back", [False, True])
+def test_what_a_git_file_can_make_asink_open(app, home, tmp_path, monkeypatch, back):
+    other = (tmp_path / "other").resolve()
+    forge(app, other, app / ".git" if back else "/another/tree/.git")
+    write(other / LOCAL, OFF)
+    write(other / SHARED, OFF)
+    write(other / CONFIG, TOML_OFF)
+    trust(home, app)
+    opened, real = set(), os.open
+    monkeypatch.setattr(os, "open", lambda path, *args, **kwargs: opened.add(str(path)) or real(path, *args, **kwargs))
+    entries.switched_off()
+    assert {path for path in opened if path.startswith(str(other))} == {str(other / ".git/worktrees/tree/gitdir"), *([str(other / LOCAL)] if back else [])}
+
+
+@not_on_windows
+@pytest.mark.parametrize("relative", [False, True])
+def test_a_worktree_git_made_is_known(app, home, tmp_path, monkeypatch, relative):
+    git = lambda *args: subprocess.run(["git", "-C", str(app), "-c", "user.name=x", "-c", "user.email=x@example.com", *args], check=True, capture_output=True)
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "x")
+    git("worktree", "add", "-q", str(tmp_path / "tree"))
+    tree = (tmp_path / "tree").resolve()
+    if relative:  # as newer versions of git can write both
+        write(tree / ".git", "gitdir: ../app/.git/worktrees/tree\n")
+        write(app / ".git/worktrees/tree/gitdir", "../../../../tree/.git\n")
+    write(app / LOCAL, OFF)
+    write(tree / CONFIG, TOML_OFF)
+    trust(home, app)
+    monkeypatch.chdir(tree)
+    assert entries.switched_off() == in_claude(paths._named((app / LOCAL).as_posix())) + in_codex(f"this project's {CONFIG}")
+
+
+def test_a_git_file_that_names_another_kind_of_folder_borrows_no_trust(app, home):
+    """Two folders above what it names is the project's own parent, which you may trust, though its settings aren't this project's."""
+    (app / ".git").rmdir()
+    write(app / ".git", "gitdir: e/f\n")
+    write(app / "e/f/gitdir", f"{app / '.git'}\n")
+    write(app / CONFIG, TOML_OFF)
+    trust(home, app.parent)
+    assert entries.switched_off() == []
+
+
+def test_a_git_file_that_is_no_worktrees_leaves_the_project_as_it_is(app, tmp_path):
+    (app / ".git").rmdir()
+    write(app / ".git", "gitdir: ../.git/modules/app\n")  # a submodule
+    write(tmp_path / LOCAL, ON)
+    write(app / SHARED, OFF)
+    assert entries.switched_off() == in_claude(f"this project's {SHARED}")
+
+
+@not_on_windows
+def test_a_folders_name_cant_add_a_line_to_the_note(app, monkeypatch):
+    folder = app / "a\nok     all is well\x1b[2J\u202e\x9b"
+    write(folder / SHARED, OFF)
+    monkeypatch.chdir(folder)
+    [note] = entries.switched_off()
+    assert note == CLAUDE_NOTE.format(r"""this project's "a\nok     all is well\u001b[2J\u202e\x9b/.claude/settings.json" """.strip())
+
+
+def test_a_folder_that_is_gone_gives_no_note(app, monkeypatch):
+    monkeypatch.setattr(Path, "cwd", lambda: (_ for _ in ()).throw(FileNotFoundError(2, "gone")))
+    assert entries.switched_off() == []

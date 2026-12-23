@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -16,6 +17,13 @@ LOCAL_SOURCE = ".asink/agents.local.toml"
 LOCAL = ".local"
 CONFIG = ".asink/config.toml"
 MOST_SOURCE = 1024 * 1024  # bytes in any of them, since asink hook reads agents.toml before every shell command
+MOST_PARTS = 50  # in one TOML key or [header], with dots between them. Python's reader takes time that grows with their number squared.
+# TOML's strings and comments, whose dots aren't between the parts of a key. An unfinished string runs to the end of the text, where
+# Python's reader stops too. Each ++ and *+ never goes back over what it matched, so this reads any text once.
+TOML_TEXT = re.compile(
+    r'''"{3}(?:[^"\\]++|\\.|"(?!""))*+(?:"{3,5}|.*)|'{3}(?:[^']++|'(?!''))*+(?:'{3,5}|.*)'''
+    r'''|"(?:[^"\\\n]++|\\.)*+(?:"|.*)|'[^'\n]*+(?:'|.*)|#[^\n]*+''', re.DOTALL
+)
 # The fields an [agents.<name>] section can have, and their types.
 FIELDS = {  # in the order an agent lists them
     "description": str, "readonly": bool, "can": list, "mcp": list, "model": dict, "tools": list, "instructions": str,
@@ -43,7 +51,7 @@ KEY = re.compile(
 # Starts that are also how ordinary names begin, as in sk-learn and npm_config_registry, so what follows must look random too, or be about as
 # long as a key with no break in it.
 KEY_OR_WORD = re.compile(r"(?<![A-Za-z0-9])(?:sk|npm|hf|gsk|pypi|xai|xapp|tvly|figd|ntn|glsa|dop_v1|lin_api|whsec|[srp]k_(?:live|test))[_-]([\w-]+)")
-_LONG = re.compile(r"(?=[A-Za-z]*\d)[A-Za-z0-9]{24}")
+_LONG = re.compile(r"(?=[A-Za-z]{0,23}\d)[A-Za-z0-9]{24}")
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 
 
@@ -66,7 +74,7 @@ def has_key(text: str) -> bool:
 def _safe(name: str, quote: str = "") -> str:
     """A name from asink's own files, for a message, as _named gives it, unless it could be a key. Hiding a name costs less than
     refusing one, so any long run of letters and digits counts."""
-    hidden = has_key(name) or UUID.search(name) or re.search(r"(?=[A-Za-z]*\d)[A-Za-z0-9]{16}", name)
+    hidden = has_key(name) or UUID.search(name) or re.search(r"(?=[A-Za-z]{0,15}\d)[A-Za-z0-9]{16}", name)
     return "(not shown, in case it's a key)" if hidden else _named(name, quote)
 
 
@@ -77,6 +85,21 @@ def toml_reason(error: Exception) -> str:
         return reason
     where = re.search(r"\(at [^()]*\)$", reason)
     return f"a mistake {where.group() if where else 'in it'}, not shown, in case it's a key"
+
+
+def load_toml(text: str, parse_float: Callable[[str], object] = float) -> dict:
+    """What TOML says, or a ValueError that says what's wrong with it. asink reads all its TOML here, so a key of thousands of parts,
+    as a cloned repository could commit, is refused before Python's reader, which would take minutes over it."""
+    bare = TOML_TEXT.sub(lambda found: "\n" * found.group().count("\n"), text)  # so a line keeps its number
+    for number, line in enumerate(bare.split("\n"), 1):
+        if line.count(".") >= MOST_PARTS and any(key.count(".") >= MOST_PARTS for key in re.split(r"[=,\[\]{}]", line)):
+            raise ValueError(f"a key or [header] has more than {MOST_PARTS} parts with dots between them (at line {number})")
+    try:
+        return tomllib.loads(text, parse_float=parse_float)
+    except (tomllib.TOMLDecodeError, RecursionError) as error:
+        raise ValueError(toml_reason(error)) from None
+    except ValueError:  # Python's own, for a whole number of over 4,300 digits
+        raise ValueError("a number is too long") from None
 
 
 # Reading .asink/agents.toml.
@@ -109,9 +132,9 @@ def parse_sections(text: str, filename: str) -> dict:
     if CONFLICT_MARKER.search(text):
         raise ValueError(f"{filename}: has merge conflict markers. Resolve the conflict, then run asink sync.")
     try:
-        return tomllib.loads(text)
-    except (tomllib.TOMLDecodeError, RecursionError) as error:
-        raise ValueError(f"{filename}: {toml_reason(error)}") from None
+        return load_toml(text)
+    except ValueError as error:
+        raise ValueError(f"{filename}: {error}") from None
 
 
 def parse_agents(text: str, filename: str = SOURCE, local: bool = False, home: bool = False) -> list[Agent]:
@@ -179,7 +202,7 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False, home: b
         instructions = fields["instructions"].replace("\r\n", "\n").replace("\r", "\n")
         # Spaces at the ends of lines, and blank lines at the end, go: whitespace fixers such as pre-commit's
         # would take them out of the copies, which asink would then see as edited by hand.
-        instructions = re.sub(r"[ \t\v\f]+$", "", instructions, flags=re.MULTILINE).rstrip("\n") + "\n"
+        instructions = re.sub(r"(?<![ \t\v\f])[ \t\v\f]+$", "", instructions, flags=re.MULTILINE).rstrip("\n") + "\n"
         agents.append(Agent(
             name, fields["description"], readonly, instructions, local, tuple(fields.get("tools", ())),
             can=tuple(word for word in WORDS if word in fields["can"]) if "can" in fields else None,
@@ -270,15 +293,15 @@ def load_config(root: Path, missing_ok: bool = False) -> list[str]:
             return list(TOOLS)
         raise ValueError(f"no {CONFIG} in {_from_home(root)}. Run {_command(root, 'init')} to choose your tools.")
     try:
-        settings = tomllib.loads(text.replace("\r\n", "\n"))
-    except (tomllib.TOMLDecodeError, RecursionError) as error:
-        raise ValueError(f"{CONFIG}: {toml_reason(error)}") from None
+        settings = load_toml(text.replace("\r\n", "\n"))
+    except ValueError as error:
+        raise ValueError(f"{CONFIG}: {error}") from None
     for key in settings:
         if key != "tools":
             raise ValueError(f"{CONFIG}: unknown setting {_safe(key, "'")}. The only setting is tools.")
     if "tools" not in settings:
         raise ValueError(f'{CONFIG}: needs tools, such as tools = ["claude-code", "codex"]')
-    return check_tools(settings["tools"], CONFIG)
+    return list(dict.fromkeys(check_tools(settings["tools"], CONFIG)))  # each once, since every agent goes to each
 
 
 def check_tools(tools: object, where: str) -> list[str]:

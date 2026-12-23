@@ -8,14 +8,13 @@ import json
 import os
 import re
 import subprocess
-import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from .entries import _read_settings, _settings, _settings_text
 from .paths import TOOLS, _apply, _check_way, _command, _find_program, _inside, _message, _named, _short, shown, tighten
-from .source import NOT_SHOWN, SERVER, SOURCE, _read_source, _safe, check_tools, has_key, load_config, parse_sections, random_looking, toml_reason
+from .source import NOT_SHOWN, SERVER, SOURCE, _read_source, _safe, check_tools, has_key, load_config, load_toml, parse_sections, random_looking
 
 # Where each tool in config.toml keeps your MCP servers, in your home folder. Both of Grok Build's forms read .cursor/mcp.json.
 SERVER_FILES = {
@@ -450,9 +449,9 @@ def _json_text(raw: str, entries: dict[str, dict | None], rel: str) -> str:
 def _toml(raw: str, rel: str) -> dict:
     try:
         # A BOM, as Notepad can leave, isn't TOML's. Numbers as text, so that nan, which never equals itself, does.
-        return tomllib.loads(raw.removeprefix("\ufeff"), parse_float=str)
-    except (tomllib.TOMLDecodeError, RecursionError) as error:
-        raise ValueError(f"{rel} isn't valid TOML: {toml_reason(error)}") from None
+        return load_toml(raw.removeprefix("\ufeff"), parse_float=str)
+    except ValueError as error:
+        raise ValueError(f"{rel} isn't valid TOML: {error}") from None
 
 
 def _codex_text(raw: str, entries: dict[str, dict | None], rel: str) -> str:
@@ -517,9 +516,9 @@ def _statements(raw: str) -> list[tuple[str, dict]]:
         start, chunk = not chunk, chunk + line
         if start or re.search(r"""[\]}]|\"""|'''""", line):  # what a value over several lines can end with
             try:
-                found.append((chunk, tomllib.loads(chunk.removeprefix("\ufeff"))))
+                found.append((chunk, load_toml(chunk.removeprefix("\ufeff"))))
                 chunk = ""
-            except tomllib.TOMLDecodeError:
+            except ValueError:
                 pass
     return [*found, (chunk, {})] if chunk else found
 
