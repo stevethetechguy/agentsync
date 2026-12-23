@@ -1,8 +1,10 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from test_asink import BUILDER, QA, home, make_project, set_tools, symlink, write  # noqa: F401, home is a fixture
@@ -182,13 +184,19 @@ def test_files_that_arent_part_of_a_skill_are_left_out_and_never_an_edit(tmp_pat
     # Every way to hide a field that asink's own reader could miss, or take for something else.
     *((line, "isn't a field asink can read") for line in (
         '"allowed-tools": Bash', "? allowed-tools\n: Bash", "{allowed-tools: Bash}", "<<: {hooks: x}", "&a allowed-tools: Bash", "!!str hooks: x",
-        "allowed-tools : Bash", "license: MIT\n  hooks: x", "license: MIT\u2028hooks: x", "license: MIT\x85hooks: x", "license: MIT\rhooks: x",
-        "\tlicense: MIT", "license:\tMIT", "# a comment", "- hooks", "...", "--- ", "metadata:\n  a: b\n    hooks: x", "metadata:\n  a:\n    b: c", "license:MIT",
+        "allowed-tools : Bash", "license: MIT\n  hooks: x", "# a comment", "- hooks", "...", "--- ", "metadata:\n  a: b\n    hooks: x", "metadata:\n  a:\n    b: c", "license:MIT",
     )),
     *((line, "license must be on the same line") for line in (
         "license: |", "license: >-", "license: *a", "license: &a MIT", "license: [a, b]", "license: a: b", "license: a #b", 'license: "MIT',
         r'license: "\q"', "license: 'it's'", "license: a:", 'license: "a" b', "license: !!str a", "license: @a", "license: `a`", "license: %a",
     )),
+    ("license: MIT\u2028hooks: x", "line 3 has the invisible character U+2028 (LINE SEPARATOR), which tools can read differently"),
+    ("license: MIT\x85hooks: x", "line 3 has the invisible character U+0085, which"),
+    ("license: MIT\rhooks: x", "line 3 has a carriage return, which"),
+    ("\tlicense: MIT", "line 3 has a tab, which"),
+    ("license:\tMIT", "line 3 has a tab, which"),
+    ("license: MIT\xa0license", "line 3 has the invisible character U+00A0 (NO-BREAK SPACE), which tools can read differently. Take it out, or use a plain space."),
+    ("license: \U0001f468\u200d\U0001f469", "line 3 has the invisible character U+200D (ZERO WIDTH JOINER), which tools can read differently. Emoji such as families are joined by it."),
     ("metadata: {a: b}", "metadata goes on indented lines below it"),
     ("license: MIT\nlicense: MIT", "has license twice"),
 ])
@@ -206,11 +214,40 @@ def test_the_shared_fields_are_copied(tmp_path):
     assert fields in (root / COPY / "SKILL.md").read_text()
 
 
-@pytest.mark.parametrize("body", ["- Diff: !`git diff`", "```!\nrm -rf x\n```", "````  !\nx\n````", "~~~!\nx\n~~~", "Wow!`x`"])
+@pytest.mark.parametrize("body", [
+    "- Diff: !`git diff`", "!`id`", "a\t!`id`", "a\u2028!`id`", "a\ufeff!`id`", "```!\nrm -rf x\n```", "````  !\nx\n````", "~~~!\nx\n~~~", "- ```!\n  x\n  ```",
+    # Claude Code fills in $1 and the like first, with nothing, or with a space at either end.
+    "!$9`id`", "!$ARGUMENTS`id`", "!$ARGUMENTS[7]`id`", "!${CLAUDE_SESSION_ID}`id`", "!$name`id`", "!$1$name$2`id`", "$9!`id`", "a $name!`id`",
+    "a$9!`id`", "a$1!$2`id`", "``$9`!\nid\n```", "```$ARGUMENTS!\nid\n```", "~$1~~ $2!\nid\n~~~", "$ARGUMENTS[ !`id`]", "${ !`id`}",
+])
 def test_a_command_claude_code_would_run_is_an_error(tmp_path, body):
     root = with_skills(tmp_path)
     put(root, text=REVIEW + body)
-    refused(root, r"SKILL\.md: line 7 has .+, which makes Claude Code run a command as it loads the skill\.")
+    refused(root, r"SKILL\.md: line 7 has ! before a command in backquotes, or after ```, which makes Claude Code run it as it loads the skill\.")
+
+
+@pytest.mark.parametrize("body", [
+    "Use `println!` and `vec!`.", "Wow!`x`", "KEY=!`cmd`", "Say hi! `x` too.", "`!important`", "It costs $5! `x`", "`echo Hi$USER!`", "```sh\necho $1\n```\nDone!",
+    # An @ that names no file, or one in the skill.
+    "Mail sam@example.com.", "@pytest.fixture\n@app.get(\"/users.json\")", "npm i @types/node @scope/pkg@1.2.3", 'import x from "@/lib/x.js"', "Read @notes/style.md.",
+    "@./notes/style.md#L3 and @notes/", "@${CLAUDE_SKILL_DIR}/notes/style.md", "git diff HEAD@{1}", "@@ -1,2 +1,2 @@", "Ask @sam...", "git@github.com:a/b.git",
+])
+def test_ordinary_text_is_no_command_and_no_file(tmp_path, body):
+    root = with_skills(tmp_path)
+    put(root, text=REVIEW + body, **{"notes__style.md": b"x"})
+    sync(root)
+    assert (root / COPY / "SKILL.md").read_text().endswith(body)
+
+
+@pytest.mark.parametrize("body", [
+    "@~/.ssh/config", "See @~/.ssh/config.", "(@~/.ssh/config)", "`@~/x`", '@"~/my notes"', "@/etc/passwd", "a @../other/x", "@notes/../../x", "@..", "@.env", "@.git/config",
+    "@C:/Users/x", "@C:\\x", "@\\\\server\\x", "@~\\x", "@src/config.py", "@$9~/.ssh/config", "@${CLAUDE_PROJECT_DIR}/.env", "@$name/etc/passwd", "@${CLAUDE_SKILL_DIR}/../x",
+    "@My\\ Notes/../../x",
+])
+def test_a_file_outside_the_skill_that_claude_code_would_read_in_is_an_error(tmp_path, body):
+    root = with_skills(tmp_path)
+    put(root, text=REVIEW + body, **{"notes__style.md": b"x"})
+    refused(root, r"SKILL\.md: line 7 has \"@.*, which can make Claude Code read a file from outside the skill as it loads it")
 
 
 @pytest.mark.parametrize("text, message", [
@@ -260,7 +297,7 @@ def test_every_skill_with_a_problem_is_named_at_once_and_nothing_is_written(tmp_
     (".git/config", "it holds git's own files"),
     ("more/SKILL.md", r"isn't where a skill's SKILL\.md goes"),
     ("more/skill.md", r"isn't where a skill's SKILL\.md goes"),
-    ("café.md", "has a name that not every system can hold"),
+    ("café.md", "has a name asink won't copy, .* Use only plain letters with no accents"),
 ])
 def test_a_file_that_could_give_a_skill_power_or_that_some_system_cant_hold_is_an_error(tmp_path, rel, message):
     root = with_skills(tmp_path)
@@ -273,7 +310,7 @@ def test_a_file_that_could_give_a_skill_power_or_that_some_system_cant_hold_is_a
 def test_a_name_windows_cant_hold_is_an_error(tmp_path, name):
     root = with_skills(tmp_path)
     (put(root) / name).write_text("x")
-    refused(root, "has a name that not every system can hold")
+    refused(root, "has a name asink won't copy, since every system must be able to hold it")
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Windows has no such files")
@@ -371,7 +408,7 @@ def test_a_link_where_a_copy_goes_is_never_followed(tmp_path):
     root = with_skills(tmp_path)
     put(root)
     symlink(root / COPY, root / ".agents/skills/review")
-    refused(root, r"\.claude/skills/review is not asink's, so asink won't overwrite it")
+    refused(root, r"^\.claude/skills/review is a link, and asink puts its own copy there\. Remove only the link, with no / after the name, and not what it leads to, then run asink sync\.$")
 
 
 def test_a_folder_of_copies_linked_within_the_project_works(tmp_path):
@@ -521,11 +558,11 @@ class Stopped(BaseException):
     pass
 
 
-@pytest.mark.parametrize("writes", range(5))
+@pytest.mark.parametrize("writes", range(6))
 @pytest.mark.parametrize("change", ["new", "changed", "removed"])
 def test_a_sync_stopped_halfway_is_finished_by_the_next(tmp_path, monkeypatch, change, writes):
     root = with_skills(tmp_path)
-    put(root, a=b"1", b=b"1", c=b"1")
+    put(root, a=b"1", b=b"1", c=b"1", e=b"1")
     if change != "new":
         sync(root)
     if change == "changed":
@@ -544,10 +581,12 @@ def test_a_sync_stopped_halfway_is_finished_by_the_next(tmp_path, monkeypatch, c
         return run
 
     with monkeypatch.context() as patch:
-        for module, name in ((paths, "_write"), (paths, "_remove"), (skills, "_write")):
+        for module, name in ((paths, "_write"), (paths, "_remove"), (skills, "_write"), (skills, "_remove")):
             patch.setattr(module, name, stop(getattr(paths, name)))
         with pytest.raises(Stopped):
             sync(root)
+    if change != "removed" and writes == 3:
+        put(root, b=b"3")  # and the skill has changed again since
     sync(root)
     source = everything(root / ".agents/skills/review") if change != "removed" else {}
     assert everything(root / COPY).keys() == source.keys()
@@ -564,7 +603,7 @@ def test_a_copy_another_hook_changes_while_it_is_read_is_no_edit(tmp_path, monke
 
     def files(folder, where, left):
         read = real(folder, where, left)
-        if where == COPY:  # the other hook's whole sync comes after this one has read SKILL.md and a, and before it reads b
+        if where == COPY:  # the other hook's whole sync comes after this one has read a, and before it reads the rest
             monkeypatch.setattr(skills, "_files", real)
             sync(root)
             return real(folder, where, left) | {"a": read["a"]}
@@ -573,6 +612,159 @@ def test_a_copy_another_hook_changes_while_it_is_read_is_no_edit(tmp_path, monke
     monkeypatch.setattr(skills, "_files", files)
     sync(root)
     assert sync(root) == []
+
+
+def unfinished(root, *files, name="review"):
+    """A mark in a copy's SKILL.md, as a sync that was stopped leaves it, with the sums of these files."""
+    folder = root / ".claude/skills" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "SKILL.md").write_bytes(skills._mark(name, {skills._sum(rel, (folder / rel).read_bytes()) for rel in files}))
+
+
+@pytest.mark.parametrize("then", ["the skill", "no skill", "no [skills]"])
+@pytest.mark.parametrize("edit", ["added", "changed", "in the mark"])
+def test_a_file_of_yours_in_an_unfinished_copy_is_never_lost(tmp_path, then, edit):
+    root = with_skills(tmp_path)
+    folder = put(root, notes=b"n")
+    sync(root)
+    unfinished(root, "notes")
+    if edit == "in the mark":
+        (root / COPY / "SKILL.md").write_bytes((root / COPY / "SKILL.md").read_bytes() + b"Mine.\n")
+    else:
+        (root / COPY / ("mine" if edit == "added" else "notes")).write_bytes(b"mine")
+    if then == "no skill":
+        folder.rename(root / "moved")
+    elif then == "no [skills]":
+        write(root / ".asink/agents.toml", "")
+    refused(root, r"\.claude/skills/review was edited by hand")
+
+
+def test_a_merge_conflict_never_loses_a_file_of_yours(tmp_path):
+    root = with_skills(tmp_path)
+    put(root)
+    sync(root)
+    copy = root / COPY / "SKILL.md"
+    first, header, rest = copy.read_text().split("\n", 2)
+    copy.write_text(f"{first}\n<<<<<<< HEAD\n{header}\n=======\n{header[:-1]}0\n>>>>>>> other\n{rest}")
+    write(root / COPY / "mine", "x")
+    refused(root, "was edited by hand")
+    (root / COPY / "mine").unlink()
+    write(root / ".asink/agents.toml", "")  # with no skill to write over it, nothing shows the rest is asink's
+    refused(root, "was edited by hand")
+
+
+@pytest.mark.parametrize("section", ["", ON])
+@pytest.mark.parametrize("target", ["", "src", ".agents", ".agents/skills", ".claude/agents", ".asink"])
+@pytest.mark.parametrize("more", [False, True])
+def test_a_folder_of_copies_linked_to_anything_but_its_own_is_never_touched(tmp_path, section, target, more):
+    # Even one with a folder asink would take for its own copy, as a repository could commit.
+    root = make_project(tmp_path, section)
+    put(root)
+    place = root / target
+    place.mkdir(parents=True, exist_ok=True)
+    symlink(root / ".claude/skills", place)
+    if more:
+        write(place / "src.py", "x")
+    elif target == "src":
+        return  # with nothing else in it, that's a folder of its own
+    write(place / "old/keep.md", "x")
+    unfinished(root, "keep.md", name="old")
+    if section:
+        refused(root, r"\.claude/skills (leads to .+, which isn't a folder only for skills|and \.agents/skills lead to the same place), through a link|lead to the same place through a link")
+    else:
+        before = everything(root / ".claude"), everything(place)
+        sync(root)
+        assert check(root) == []
+        assert everything(place).items() >= before[1].items()
+
+
+def test_taking_skills_out_never_removes_the_skills_themselves_through_a_link(tmp_path):
+    root = with_skills(tmp_path)
+    put(root, notes=b"n")
+    sync(root)
+    shutil.copytree(root / COPY, root / ".agents/skills/review", dirs_exist_ok=True)  # with asink's header, as in a copy someone moved there
+    shutil.rmtree(root / ".claude/skills")
+    symlink(root / ".claude/skills", root / ".agents/skills")
+    write(root / ".asink/agents.toml", "")
+    before = everything(root / ".agents")
+    assert sync(root) == []
+    assert everything(root / ".agents") == before
+
+
+def test_a_link_to_a_copy_is_never_taken_for_one(tmp_path):
+    root = with_skills(tmp_path)
+    put(root, notes=b"n")
+    sync(root)
+    (root / COPY).rename(root / "review")
+    symlink(root / COPY, root / "review")
+    before = everything(root / "review")
+    refused(root, "is a link")
+    write(root / ".asink/agents.toml", "")
+    assert sync(root) == []
+    assert everything(root / "review") == before and (root / COPY).is_symlink()
+
+
+def test_links_are_looked_for_before_what_they_lead_to(tmp_path, monkeypatch):
+    # On Windows, looking at what a link leads to can open a network path.
+    root = with_skills(tmp_path)
+    put(root)
+    write(tmp_path / "notes", "x")
+    symlink(root / ".agents/skills/link", tmp_path / "notes")
+    symlink(root / ".claude/skills/mine/SKILL.md", tmp_path / "notes")
+    followed, real = [], Path.is_file
+    monkeypatch.setattr(Path, "is_file", lambda path, **given: followed.append(path) if path.is_symlink() else real(path, **given))
+    with pytest.raises(ValueError, match=r"skills/link is a link"):
+        sync(root)
+    assert skills._skill_file(root / ".claude/skills/mine") is None
+    assert followed == []
+
+
+def test_a_file_swapped_for_another_as_it_is_read_is_never_used(tmp_path, monkeypatch):
+    root = with_skills(tmp_path)
+    folder = put(root, notes=b"n")
+    (tmp_path / "secret").write_bytes(b"secret")
+    real = os.lstat
+
+    def lstat(path, **given):
+        seen = real(path, **given)
+        if Path(path) == folder / "notes":
+            (folder / "notes").unlink()
+            os.link(tmp_path / "secret", folder / "notes")
+            (tmp_path / "secret").unlink()
+            (tmp_path / "secret").write_bytes(b"secret")
+        return seen
+
+    monkeypatch.setattr(paths.os, "lstat", lstat)
+    with pytest.raises(OSError, match="This changed while asink read it"):
+        sync(root)
+    assert not (root / ".claude/skills").exists()
+
+
+@pytest.mark.parametrize("after", range(1, 7))
+@pytest.mark.parametrize("first", ["the newer", "the older"])
+def test_overlapping_syncs_of_two_versions_never_leave_a_false_edit(tmp_path, monkeypatch, first, after):
+    root = with_skills(tmp_path)
+    put(root, a=b"1", b=b"1", c=b"1")
+    sync(root)
+    put(root, a=b"2", b=b"2", c=b"2")
+    older = cli.plan(root)
+    put(root, a=b"3", b=b"3", d=b"3")
+    newer = cli.plan(root)
+    one, other = (newer, older) if first == "the newer" else (older, newer)
+    real, left = paths._write, [after]
+
+    def write_then_the_other(*args):
+        real(*args)
+        left[0] -= 1
+        if not left[0]:  # the other sync runs whole after some of this one's files
+            skills.make_changes(root, other)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(paths, "_write", write_then_the_other)
+        patch.setattr(skills, "_write", write_then_the_other)
+        skills.make_changes(root, one)
+    sync(root)
+    assert (root / COPY / "a").read_bytes() == b"3" and sync(root) == []
 
 
 # The commands.

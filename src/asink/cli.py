@@ -20,10 +20,10 @@ from typing import Callable
 from . import __version__
 from .entries import _check_hook_commands, _check_python, _hook_files, _hook_notice, _hook_problems, _sync_hooks
 from .paths import (
-    CODEX_FOLDER, FLAT_HOOK_FILE, HOOK_FILES, MARKDOWN_FOLDERS, TOOLS, _apply, _at, _command, _copy_folders,
+    CODEX_FOLDER, FLAT_HOOK_FILE, HOOK_FILES, MARKDOWN_FOLDERS, TOOLS, _at, _command, _copy_folders,
     _from_home, _inside, _message, _named, _read, _real, find_root, is_home, shown,
 )
-from .skills import plan_skills, report_skills, start_copies, watched_skills
+from .skills import make_changes, plan_skills, report_skills, watched_skills
 from .source import CONFIG, LOCAL, LOCAL_SOURCE, SOURCE, Agent, check_tools, load_agents, load_config, read_agents
 
 GITIGNORE_HEADER = "# asink: local agents and their copies"
@@ -470,11 +470,7 @@ def _stand_ins(windows: bool = os.name == "nt") -> set[str]:
 
 
 def sync(root: Path) -> list[str]:
-    return _make(root, plan(root))
-
-
-def _make(root: Path, changes: dict[str, str | None]) -> list[str]:
-    return _apply(root, changes, start_copies(root, changes))
+    return make_changes(root, plan(root))
 
 
 def check(root: Path) -> list[str]:
@@ -588,7 +584,7 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
     if not (root / SOURCE).exists():
         files[SOURCE] = STARTER.format(sync=_command(root, "sync"))  # which has no agents
     # With the .gitignore lines and the copies, all checked, so a problem stops init before it changes any file.
-    return _make(root, plan(root, tools, files))
+    return make_changes(root, plan(root, tools, files))
 
 
 def hook_reply(event: str, error: Exception) -> str:
@@ -674,7 +670,7 @@ def main(argv: list[str] | None = None) -> int:
     sync_command = commands.add_parser("sync", parents=[home], help="copy the agents in .asink/agents.toml into each tool's folder")
     sync_command.add_argument("--hook", metavar="EVENT", help="for the tools' hooks, with the tool's event or antigravity: print nothing, or a problem as JSON for the AI and you, and exit 0")
     commands.add_parser("check", parents=[home], help="report on asink's files and the copies, and exit 1 if anything is wrong")
-    commands.add_parser("watch", parents=[home], help="sync on every change to .asink/agents.toml until Ctrl+C")
+    commands.add_parser("watch", parents=[home], help="sync on every change to .asink/agents.toml, or to a skill it copies, until Ctrl+C")
     upgrade_command = commands.add_parser("upgrade", help="upgrade asink to the newest version, or to VERSION")
     upgrade_command.add_argument("version", nargs="?", metavar="VERSION", help="such as 0.12.0")
     commands.add_parser("help", help="show this help")

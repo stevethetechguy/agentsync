@@ -8,7 +8,9 @@ import json
 import os
 import re
 import shutil
+import stat
 import time
+from collections.abc import Collection
 from pathlib import Path
 
 MARKDOWN_FOLDERS = {
@@ -110,19 +112,20 @@ def _copy_folders(root: Path) -> tuple[str, ...]:
     return (*(_at(root, folder) for folder in MARKDOWN_FOLDERS.values()), CODEX_FOLDER)
 
 
-def _apply(root: Path, changes: dict[str, str | None], modes: dict[str, int] | None = None) -> list[str]:
+def _apply(root: Path, changes: dict[str, str | None], modes: dict[str, int] | None = None, later: Collection[str] = ()) -> list[str]:
     """Make the changes plan() checked, and say what they were. Old files go first, so removing
     Reviewer.md can't take the reviewer.md written in its place. A copy is written whole, and a
-    file of yours, such as .gitignore, updated. modes has the mode of each file in a skill's copy."""
+    file of yours, such as .gitignore, updated. modes has the mode of each file in a skill's copy, and later
+    those the caller makes itself, once these are done."""
     copies, modes = _copy_folders(root), modes or {}
     said = [
         f"{'removed' if text is None else 'updated' if rel not in modes and rel.rpartition('/')[0] not in copies and (root / rel).exists() else 'wrote'} {_named(rel)}"
         for rel, text in changes.items()
     ]
-    for rel in [rel for rel, text in changes.items() if text is None]:
+    for rel in [rel for rel, text in changes.items() if text is None and rel not in later]:
         _remove(root, rel)
     for rel, text in changes.items():
-        if text is not None:
+        if text is not None and rel not in later:
             _write(root, rel, text, modes.get(rel))
     return said
 
@@ -168,6 +171,21 @@ def _read(path: Path) -> str | None:
         return None
 
 
+def _contents(path: Path, most: int) -> tuple[bytes, int]:
+    """What's in a file, up to one byte more than most, and its mode. It's opened once, never through a symlink in its place,
+    and only what was there just before counts, so another file can't be swapped in between a check and the read."""
+    flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)  # which Windows lacks. Without the second, a pipe would wait.
+    for _ in range(3):  # an editor may have just replaced it
+        seen = os.lstat(path)
+        if not stat.S_ISREG(seen.st_mode):
+            break
+        with open(path, "rb", opener=lambda name, given: os.open(name, given | flags)) as file:
+            opened = os.fstat(file.fileno())
+            if os.path.samestat(seen, opened):
+                return file.read(most + 1), opened.st_mode
+    raise OSError(errno.EBUSY, "This changed while asink read it", str(path))
+
+
 def _real(path: Path) -> Path:
     """path with every symlink in it followed, or an error where one can't be, as for a loop, or a
     chain of them too long for the system to look up, where Python's lenient realpath would guess.
@@ -186,6 +204,11 @@ def _real(path: Path) -> Path:
         return Path(os.path.realpath(path, strict=os.path.ALLOW_MISSING))  # from Python 3.12.11 and 3.13.4
     except RecursionError:  # Python 3.12's follows each link one call deeper, so 1,100 in a chain run out of stack
         raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path)) from None
+
+
+def _is_link(path: Path | os.DirEntry[str]) -> bool:
+    """Whether path is a symlink, or on Windows, a junction, without following it."""
+    return path.is_symlink() or path.is_junction()
 
 
 def _link_target(path: Path) -> str | None:
