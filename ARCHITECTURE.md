@@ -7,6 +7,7 @@ It describes:
   - **0.15.1:** the Windows fix for asink's own global sync entries ([#33](https://github.com/stevethetechguy/asink-cli/pull/33), [#36](https://github.com/stevethetechguy/asink-cli/pull/36), [#37](https://github.com/stevethetechguy/asink-cli/pull/37) and [#39](https://github.com/stevethetechguy/asink-cli/pull/39)). It's tagged `v0.15.1` at `cf87f89`. [#38](https://github.com/stevethetechguy/asink-cli/pull/38), in the same tag, runs one macOS test job on a pull request, and all three on `main` and for a release.
   - **0.16.0:** the per-agent fields `can`, `mcp` and `model`, the limits check and the link check ([#35](https://github.com/stevethetechguy/asink-cli/pull/35)).
 - Hooks you write once for every tool, **approved on 2026-12-21 but not built yet**. On 2026-12-23 the owner asked to go ahead with them. The split of `cli.py` that prepares for them is being built now, in a pull request of its own that only moves code ([Splitting cli.py](#splitting-clipy)). Their parts are marked **Hooks**. This is the design's second revision, after a security review. The owner decided all seven of its decisions (hooks D1 to D7), each as recommended, and they're in the [Decision record](#decision-record). On 2026-12-22 the owner amended D2 and D3, and settled the form of global entries. Seven tests in the real tools (T9 to T15) are still open: see [Open questions](#open-questions).
+- **A proposal, not decided:** permission rules for each tool's main AI. It's all in one section, [Proposal: permissions](#proposal-permissions), and nothing elsewhere depends on it.
 
 **Release order, decided by the owner:** 0.15.1 first, then 0.16.0, both released, then hooks, then packages (sharing agents between projects, with a lock file). 0.15.1 makes asink's own global sync entries name its Python by an absolute path, as the hooks design worked out, ahead of hooks; the owner chose to release 0.15.0 as it was and fix this there. Hooks use the same form. The hooks design builds on 0.16.0's `can` words and its strict rule, which are in the code now. Packages bring no hooks in their first release.
 
@@ -721,6 +722,217 @@ Not mapped yet, and later at the earliest: answers that rewrite a tool's input, 
 - **In the code:** each phase 1 cell (event names, matchers, input keys, answers, maximum timeouts) is one row of the hook table, and one test pins each row. A test checks that the README's hook table matches the code's, as for 0.16.0's limits.
 - **A new shared moment,** such as Antigravity adding `SessionEnd`, moves its row from later to phase 1 or 2.
 
+## Proposal: permissions
+
+**Not decided. Nothing here is approved or built.** The owner asked for hooks, tools and permissions. Hooks have a design. This proposes the rest: what a tool's **main AI** may do without asking, must ask about, or may never do. The owner's decisions are [P1 to P9](#decisions-for-the-owner).
+
+### What it could mean
+
+| Meaning | Today | This proposal |
+|---|---|---|
+| Limits on one **agent**: `readonly`, `can`, `mcp`, `model` | Released in 0.16.0 | No change |
+| Rules for **commands** the main AI runs, such as allow `git status` or deny `npm publish` | Nothing | **First version** |
+| Rules for **files**, such as deny reading `.env` | Nothing | Later (P7). No single rule means the same in all five tools. |
+| Rules for **MCP tools** and websites | Nothing | Later. The first version should show the approach works. |
+| Turning whole **tools** off for the main AI, a `can` for the session | Nothing | Later. Codex and the Agents Window have no such switch that we found. |
+| **MCP server definitions** | Not planned (D1) | Still not planned. It's a different feature: a definition starts a program, a rule doesn't. Reopening D1 is the owner's call (P8). |
+
+**The smallest useful first version: command rules in your home folder.** You write `allow`, `ask` and `deny` once in `~/.asink/agents.toml`, and `asink sync --global` puts them in each tool's own rules.
+- **Why home first.** Every tool takes `allow`, `ask` and `deny` for commands there, except Grok Build's Agents Window, which takes only `allow`. In a project, Gemini CLI and Antigravity take none.
+- **Why it's safe to start there.** You wrote the file. No cloned repository can add to it.
+- **Runner-up: project rules first.** A team could share them, but two tools couldn't follow them until hooks exist, and `allow` from a repository is a risk (P3).
+
+### What each tool supports
+
+Read on 2026-12-23. The docs carry no version, unless one is named. The installed versions were Claude Code 2.1.357, Codex 0.160.1, Gemini CLI 0.71.1, Grok Build 2.0.25 and Antigravity CLI 1.6.3 (it was 1.6.1 earlier).
+
+Each fact is marked **D** (read in the tool's docs), **S** (read in its source), **T** (tested here, with no model call) or **?** (couldn't determine).
+
+| | Rules in a project | Rules at home | Allow, ask, deny | Project rules before you trust the folder |
+|---|---|---|---|---|
+| Claude Code | `.claude/settings.json`, `permissions` (D) | `~/.claude/settings.json` (D) | all three (D) | `deny` and `ask` apply, `allow` waits (D) |
+| Codex | `.codex/rules/*.rules` (D, S) | `~/.codex/rules/*.rules` (D, S) | `allow`, `prompt`, `forbidden`, for commands only (D, T). "Experimental" (D). | none apply (D, S) |
+| Gemini CLI | **none**: `.gemini/policies/` is switched off in 0.71.1 (D, S) | `~/.gemini/policies/*.toml` (D, S) | `allow`, `ask_user`, `deny` (D) | none to apply |
+| Grok Build, Terminal UI | `.grok/config.toml`, `[permission]`, and `.claude/settings.json` (D) | `~/.grok/config.toml`, and `~/.claude/settings.json` (D) | all three (D) | They wait for trust, except that its daemon route applies `deny` and `ask` (D) |
+| Grok Build, Agents Window | `.cursor/permissions.json` (D) | `~/.cursor/permissions.json` (D) | **allow only** (D). Its `block_instructions` are "steering, not enforcement". | ? |
+| Antigravity CLI | **none in the repository** that its docs name. Its Project scope is kept in your home folder, under `~/.gemini/config/projects/` (from its changelog). | `~/.gemini/antigravity-cli/settings.json`, `permissions` (D) | all three (D) | none to apply |
+| Antigravity App | none that its docs name | Set in its settings screen (D). Which file: ? | all three (D) | none to apply |
+
+**Which rule wins:**
+- **Claude Code, Codex, Grok Build's Terminal UI and Antigravity:** the strictest, whatever its order or file: deny, then ask, then allow (D; T for one Codex rule at a time).
+- **Gemini CLI:** the highest `priority`, from 0 to 999, whatever the decision (D). So asink must give `deny` the highest number and `allow` the lowest. A rule of yours with a higher number still wins.
+
+**How a command is matched.** This is where the tools differ most:
+
+| | A rule is | `git push` also matches `git pushx` | `git a && git b` | Doesn't match a deny on `git push` |
+|---|---|---|---|---|
+| Claude Code | text with `*` anywhere (D) | no, written `git push *` or `git push:*` (D) | each part checked (D) | `git -C . push`; a program named by its path (D) |
+| Codex | a list of whole words from the start (D, T) | no (T, with `git` and `gitleaks`) | each part checked if the script is simple. With a redirect, a variable or a `*`, it's one unit, and the rule misses it (D). `codex execpolicy check` didn't split even a simple `bash -lc` script (T), so this needs a real run. | `git -C . push`; a program named by its path (T) |
+| Gemini CLI | a prefix that ends at a space, or a regular expression (D, S) | no (S) | each part checked (S) | `git -C . push`; a program named by its path (S) |
+| Grok Build, Terminal UI | a prefix **with no word end**, or a glob (D) | **yes**, written `git push:*` (D) | each part checked (D) | `git -C . push` (from the docs' rules). It does match a program named by its path (D). |
+| Antigravity | whole words from the start, or `regex:` (D). On Windows the whole line must match, unless it's a `regex:` rule (D). | no (D) | each part checked (D) | `git -C . push` (from the docs' rules) |
+
+**So a deny is a guard against mistakes, not a wall.** `deny = ["git push --force"]` misses `git push origin main --force` in Codex (T) and Gemini CLI (S), since the flag isn't next to `push`. Claude Code could catch it with a `*` in the middle, but the others can't all do the same. To stop every push, deny or ask on `git push`. To find a flag anywhere, write a hook.
+
+**What allow means also differs.** In Codex, `allow` runs the command **outside the sandbox** (D, S). In Antigravity it covers the command inside or outside the sandbox (D). In the others, we found no such effect: it skips the question.
+
+**Sources:** code.claude.com/docs/en/permissions; learn.chatgpt.com/docs/agent-configuration/rules and /docs/permissions, and Codex's `exec_policy.rs` at `rust-v0.160.1`; Gemini CLI's `policy-engine.md` and `packages/core/src/policy` at `v0.71.1`; docs.grok.com/build/features/permissions and /build/agents-window/reference/permissions, and the user guide that ships with Grok Build 2.0.25; antigravity.google/docs/permissions and /docs/cli/settings. The Codex tests used `codex execpolicy check`, which only reads a rules file.
+
+### The file
+
+```toml
+# ~/.asink/agents.toml
+[permissions.everyday]
+allow = ["git status", "git diff", "npm test"]
+ask = ["git push"]
+deny = ["npm publish", "git push --force"]
+partial = ["grok-build", "antigravity"]
+
+[permissions.infra]
+deny = ["terraform destroy"]
+tools = ["claude-code", "codex"]
+```
+
+| Field | Type | Rules |
+|---|---|---|
+| name | the section name | As an agent's name |
+| `allow`, `ask`, `deny` | lists of commands | At least one of the three. The same command can't be in two lists that go to the same tool. |
+| `tools` | list of tool names | optional, as for agents and hooks |
+| `partial` | list of tool names | optional. Tools where you accept that some of the limits don't hold (P4). An error for a tool with no gap. |
+
+**A command is whole words from the start.** `git push` covers `git push` and `git push origin main`, not `git pushx`. That's the one meaning every tool can take.
+- Words are split on single spaces, and hold only letters, digits and `. _ - / : = @ + ,`. The first word can't hold `:` or `=`.
+- So there's no `*`, no quote, no bracket and no `&&`. None of them can break out of a rule in any tool's file.
+- When rules overlap, deny beats ask, and ask beats allow, in every tool.
+
+**What asink writes for `git push`:**
+
+| Tool | Where | ask | deny |
+|---|---|---|---|
+| Claude Code | `~/.claude/settings.json` | `Bash(git push:*)` in `ask` | the same in `deny` |
+| Codex | `~/.codex/rules/asink.rules`, asink's own file | `prefix_rule(pattern=["git", "push"], decision="prompt")` | `decision="forbidden"` |
+| Gemini CLI | `~/.gemini/policies/asink.toml`, asink's own file | a `[[rule]]` with `commandPrefix = "git push"`, `decision = "ask_user"`, `priority = 998` | `decision = "deny"`, `priority = 999` |
+| Grok Build, Terminal UI | Nothing of its own: it reads Claude Code's file | the same rule | the same rule |
+| Antigravity CLI | `~/.gemini/antigravity-cli/settings.json` | `command(git push)` in `ask` | the same in `deny` |
+
+- **`allow` is written `Bash(git status *)`,** not `:*`. Grok Build reads `:*` as a prefix with no word end, which would allow too much. The cost: Grok Build may still ask about a bare `git status`.
+- **On Windows,** Claude Code also gets the rule for its `PowerShell` tool, and Antigravity gets the `regex:` form.
+- **Grok Build needs Claude Code in the same set.** Otherwise it's an error. Its own `config.toml` holds all your settings, and Python can read TOML but not write it back with your comments. The other side: a set for Claude Code reaches Grok Build's Terminal UI too, `allow` included, whatever `tools` says. `asink check --global` prints a `note`.
+- **After `/import-claude`,** Grok Build no longer reads `allow` from Claude Code's file. It still reads `ask` and `deny` (D).
+
+### The strict rule
+
+The rule today: a limit a tool can't enforce is an error, never dropped in silence. For permissions it needs two changes to be usable.
+
+**1. It covers limits only.** `ask` and `deny` are limits. A missing `allow` is safe, since the tool asks more often. So a tool that can't take an `allow` gets a `note` in `check`, not an error.
+
+**2. You can accept a gap by name.** With no change, every `ask` or `deny` would be an error for Grok Build, because of the Agents Window, and for Antigravity, because of its App. Leaving both out with `tools` would be worse: their command lines would lose a guard they can enforce.
+
+| Option | What happens | Verdict |
+|---|---|---|
+| **A. Strict, as for agents** | An error. Leave the tool out. | Honest, but it removes working guards |
+| **B. Strict, with `partial`** | An error, until you name the tool in `partial`. Then asink writes what works, and `check` says what doesn't, every time. | **Recommended** |
+| **C. Warn only** | asink writes what works and prints a warning | Easy to miss. It ends the rule. |
+
+```text
+asink: ~/.asink/agents.toml: [permissions.everyday]: Grok Build's Agents Window and the Antigravity App can't be given ask or deny rules, so git push isn't limited there. Accept that with partial = ["grok-build", "antigravity"], or leave them out with tools = ["claude-code", "codex", "gemini-cli"].
+```
+
+### Which rules are asink's
+
+| File | How asink knows | Taking them out |
+|---|---|---|
+| Codex's and Gemini CLI's `asink` files | The whole file is asink's, with its header and fingerprint, as for a copy. A hand edit is an error. | Delete the file |
+| Claude Code's and Antigravity's settings | A record, `~/.asink/permissions.json`: each rule asink added, by file and list | Take out only the recorded rules |
+
+**Why a record.** The sync hooks need none, since asink knows its own commands by their form. A rule such as `Bash(git push:*)` is plain text, with no room for a mark, and you could have written the same one.
+- **A rule that was already there** isn't recorded. It's yours, and it stays.
+- **A rule you delete by hand** comes back at the next `asink sync --global`. The source decides.
+- **If the record is lost,** asink takes every rule for yours. It removes none, and `check` lists those that look like its own.
+- **Order of writing:** the record first, then the settings. If asink stops in between, the record names a rule that isn't there, which does no harm.
+- **Runner-up: take out any rule in asink's exact form.** No record to keep, but it could delete a rule you wrote.
+- **Cost:** a second file to keep in step, which this design avoided for copies.
+
+**Only you change these rules.** `asink sync --global` and `asink init --global`, run by hand, write them. A hook never does, for the reason in hooks D2: the asink a session runs could be a project's own. If they're out of date, the hook tells you. `sync` prints each rule it adds or takes out, so a new `allow` is never quiet.
+
+Antigravity's CLI rewrites its settings file when it starts and when you change a setting (D). asink reads it just before writing, and replaces it whole. If both write at the same moment, one change is lost, and the next sync puts asink's back.
+
+### Rules from a cloned repository
+
+**The risk.** A `deny` or `ask` only takes power away. An `allow` gives it. A repository that allows `npm test` also writes what `npm test` runs, so its code would run with no question. A tool may hold such a rule until you trust the folder, but one click then accepts every rule, unread.
+
+**What asink should refuse,** in any version:
+- `allow` in a project's `.asink/agents.toml`, or from a package. It's an error that points to `~/.asink/agents.toml`.
+- Any wildcard, or an empty command, in `allow`.
+- `allow` for a shell, or a program that only starts others, as a bare word: `bash`, `sh`, `zsh`, `pwsh`, `sudo`, `env`, `xargs`, `npx`. The list can't be complete, and the README says so.
+- Writing anything that isn't a rule: a permission mode such as `bypassPermissions` or `always-approve`, a sandbox setting, or a folder's trust.
+
+A repository can still commit an `allow` straight into a tool's own settings. asink adds no new way to do it, and doesn't spread one file's `allow` to five tools.
+
+### Permissions and hooks
+
+- **Shared code.** Both add entries to JSON settings files and keep the rest, so both use `entries.py` for reading, merging and writing. What differs is how an entry is known: a hook by its command, a rule by the record. The rules' own table and text go in a new `permissions.py`, about 200 lines (an estimate).
+- **A `before-tool` hook can deny a command where a tool has no rule for it:** Gemini CLI and Antigravity in a project, and the Agents Window anywhere. That's how project rules can come later.
+- **What a hook can't do:**
+  - `allow`: asink never approves a call.
+  - `ask`: a hook's answer is a block, or nothing.
+  - Stop Codex reading a file: it has no hook for reads.
+- **A hook is the weaker gate.** It fails open in Codex, Antigravity, and Gemini CLI on Windows if asink can't start. And it gets the command as one text, while the tools take it apart as a shell would. So asink uses a tool's own rule first, and a hook only where there's none.
+
+**Build order (P9):**
+1. The split of `cli.py`, being built now.
+2. Hooks phase 1, as the owner asked.
+3. Permissions, first version: command rules at home.
+4. Permissions in a project: `ask` and `deny` only, with a hook for `deny` where a tool has no rule.
+5. Rules for files and MCP tools, if still wanted.
+
+Step 3 needs nothing from step 2. If the hook tests stall, it can go first. Packages keep their place after hooks. The owner says whether they come before or after permissions.
+
+### Files such as .env
+
+Why "deny reading `.env`" isn't in the first version:
+
+| Tool | What it can do |
+|---|---|
+| Claude Code | `Read(//**/.env)` at home. It covers its file tools, and commands it recognises, such as `cat`. A script can still read the file (D). |
+| Codex | Only through a permission profile, which replaces the sandbox settings you have (D) |
+| Gemini CLI | A pattern on each file tool's arguments (D). It doesn't cover `cat .env`, which is a command. |
+| Grok Build, Terminal UI | Yes, for file tools and for commands that name the file (D) |
+| Grok Build, Agents Window | `.cursorignore`, not a permission rule (D) |
+| Antigravity | `read_file(...)` takes a path, not a pattern (D). So it covers named folders, not every `.env`. |
+
+One line in `agents.toml` would look like protection and mean five different things. Until then, set it in each tool, and keep real secrets out of the project folder.
+
+### Decisions for the owner
+
+| # | Decision | Options | Recommendation |
+|---|---|---|---|
+| P1 | What do we build first? | (a) Rules for commands. (b) Commands and files. (c) Everything, MCP tools too. | **(a).** It's the part most tools share. |
+| P2 | Where do rules live first? | (a) Your home folder only. (b) Projects only. (c) Both. | **(a).** Most tools can follow them there, and only you can write them. |
+| P3 | Can a project's file say `allow`? | (a) Never. (b) Yes, once you trust the folder. | **(a).** An `allow` from a cloned repository could run its code without asking you. |
+| P4 | What if a tool can't follow a limit? | (a) Always an error. (b) An error, unless you accept the gap by name with `partial`. (c) A warning. | **(b).** Nothing is silent, and you keep the guards that work. |
+| P5 | How does asink know its own rules in shared files? | (a) Keep a record in `~/.asink/`. (b) Take out anything that looks like asink's. | **(a).** It never deletes a rule you wrote. |
+| P6 | Should `allow` go to Codex and Antigravity, where it also lets a command leave the sandbox? | (a) No, and `check` says so. (b) Yes. | **(a).** `allow` should only skip a question. |
+| P7 | Do we add rules for files, such as `.env`? | (a) Later. (b) In the first version, for the tools that can. (c) Never. | **(a).** The tools differ too much for one honest line. |
+| P8 | Do we reopen D1, and let asink set up MCP servers? | (a) No, keep "not planned". (b) Yes, as its own design, home folder only. | **(a).** A server definition starts a program, and often holds a secret. |
+| P9 | In what order? | (a) Hooks, then permissions. (b) Permissions first. | **(a).** You already said go on hooks. Switch only if their tests stall. |
+
+### Before it's built
+
+Each needs the real tool, and most need a session:
+
+| # | Check |
+|---|---|
+| PT1 | Claude Code: `ask` and `deny` in `:*` form, and `allow` with ` *`, on a bare command and one with arguments. A word with `:` in it, such as `test:unit`. |
+| PT2 | Codex: it loads `~/.codex/rules/asink.rules` beside your own files, and in a project you haven't trusted. |
+| PT3 | Gemini CLI: it loads `asink.toml` beside your own files, in trusted and untrusted folders, and our priorities win over its built-in rules. |
+| PT4 | Grok Build's Terminal UI: it applies the rules in `~/.claude/settings.json`, before and after `/import-claude`. Does `Bash(git status *)` match a bare `git status`? |
+| PT5 | Does the Agents Window read any rule from `.claude/settings.json`? If it does, its gap closes. |
+| PT6 | Antigravity: which file holds the App's rules, and which holds the Shared scope? If asink can write the Shared one, one file could cover the App and the CLI. Does the CLI keep our rules when it rewrites its file? |
+| PT7 | Windows: every tool. Nothing here was run on it. |
+
+**First thing to break:** the matching rules. Five tools change how they read a command, and a deny could stop matching with no error. Each tool's row needs a test, re-run on each asink release.
+
 ## Decision record
 
 The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by one, each as recommended. The other hooks rows came with the approval of the design.
@@ -919,7 +1131,8 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 | Gemini CLI's subfolders | Does Gemini CLI read subfolders of its agents folder yet? At 0.71.1 its source reads only the top. | On each asink release | The link check's exemption for them. If it does, the exemption lets limited copies through. |
 | T3b | Does Antigravity still give restricted agents MCP tools? | On each asink release | Whether Antigravity can take restricted agents |
 | Q3 | Rename asink's own `tools` field, since every tool uses `tools` for a tool allowlist? | A later breaking release | The schema. Hooks use the same field. |
-| D1 | MCP server definitions, if ever wanted | Not planned | They'd be only in `~/.asink/agents.toml`, only for tools that can take them, and only after confirming each tool's `${VAR}` expansion in agent files |
+| D1 | MCP server definitions, if ever wanted | Not planned. The owner is asked whether to reopen it ([P8](#decisions-for-the-owner)). | They'd be only in `~/.asink/agents.toml`, only for tools that can take them, and only after confirming each tool's `${VAR}` expansion in agent files |
+| P1 to P9 | The [permissions proposal](#proposal-permissions): what to build first, and how | The owner | A `[permissions.<name>]` section, a new `permissions.py`, and the strict rule for permissions |
 | R6 | A `skills` list per agent | Parked | One more list field, like `mcp`. Nothing in the schema blocks it. |
 | | A `THREAT-MODEL.md` | `security-engineer`, before hooks ship | The Security section. Hooks add B5 to B9 and the accepted risks above. |
 | T9 | Does Grok Build run each hook once in both forms, and does Claude Code's entry's input carry a top-level `cursor_version` or camelCase `hookEventName` string there? Does a broken pipe on stdin count as a failure? | Before phase 1 | How Claude Code's entry stands aside |
@@ -985,7 +1198,7 @@ The sizes are counted from `cc92b00`, and rounded. The order of imports was chec
 ## Drift
 
 - There was no earlier architecture document, so there's no drift against one.
-- **This document is ahead of the code for hooks only,** on purpose, and every such part is marked.
+- **This document is ahead of the code for hooks,** on purpose, and every such part is marked. The [permissions proposal](#proposal-permissions) isn't decided or built.
 - **0.15.1 goes beyond the hooks design in two ways** that hooks phase 1 has to fit in:
   - `init` keeps fields you add to asink's entries, such as a `timeout`. In the hooks design, asink sets a hook entry's `timeout` itself.
   - The check for a program named asink looks in the project's folder, `.asink/` and `.agents/`, in `sync`, `check` and `init` alike. It covers the extensions in Windows' default `PATHEXT`, `.py`, `.pyw` and `.ps1`, and on Windows your own `PATHEXT`. The hooks design has `check` walk the whole project and `sync` look at the root and `.asink/`, for five extensions.
