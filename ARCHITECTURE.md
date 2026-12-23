@@ -9,7 +9,7 @@ It describes:
 - Hooks you write once for every tool, **approved on 2026-12-21 but not built yet**. On 2026-12-23 the owner asked to go ahead with them. The [split of `cli.py`](#splitting-clipy) that prepares for them was merged that day. Their parts are marked **Hooks**. This is the design's second revision, after a security review. The owner decided all seven of its decisions (hooks D1 to D7), each as recommended, and they're in the [Decision record](#decision-record). On 2026-12-22 the owner amended D2 and D3, and settled the form of global entries. Seven tests in the real tools (T9 to T15) are still open: see [Open questions](#open-questions).
 - Permission rules for each tool's main AI, **approved on 2026-12-23 but not built yet**. The owner decided P1 to P9, each as recommended. It's all in one section, [Permissions](#permissions). Seven checks in the real tools (PT1 to PT7) are still open.
 - MCP servers you define once for every tool, **approved on 2026-12-23 but not built yet**. The owner decided M1 to M8, each as recommended. It's all in one section, [MCP servers](#mcp-servers). MT1 and MT3 are answered, and MT4 in part. MT2, MT5, MT6 and MT7 are still open.
-- What else the tools share, **approved on 2026-12-23 but not built yet**: skills, slash commands, ignore files, project instructions, and the rules every synced thing must keep. It's all in one section, [Skills and the rest](#skills-and-the-rest). The owner decided S1 to S6, each as recommended. Four checks in the real tools (ST1 to ST4) are still open.
+- What else the tools share, **approved on 2026-12-23 but not built yet**: skills, slash commands, ignore files, project instructions, and the rules every synced thing must keep. It's all in one section, [Skills and the rest](#skills-and-the-rest). The owner decided S1 to S6, each as recommended. ST1 is answered but for one part, and ST2 to ST4 are still open.
 
 **Release order, decided by the owner:** 0.15.1 first, then 0.16.0, both released, then MCP servers, then skills, then hooks, then packages (sharing agents between projects, with a lock file). MCP servers (M8) and skills (S6) went ahead of hooks on 2026-12-23. Permissions come after hooks (P9), before or after packages. 0.15.1 makes asink's own global sync entries name its Python by an absolute path, as the hooks design worked out, ahead of hooks; the owner chose to release 0.15.0 as it was and fix this there. Hooks use the same form. The hooks design builds on 0.16.0's `can` words and its strict rule, which are in the code now. Packages bring no hooks in their first release.
 
@@ -1138,7 +1138,7 @@ Decided by the owner on 2026-12-23, each as recommended.
 | Rules for some paths only | Claude Code, Grok Build and Antigravity | No. An `AGENTS.md` in a subfolder does most of it. |
 | Plugins and extensions | All five, each with its own format and marketplace | No. asink's packages are its answer to sharing. |
 
-Marks as in [Permissions](#what-each-tool-supports). This part was read in docs and source on 2026-12-23. No tool was run for it.
+Marks as in [Permissions](#what-each-tool-supports). This part was read in docs and source on 2026-12-23. ST1 was run later that day.
 
 ### Skills
 
@@ -1146,11 +1146,11 @@ A skill is a folder with a `SKILL.md`: a name, a description, instructions, and 
 
 | Tool | Reads `.agents/skills/` | Reads `~/.agents/skills/` |
 |---|---|---|
-| Claude Code | **No:** its docs name only `.claude/skills/` | **No:** only `~/.claude/skills/` |
-| Codex | yes (D) | yes (D) |
+| Claude Code | **No:** only `.claude/skills/` (D, T in 2.1.357) | **No:** only `~/.claude/skills/` |
+| Codex | yes (D, T in 0.180.0) | yes (D) |
 | Gemini CLI | yes, in a trusted folder (D, S) | yes (D, S) |
-| Grok Build, both forms | yes (D). The Terminal UI waits for folder trust. | yes (D) |
-| Antigravity | yes (D) | yes (D) |
+| Grok Build, both forms | yes (D). The Terminal UI waits for folder trust, and didn't list one in a test, perhaps for that reason (ST3). | yes (D) |
+| Antigravity | yes (D, T in the CLI) | yes (D) |
 
 **So you write a skill once, in `.agents/skills/<name>/`, and asink copies it to `.claude/skills/<name>/`.** With `--global`, it does the same between the two home folders. You turn it on in `agents.toml`:
 
@@ -1262,9 +1262,9 @@ Decided by the owner on 2026-12-23, each as recommended.
 
 | # | Check in the real tool |
 |---|---|
-| ST1 | Claude Code loads a copied skill with asink's header in its `---` block, and doesn't read `.agents/skills/` itself. If it does, there's nothing to build. |
+| ST1 | **Answered** on 2026-12-23: Claude Code 2.1.357 reads `.claude/skills/`, and not `.agents/skills/`. So the copy is needed. **Still open:** that it loads a copy with asink's header in its `---` block. |
 | ST2 | The Agents Window lists a skill once, not twice, when both folders have it. |
-| ST3 | Codex, Gemini CLI, Grok Build and Antigravity each load a skill from `.agents/skills/`, in a trusted folder. |
+| ST3 | **Answered for two:** Codex 0.180.0 and Antigravity's CLI read `.agents/skills/`. **Still open:** Gemini CLI, and Grok Build in a trusted folder. The Terminal UI didn't list the skill in the test's folder, perhaps because the folder wasn't trusted. |
 | ST4 | Gemini CLI with the `context.fileName` setting, and Grok Build in a trusted folder, both read `AGENTS.md`. |
 
 **Sources:** code.claude.com/docs/en/skills and /memory; learn.chatgpt.com/docs/build-skills, /custom-prompts and /agent-configuration/agents-md; Gemini CLI's `skills.md`, `custom-commands.md`, `gemini-ignore.md`, `gemini-md.md` and `skillManager.ts` at `v0.71.1`; docs.grok.com/build/agents-window/skills, /rules, /reference/ignore-file, /reference/permissions and /agent/security, and the user guide that ships with Grok Build 2.0.25; antigravity.google/docs/skills, /rules, /slash-commands and /customization-discovery.
@@ -1493,7 +1493,7 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 | MT2, MT4 to MT7 | The [checks in the real tools](#before-mcp-is-built) for MCP servers. MT1 and MT3 were answered on 2026-12-23, and MT4 except for the desktop app. | Before they're released | Which tools take variables, and how each file is changed |
 | PT1 to PT7 | The [checks in the real tools](#before-its-built) for permissions | Before permissions are built | Each tool's row in the rules table |
 | S1 to S6 | Whether and how asink syncs [skills](#skills-and-the-rest) | Answered on 2026-12-23: the owner approved [S1 to S6](#decisions-s1-to-s6). | Nothing more |
-| ST1 to ST4 | The [checks in the real tools](#before-skills-are-built) for skills and `AGENTS.md` | Before skills are built | Whether a copy is needed, and the README |
+| ST1 to ST4 | The [checks in the real tools](#before-skills-are-built) for skills and `AGENTS.md` | Before skills are built. ST1 was answered on 2026-12-23, but for asink's header, and ST3 for two tools. | Where skills reach, and the README |
 | R6 | A `skills` list per agent | Parked | One more list field, like `mcp`. Nothing in the schema blocks it. |
 | | A `THREAT-MODEL.md` | `security-engineer`, before hooks ship | The Security section. Hooks add B5 to B9 and the accepted risks above. |
 | T9 | Does Grok Build run each hook once in both forms, and does Claude Code's entry's input carry a top-level `cursor_version` or camelCase `hookEventName` string there? Does a broken pipe on stdin count as a failure? | Before phase 1 | How Claude Code's entry stands aside |
