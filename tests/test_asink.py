@@ -2978,7 +2978,7 @@ def test_every_write_and_removal_goes_through_the_symlink_check():
 def opens_of(target):
     """Whatever opens target, or anything below it, while this runs, as a list, complete once it ends. On Windows,
     target is a named pipe on this computer, which sees each open of it, but not of a name below it. Elsewhere,
-    it's a folder, and each function of Python's that opens paths is wrapped."""
+    it's a folder, and calls_into sees it."""
     opened = []
     if os.name == "nt":
         address = PIPE + target.rpartition("\\")[2]
@@ -3012,27 +3012,77 @@ def opens_of(target):
             listener.close()
         assert not thread.is_alive()
         return
+    with calls_into(target) as opened:
+        yield opened
 
-    place, realpath, looking = os.path.realpath(target), os.path.realpath, []
+
+AUDITED = []  # what the audit hook adds each open and listing to, since a hook can't be taken out
+
+
+@sys.addaudithook
+def audited(event, args):
+    if AUDITED and event in ("open", "os.listdir", "os.scandir"):
+        AUDITED[-1](event, args[0])
+
+
+class Entry:
+    """An entry of os.scandir, which says when it's asked about what it leads to."""
+
+    def __init__(self, entry, look):
+        self.entry, self.look = entry, look
+
+    def __getattr__(self, name):
+        method = getattr(self.entry, name)
+        if name not in ("is_dir", "is_file", "stat"):
+            return method
+        return lambda *, follow_symlinks=True: self.look(f"entry.{name}", self.entry.path, not follow_symlinks) or method(follow_symlinks=follow_symlinks)
+
+
+@contextlib.contextmanager
+def calls_into(target):
+    """Each call of Python's that opens a folder, or anything below it, while this runs, as a list, on any system. Python's functions
+    are wrapped, and its audit hook sees an open or a listing by any other way."""
+    opened, looking, realpath = [], [], os.path.realpath
+
+    def real(path):
+        return os.path.normcase(realpath(path)).removeprefix("\\\\?\\")
+
+    place = real(target)
+
+    def look(name, path, of_the_link=False):
+        if not looking and isinstance(path, (str, os.PathLike)):
+            looking.append(path)
+            try:
+                where = real(os.path.dirname(os.path.abspath(path)) if of_the_link else path)
+            finally:
+                looking.pop()
+            if Path(where).is_relative_to(place):
+                opened.append(f"{name}({os.fspath(path)})")
 
     def watched(function, of_the_link):
         def wrapper(path=".", *args, **kwargs):
-            if not looking and isinstance(path, (str, os.PathLike)):
-                looking.append(path)
-                try:
-                    where = Path(realpath(os.path.dirname(os.path.abspath(path)) if of_the_link or not kwargs.get("follow_symlinks", True) else path))
-                finally:
-                    looking.pop()
-                if where.is_relative_to(place):
-                    opened.append(f"{function.__name__}({os.fspath(path)})")
+            look(function.__name__, path, of_the_link or not kwargs.get("follow_symlinks", True))
             return function(path, *args, **kwargs)
         return wrapper
 
+    scandir = os.scandir
+
+    @contextlib.contextmanager
+    def listed(path="."):
+        look("scandir", path)
+        with scandir(path) as inside:
+            yield (Entry(entry, look) for entry in inside)
+
     with pytest.MonkeyPatch.context() as patch:
-        for module, names in ((os, ("stat", "open", "access", "scandir", "listdir", "lstat", "readlink", "unlink", "mkdir")), (io, ("open",)), (builtins, ("open",)), (os.path, ("realpath",))):
+        for module, names in ((os, ("stat", "open", "access", "listdir", "lstat", "readlink", "unlink", "mkdir")), (io, ("open",)), (builtins, ("open",)), (os.path, ("realpath", "exists", "isfile", "isdir", "lexists", "islink", "isjunction"))):
             for name in names:
-                patch.setattr(module, name, watched(getattr(module, name), name in ("lstat", "readlink", "unlink", "mkdir")))
-        yield opened
+                patch.setattr(module, name, watched(getattr(module, name), name in ("lstat", "lexists", "islink", "isjunction", "readlink", "unlink", "mkdir")))
+        patch.setattr(os, "scandir", listed)
+        AUDITED.append(look)
+        try:
+            yield opened
+        finally:
+            AUDITED.pop()
 
 
 PIPE = "\\\\.\\pipe\\"
@@ -3106,6 +3156,16 @@ def link_away(root, place, shape, away):
         shutil.rmtree(root / place)
     (root / place).unlink(missing_ok=True)
     up = "../" * place.count("/")
+    if shape == "through a junction":  # or on macOS and Linux, a link in its place
+        (root / "deep/shared").mkdir(parents=True)
+        plain_link(root / "deep/shared/link", away, folder=True)
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(root / "deep/shared"), str(root / "j"))
+        else:
+            plain_link(root / "j", "deep/shared", folder=True)
+        plain_link(root / place, os.path.join(up, "j", "link").replace("/", os.sep), folder=True)
+        return
     if shape in ("itself", "a folder's link"):
         plain_link(root / place, away, shape == "a folder's link")
         return
@@ -3123,8 +3183,8 @@ def link_away(root, place, shape, away):
     plain_link(root / "one", away)
 
 
-def commands_opening_nothing(root, away, monkeypatch, capsys):
-    """Run every command, and assert that none opens away. What each says is wrong, by its name."""
+def commands_opening_nothing(root, away, monkeypatch, capsys, watch=opens_of):
+    """Run every command, and assert that none opens away, as watch sees it. What each says is wrong, by its name."""
     def error_of(run):
         with pytest.raises(ValueError) as error:
             run(root)
@@ -3142,7 +3202,7 @@ def commands_opening_nothing(root, away, monkeypatch, capsys):
     }
     said = {}
     for name, command in commands.items():
-        with opens_of(away) as opened:
+        with watch(away) as opened:
             said[name] = command()
         assert opened == [], name
     assert said.pop("find_root") == root.resolve()
@@ -3160,13 +3220,25 @@ def test_links_are_checked_before_they_are_opened(tmp_path, monkeypatch, capsys,
         assert found and found.group(1) == place, (command, said)
 
 
+@pytest.mark.parametrize("shape", ["a folder's link", "through a junction"])
 @pytest.mark.parametrize("place", [place for place in LINKED_PLACES if not Path(place).suffix and place != ".gitignore"])
-def test_a_folders_link_is_refused_too(tmp_path, monkeypatch, capsys, away, place):
+@pytest.mark.usefixtures("away")
+def test_a_folders_link_isnt_opened_either(tmp_path, monkeypatch, capsys, place, shape):
+    # To a real folder, which on Windows is given with no drive, as asink refuses too. With the check, and then without it.
+    folder = tmp_path / "outside/away"
+    for name in ("agents.toml", "config.toml", "agents/x.md", "one/x.md"):
+        write(folder / name, "")
     root = limited_project(tmp_path)
-    link_away(root, place, "a folder's link", away)
-    for command, said in commands_opening_nothing(root, away, monkeypatch, capsys).items():
+    link_away(root, place, shape, os.path.splitdrive(folder)[1])
+    for command, said in commands_opening_nothing(root, folder, monkeypatch, capsys, calls_into).items():
         found = re.search(LEADS_AWAY, said)
         assert found and found.group(1) == place, (command, said)
+    monkeypatch.setattr(paths._check_way, "__defaults__", (False,))
+    with calls_into(folder) as opened:
+        for run in (find_root, cli.report, init):
+            with contextlib.suppress(OSError, ValueError):
+                run(root)
+    assert opened
 
 
 @pytest.mark.parametrize("shape", ["itself", "through a link"])
