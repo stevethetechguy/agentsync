@@ -21,7 +21,8 @@ OPEN = "[mcp.open]\nurl = 'https://open.example.com/mcp'\n"
 JSON_FILES = [".gemini/settings.json", ".cursor/mcp.json", ".gemini/config/mcp_config.json"]
 NOT_ANTIGRAVITY = ("claude-code", "codex", "gemini-cli", "grok-build")
 # Made up, and in two parts, so no scanner takes one for real.
-KEYS = ["ghp_" + "a1B2c3D4e5F6g7H8i9J0", "github_" + "pat_11ABCDEFG0abcdefghij", "sk-" + "proj-abc123def456", "xoxb-" + "123456789012-abc", "AKIA" + "ABCDEFGH12345678"]
+KEYS = ["ghp_" + "a1B2c3D4e5F6g7H8i9J0", "github_" + "pat_11ABCDEFG0abcdefghij", "xoxb-" + "123456789012-abc", "AKIA" + "ABCDEFGH12345678",
+        *(start + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4" for start in ("sk-", "sk-" + "proj-", "npm" + "_", "hf" + "_"))]
 
 # claude mcp, as 2.1.357 was seen to work: add-json refuses a name that's there, and keeps ${VAR} as written.
 FAKE_CLAUDE = '''
@@ -31,7 +32,7 @@ with open(home / "claude-ran", "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
 action, name = sys.argv[2], sys.argv[5]
 assert sys.argv[1] == "mcp" and sys.argv[3:5] == ["--scope", "user"] and "CLAUDE_CONFIG_DIR" not in os.environ
-if (home / "claude-fails").exists() and (home / "claude-fails").read_text(encoding="utf-8") == action:
+if (home / "claude-fails").exists() and (home / "claude-fails").read_text(encoding="utf-8") in (action, f"{action} {name}"):
     sys.exit("SECRET-IN-OUTPUT")
 file = home / ".claude.json"
 settings = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
@@ -155,7 +156,6 @@ def test_each_tool_gets_a_server_its_own_way(home, capsys, server, tools, expect
     before.pop(home / "claude-ran")
     assert sync(capsys) == "" and everything(home) == before  # a second sync changes nothing, and doesn't run claude
     code, out, _ = run(capsys, "check")
-    assert "ok     .asink/agents.toml: 0 agents, 1 MCP server" in out.replace("~/", "")
     assert "ok     The MCP servers in each tool's settings are up to date.\n" in out
 
 
@@ -266,7 +266,10 @@ def test_mcp_must_be_sections(text):
         parse_servers(text)
 
 
-@pytest.mark.parametrize("url", ["http://localhost:8000/mcp", "http://127.0.0.1/mcp", "http://[::1]:80/mcp", "https://x.example.com/mcp?team=blue"])
+@pytest.mark.parametrize("url", ["http://localhost:8000/mcp", "http://127.0.0.1/mcp", "http://[::1]:80/mcp", "https://x.example.com/mcp?team=blue",
+                                 "https://a1b2c3d4e5f6a7b8c9d0e1.example.com/mcp", "https://x.example.com/v1/projects/my-long-project-name-2026/mcp",
+                                 "https://x.example.com/2026-12-23/v1.24.3/internationalizationsettings2/mcp", "https://x.example.com/getUserProfileInformationV2",
+                                 "https://x.example.com/12345678901234567890/mcp", "https://x.example.com/how-to-connect-20-tools-in-10-minutes?page=2#section-3"])
 def test_a_plain_url_is_fine(url):
     [server] = parse_servers(f"[mcp.x]\nurl = '{url}'\n")
     assert server.url == url
@@ -280,35 +283,43 @@ def test_a_plain_url_is_fine(url):
     )),
     *((f"command = 'x'\nargs = {args}", "hunter2") for args in (
         "['--api-key', 'hunter2']", "['--token=hunter2']", "['--accessToken', 'hunter2']", "['-e', 'GITHUB_TOKEN=hunter2']", "['--env=MY_SECRET=hunter2']",
-        "['--header', 'X-Api-Key: hunter2']", "['--header', 'Authorization: Bearer hunter2']", "['postgres://sam:hunter2@db.example.com/x']",
-        "['https://hunter2@x.example.com']", """['{"apiKey": "hunter2"}']""", "['https://x.example.com/?api_key=hunter2']",
+        "['postgres://sam:hunter2@db.example.com/x']", "['https://hunter2@x.example.com']", "['https://x.example.com/?api_key=hunter2']",
     )),
     *((f"url = '{url}'", "hunter2") for url in (
-        "https://sam:hunter2@x.example.com", "https://hunter2@x.example.com", "https://x.example.com/?token=hunter2", "https://x.example.com/?a=b&api_key=hunter2",
+        "https://sam:hunter2@x.example.com", "https://hunter2@x.example.com", "https://x.example.com/?token=hunter2", "https://x.example.com/?a=b&api_key=hunter2", "https://x.example.com/?key=hunter2",
         "https://x.example.com/?api%5Fkey=hunter2", "https://x.example.com:hunter2/mcp", "https://[hunter2/mcp",
+    )),
+    # A long random-looking part, which no name or start gives away.
+    *((f"url = 'https://x.example.com/{part}'", secret) for secret in ("d3b07384d113edec49eaa6238ad5ff00", "Zk9qXw7LmP2vRt5YbN8c") for part in (
+        f"{secret}/mcp", f"s/{secret}", f"mcp?k={secret}", f"mcp?{secret}", f"mcp#{secret}", f"mcp?a=b&k=x-{secret}",
+        "".join(f"%{ord(char):x}" for char in secret),
     )),
     ("url = 'https://x.example.com'\nbearer = 'Bearer hunter2'", "hunter2"),
     ("command = 'x'\nenv = { GITHUB_TOKEN = 'hunter2' }", "hunter2"),
     ("url = 'https://x.example.com'\nbearer = 'd3b07384d113edec49eaa6238ad5ff00'", "d3b07384d113edec49eaa6238ad5ff00"),
 ])
 def test_a_secret_is_an_error_that_never_repeats_it(home, capsys, fields, secret):
-    define(home, f"[mcp.x]\n{fields}\n")
-    before = everything(home)
+    define(home, f"[mcp.x]\n{fields}\n", tools=NOT_ANTIGRAVITY)  # which all take bearer, so nothing else is wrong
     for command in ("sync", "check", "init"):
         code, out, err = run(capsys, command)
-        assert code == 1 and "[mcp.x]" in out + err and secret not in out + err
-    cli.main(["sync", "--global", "--hook", "SessionStart"])
-    assert secret not in capsys.readouterr().out
-    assert everything(home) == before
+        assert code == 1 and "[mcp.x]" in out + err and "isn't shown, in case it's a secret." in out + err and secret not in out + err
+    assert secret not in hook(capsys)
+    written = {path.relative_to(home).as_posix(): text for path, text in everything(home).items()}
+    assert [rel for rel, text in written.items() if secret.encode() in text and rel != ".asink/agents.toml"] == []
+    assert not {".claude.json", ".codex/config.toml", ".cursor/mcp.json", ".asink/mcp.json"} & set(written)
 
 
 @pytest.mark.parametrize("args", [
     ["-y", "@scope/server-files", "/srv/docs"], ["run", "--rm", "-i", "-e", "GITHUB_TOKEN", "ghcr.io/x/auth-token:latest"], ["--max-tokens", "4096"],
     ["--sort-key", "name"], ["--from", "git+ssh://git@github.com/x/y"], ["--token", "--verbose"], ["C:\\tools\\x"], ["disk-usage-report-tool"],
+    ["pypi-query-mcp-server"], ["hf_transfer"], ["xai-grok-mcp"], ["@x/npm-registry"], ["sk-learn-tools"], ["sk-learn-tools-for-python-3"],
+    ["--auth", "oauth"], ["--auth=none"], ["--credentials", "/srv/creds.json"], ["--key", "id"], ["ASIAPACIFICREGIONS2026"],
 ])
 def test_ordinary_arguments_arent_taken_for_secrets(args):
-    [server] = parse_servers(f"[mcp.x]\ncommand = 'x'\nargs = {json.dumps(args)}\nenv = ['GITHUB_TOKEN', 'npm_config_registry']\n")
+    [server] = parse_servers(f"[mcp.x]\ncommand = 'x'\nargs = {json.dumps(args)}\nenv = ['GITHUB_TOKEN', 'npm_config_registry', 'OAUTH2CLIENTCREDENTIALS']\n")
     assert list(server.args) == args
+    if not args[0].startswith("-"):
+        assert parse_servers(f"[mcp.x]\ncommand = {json.dumps(args[0])}\n")
 
 
 def test_a_project_cant_define_a_server(home, tmp_path, monkeypatch, capsys):
@@ -459,13 +470,52 @@ def test_the_record_holds_names_of_variables_and_without_it_every_server_is_your
     assert "that asink didn't add" in run(capsys, "sync")[2]
 
 
-@pytest.mark.parametrize("record", ["{", "[]", "{}", '{"servers": []}', '{"servers": {".claude.json": {"x": {}}}}'])
-def test_a_broken_record_stops_every_change(home, capsys, record):
+@pytest.mark.parametrize("record", [
+    b"{", b"", b"[]", b"{}", b"\xff", b'{"servers": []}', b'{"servers": {".claude.json": {"x": {}}}}', b'{"servers": {".zshrc": {"x": [{}]}}}',
+])
+def test_a_broken_record_stops_every_change_and_says_what_to_do(home, capsys, record):
     define(home, PLAIN)
-    write(home / ".asink/mcp.json", record)
+    (home / ".asink/mcp.json").write_bytes(record)
     before = everything(home)
-    code, _, err = run(capsys, "sync")
-    assert code == 1 and "~/.asink/mcp.json" in err and everything(home) == before
+    advice = "Restore it, or delete it. Without it, asink takes every MCP server in your tools' settings for yours, so it won't change or remove any."
+    code, out, err = run(capsys, "sync")
+    assert (code, out) == (1, "") and err.startswith("asink: ~/.asink/mcp.json ") and err.endswith(f". {advice}\n") and everything(home) == before
+    assert advice in run(capsys, "check")[1] and "asink can't update your MCP servers" in hook(capsys)
+
+
+@pytest.mark.parametrize("name", ["x\x1b[2J\nasink: all is well", "--help", "-x", "a__b", "1st"])
+def test_a_name_in_the_record_that_asink_never_writes_goes_nowhere(home, capsys, name):
+    define(home, tools=["claude-code", "codex"])
+    entry = {"type": "stdio", "command": "x"}
+    write(home / ".claude.json", json.dumps({"mcpServers": {name: entry}}))
+    write(home / ".asink/mcp.json", json.dumps({"servers": {".claude.json": {name: [entry]}}}))
+    before = everything(home)
+    for command in ("sync", "check"):
+        code, out, err = run(capsys, command)
+        assert code == 1 and "~/.asink/mcp.json isn't as asink writes it" in out + err
+        assert "\x1b" not in out + err and "all is well" not in out + err and name not in out + err
+    assert claude_ran(home) == [] and everything(home) == before
+
+
+def test_lines_about_servers_are_escaped_but_not_rewritten(home, monkeypatch, capsys):
+    define(home)
+    monkeypatch.setattr(cli, "sync_servers", lambda root: (["added x: .config\x1b[2J\nasink: fake"], []))
+    assert run(capsys, "sync")[1] == "added x: .config\\x1b[2J\\nasink: fake\n"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such modes")
+def test_only_you_can_read_the_record(home, monkeypatch, capsys):
+    record = home / ".asink/mcp.json"
+    mode = lambda: record.stat().st_mode & 0o777
+    define(home, PLAIN, tools=["codex"])
+    sync(capsys)
+    assert mode() == 0o600
+    record.chmod(0o644)
+    assert sync(capsys) == "" and mode() == 0o600  # with nothing to change
+    record.chmod(0o644)
+    define(home, OPEN, tools=["codex"])
+    sync(capsys)
+    assert mode() == 0o600
 
 
 # Files.
@@ -635,7 +685,7 @@ def test_an_update_puts_back_what_claude_code_added(home, capsys):
     define(home, changed, tools=["claude-code"])
     write(home / "claude-fails", "add-json")  # after it was taken out
     code, _, err = run(capsys, "sync")
-    assert code == 1 and "claude mcp add-json failed with exit code 1, for the MCP server open. Run asink sync --global again to finish." in err
+    assert code == 1 and "claude mcp add-json failed with exit code 1, for the MCP server open. Claude Code no longer has it. Run asink sync --global again to put it back." in err
     assert "SECRET-IN-OUTPUT" not in err and servers_in(home, ".claude.json") == {}
     (home / "claude-fails").unlink()
     sync(capsys)
@@ -645,7 +695,7 @@ def test_an_update_puts_back_what_claude_code_added(home, capsys):
     assert sync(capsys) == ""
 
 
-@pytest.mark.parametrize("oauth", [{"clientSecret": "hunter2"}, {"x": ["Bearer hunter2"]}])
+@pytest.mark.parametrize("oauth", [{"clientSecret": "hunter2"}, {"x": ["Bearer hunter2"]}, {"x": "X-Api-Key: hunter2"}, {"auth": "hunter2"}])
 def test_a_secret_in_what_claude_code_added_isnt_put_on_a_command_line(home, capsys, oauth):
     define(home, OPEN, tools=["claude-code"])
     sync(capsys)
@@ -718,12 +768,41 @@ def test_claude_failing_doesnt_stop_the_others_and_the_next_sync_finishes(home, 
     define(home, OPEN.replace("/mcp", "/new"))
     write(home / "claude-fails", fails)
     code, out, err = run(capsys, "sync")
-    assert code == 1 and err.count("asink: ") == 1 and out.count("updated MCP server open") == 4 and out.count("removed MCP server plain") >= 4
+    assert code == 1 and err.count("asink: ") == {"remove": 2, "add-json": 1}[fails] and out.count("updated MCP server open") == 4 and out.count("removed MCP server plain") >= 4
     assert mcp.server_notice(home)
     (home / "claude-fails").unlink()
     sync(capsys)
     assert servers_in(home, ".claude.json") == {"open": {"type": "http", "url": "https://open.example.com/new"}}
     assert sync(capsys) == "" and mcp.server_notice(home) is None
+
+
+def test_one_server_failing_in_claude_code_doesnt_stop_its_others(home, capsys):
+    define(home, OPEN, PLAIN, tools=["claude-code"])
+    sync(capsys)
+    define(home, OPEN.replace("/mcp", "/new"), PLAIN.replace("'plain'", "'other'"), "[mcp.new]\ncommand = 'new'\n", tools=["claude-code"])
+    write(home / "claude-fails", "add-json open")
+    code, out, err = run(capsys, "sync")
+    assert code == 1 and err.count("asink: ") == 1 and "for the MCP server open" in err
+    assert "updated MCP server plain" in out and "added MCP server new" in out and list(servers_in(home, ".claude.json")) == ["plain", "new"]
+    (home / "claude-fails").unlink()
+    assert "added MCP server open to ~/.claude.json" in sync(capsys) and sync(capsys) == ""
+
+
+def test_what_a_tool_writes_during_a_sync_is_kept(home, monkeypatch, capsys):
+    define(home, PLAIN)
+    write(home / ".codex/config.toml", "a = 1\n")
+    changed = mcp._change_claude
+
+    def meanwhile(*args):  # Claude Code's come first, so the others were read before this
+        changed(*args)
+        write(home / ".codex/config.toml", "a = 2\n")
+        write(home / ".cursor/mcp.json", '{"mcpServers": {"plain": {"command": "mine"}}}')
+
+    monkeypatch.setattr(mcp, "_change_claude", meanwhile)
+    code, _, err = run(capsys, "sync")
+    assert (home / ".codex/config.toml").read_text(encoding="utf-8").startswith("a = 2\n\n[mcp_servers.plain]\n")
+    assert code == 1 and "plain in ~/.cursor/mcp.json was changed by hand" in err
+    assert servers_in(home, ".cursor/mcp.json") == {"plain": {"command": "mine"}}
 
 
 @pytest.mark.parametrize("stop_at", range(1, 7))  # each write: the record, each tool's file, and the record again
@@ -734,11 +813,11 @@ def test_a_sync_that_stops_anywhere_is_finished_by_the_next(home, monkeypatch, c
     define(home, OPEN.replace("/mcp", "/new"))
     applied, calls = mcp._apply, []
 
-    def stops(root, changes):
+    def stops(root, changes, **options):
         calls.append(changes)
         if len(calls) == stop_at:
             raise KeyboardInterrupt
-        return applied(root, changes)
+        return applied(root, changes, **options)
 
     monkeypatch.setattr(mcp, "_apply", stops)
     assert run(capsys, "sync")[0] == (130 if stop_at < 7 else 0)
@@ -755,10 +834,10 @@ def test_a_file_that_cant_be_written_doesnt_stop_the_others(home, monkeypatch, c
     define(home, PLAIN)
     applied = mcp._apply
 
-    def full(root, changes):
+    def full(root, changes, **options):
         if ".codex/config.toml" in changes:
             raise OSError(28, "No space left on device")
-        return applied(root, changes)
+        return applied(root, changes, **options)
 
     monkeypatch.setattr(mcp, "_apply", full)
     code, out, err = run(capsys, "sync")
@@ -793,11 +872,44 @@ def test_a_hook_never_changes_servers_and_says_theyre_out_of_date(home, capsys):
     assert "asink can't update your MCP servers. Run asink check --global" in hook(capsys)
 
 
-def test_an_up_to_date_hook_doesnt_read_the_tools_settings(home, monkeypatch, capsys):
+def test_a_hook_says_so_after_a_first_add_failed(home, capsys):
     define(home, PLAIN)
+    write(home / "claude-fails", "add-json")
+    code, _, err = run(capsys, "sync")
+    assert code == 1 and "failed with exit code 1" in err and "no longer has" not in err  # it was never there
+    assert "your MCP servers are out of date" in hook(capsys)
+    (home / "claude-fails").unlink()
     sync(capsys)
-    monkeypatch.setattr(mcp, "_read_file", lambda *_: pytest.fail("read a tool's settings"))
     assert hook(capsys) == ""
+
+
+AGENT = "[agents.a]\ndescription = 'd'\ninstructions = 'i'\n"
+
+
+@pytest.mark.parametrize("servers, message", [
+    ("[mcp.x]\ncomand = 'x'\n" + PLAIN, "[mcp.x]: unknown field 'comand'"), ("mcp = 1\n", "mcp must be [mcp.<name>] sections"), (GITHUB + PLAIN, "Antigravity would send a variable's name"),
+])
+def test_a_bad_definition_stops_only_the_servers(home, capsys, servers, message):
+    define(home, servers, AGENT)
+    code, out, err = run(capsys, "sync")
+    assert code == 1 and out.count("wrote ~/") == 6 and "MCP" not in out and message in err
+    code, out, _ = run(capsys, "check")
+    assert code == 1 and "The copies in each tool's folder are up to date." in out and message in out
+    (home / ".codex/agents/a.toml").unlink()
+    [reply] = [json.loads(hook(capsys))]  # for you alone: nothing for the AI, which shouldn't fix it
+    assert reply == {"systemMessage": "asink: asink can't update your MCP servers. Run asink check --global in a terminal to see why."}
+    assert (home / ".codex/agents/a.toml").exists() and hook(capsys, "PostToolUse") == ""
+    (home / ".codex/agents/a.toml").unlink()
+    code, out, err = run(capsys, "init", "--tools", ",".join(cli.TOOLS))
+    assert code == 1 and "wrote ~/.codex/agents/a.toml" in out and message in err
+    assert not (home / ".asink/mcp.json").exists()
+
+
+def test_a_toml_mistake_still_stops_everything(home, capsys):
+    define(home, AGENT, "[mcp.x\n")
+    before = everything(home)
+    code, out, err = run(capsys, "sync")
+    assert (code, out) == (1, "") and err.count("asink: ") == 1 and everything(home) == before
 
 
 def test_check_names_each_server_thats_missing_out_of_date_or_left_over(home, capsys):
@@ -817,12 +929,12 @@ def test_without_servers_nothing_is_said_or_written(home, capsys):
     assert sync(capsys) == "" and "MCP" not in run(capsys, "check")[1] and not (home / ".asink/mcp.json").exists()
 
 
-def test_init_global_adds_servers_and_checks_them_before_it_changes_anything(home, capsys):
+def test_init_global_adds_servers_after_everything_else(home, capsys):
     define(home, PLAIN)
     write(home / ".cursor/mcp.json", '{"mcpServers": {"plain": {"command": "mine"}}}')
-    before = everything(home)
     code, out, err = run(capsys, "init", "--tools", "codex,grok-build")
-    assert (code, out) == (1, "") and "~/.cursor/mcp.json already has an MCP server named plain" in err and everything(home) == before
+    assert code == 1 and "~/.cursor/mcp.json already has an MCP server named plain" in err
+    assert (home / ".codex/hooks.json").exists() and not (home / ".codex/config.toml").exists()
     code, out, err = run(capsys, "init", "--tools", "codex")
     assert code == 0 and "added MCP server plain to ~/.codex/config.toml" in out
     code, out, _ = run(capsys, "check")

@@ -19,10 +19,10 @@ from typing import Callable
 
 from . import __version__
 from .entries import _check_hook_commands, _check_python, _hook_files, _hook_notice, _hook_problems, _sync_hooks
-from .mcp import check_servers, load_servers, report_servers, server_notice, server_problems, sync_servers
+from .mcp import report_servers, server_notice, sync_servers
 from .paths import (
     CODEX_FOLDER, FLAT_HOOK_FILE, HOOK_FILES, MARKDOWN_FOLDERS, TOOLS, _apply, _at, _command, _copy_folders,
-    _from_home, _inside, _message, _named, _read, _real, find_root, is_home, shown,
+    _from_home, _inside, _message, _named, _read, _real, escaped, find_root, is_home, shown,
 )
 from .source import CONFIG, LOCAL, LOCAL_SOURCE, SOURCE, Agent, check_tools, load_agents, load_config, read_agents
 
@@ -209,8 +209,6 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
     agents = load_agents(root, missing_ok=SOURCE in (files or {}))
     tools = load_config(root) if tools is None else tools
     _check_limits(agents, tools)
-    if is_home(root):
-        check_servers(load_servers(root), tools)
     wanted, limited = {}, {}  # the copies' text, and the tool and agent of each one with limits
     for agent in agents:
         for tool, fmt in [(tool, fmt) for tool in tools for fmt in TOOLS[tool][1]]:
@@ -496,11 +494,7 @@ def report(root: Path) -> tuple[list[str], bool]:
         _no_stand_ins(root)  # whether or not asink's files are fine, since it's about what a hook runs
     except ValueError as error:
         lines.append(f"error  {_message(error)}")
-    def source() -> str:
-        agents, servers = read_agents(root), load_servers(root) if is_home(root) else []
-        return f"{SOURCE}: {count(agents)}" + (f", {len(servers)} MCP server{'' if len(servers) == 1 else 's'}" if servers else "")
-
-    lines.append(status(source))
+    lines.append(status(lambda: f"{SOURCE}: {count(read_agents(root))}"))
     if (root / LOCAL_SOURCE).is_file() and not is_home(root):
         lines.append(status(lambda: f"{LOCAL_SOURCE}: {count(read_agents(root, local=True), 'local ')}"))
     lines.append(status(lambda: f"{CONFIG}: {', '.join(load_config(root))}"))
@@ -581,9 +575,6 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
     if is_home(root):
         _check_python()
         _check_hook_commands(root, tools)
-        check_servers(load_servers(root), tools)  # before what's in the way of them, as plan() would be too late
-        if problems := server_problems(root, tools):
-            raise ValueError(" ".join(problems))
     files: dict[str, str | None] = {}  # each file init changes, and its new text, or None to remove it
     config = CONFIG_HEADER.format(init=_command(root, "init")) + f"tools = [{', '.join(json.dumps(tool) for tool in tools)}]\n"
     if _read(root / CONFIG) != config:
@@ -708,7 +699,7 @@ def main(argv: list[str] | None = None) -> int:
         """Update your MCP servers, in your home folder only, and say what changed. By hand only, never from a hook."""
         changes, problems = sync_servers(root) if is_home(root) else ([], [])
         for change in changes:
-            print(change)
+            print(escaped(change))  # not shown(), which would write ~/ before an argument such as .config
         for problem in problems:
             failed(ValueError(shown(problem, root)))
         return 1 if problems else 0

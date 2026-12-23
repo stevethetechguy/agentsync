@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from .entries import _read_settings, _settings, _settings_text
-from .paths import TOOLS, _apply, _command, _inside, _message, _named, _reason, _short, shown
+from .paths import TOOLS, _apply, _command, _inside, _message, _named, _reason, _short, shown, tighten
 from .source import SERVER, SOURCE, _read_source, check_tools, load_config, parse_sections
 
 # Where each tool in config.toml keeps your MCP servers, in your home folder. Both of Grok Build's forms read .cursor/mcp.json.
@@ -38,7 +38,8 @@ CLAUDE_RESERVED = ("workspace", "claude-in-chrome", "computer-use")
 CLAUDE_TIMEOUT = 60  # seconds for each claude mcp command
 
 # What asink wrote in each file, by server. During a sync it holds the old and the new, so one that stops halfway can be
-# run again. A server that isn't in it is yours. It names variables, as the settings do, and holds no secrets.
+# run again. A server that isn't in it is yours. It names variables, as the settings do, but a secret in a url or args that
+# asink didn't recognise would be in it too, so only you can read it.
 RECORD = ".asink/mcp.json"
 
 SERVER_FIELDS = ("command", "args", "env", "url", "bearer", "headers", "tools")
@@ -47,20 +48,19 @@ HEADER_NAME = re.compile(r"[A-Za-z0-9._-]+")
 NOT_SHOWN = "What's there isn't shown, in case it's a secret."
 # How keys that services give out start. No list can be complete.
 KEY = re.compile(
-    r"(?<![A-Za-z0-9])(?:"
-    r"(?:gh[opusr]|npm|hf|gsk|tvly|figd|ntn|glsa|dop_v1|shp(?:at|ca|pa|ss)|lin_api|[srp]k_(?:live|test)|whsec)[_-][A-Za-z0-9]{8}"
-    r"|github_pat_\w{8}|(?:sk|glpat|xai|pypi|xapp|xox[a-z])-[\w-]{8}|(?:AKIA|ASIA)[A-Z0-9]{12}|AIza[\w-]{8}|ya29\.|SG\.[\w-]{8}|eyJ[\w-]{8}"
-    r")|-----BEGIN"
+    r"(?<![A-Za-z0-9])(?:gh[opusr]_[A-Za-z0-9]{8}|github_pat_\w{8}|glpat-[\w-]{8}|xox[a-z]-[\w-]{8}|shp(?:at|ca|pa|ss)_[A-Za-z0-9]{8}"
+    r"|(?:AKIA|ASIA)(?=[A-Z]*\d)[A-Z0-9]{16}(?![A-Za-z0-9])|AIza[\w-]{8}|ya29\.[\w-]{8}|SG\.[\w-]{16,}\.[\w-]{16}|eyJ[\w-]{8})|-----BEGIN"
 )
-# A long run of letters and digits, as a key with no known start is, and a variable's name hardly ever.
-RANDOM = re.compile(r"(?=[A-Za-z]*\d)[A-Za-z0-9]{20}")
+# Starts that are also how ordinary names begin, as in sk-learn and npm_config_registry, so what follows must look random too.
+KEY_OR_WORD = re.compile(r"(?<![A-Za-z0-9])(?:sk|npm|hf|gsk|pypi|xai|xapp|tvly|figd|ntn|glsa|dop_v1|lin_api|whsec|[srp]k_(?:live|test))[_-]([\w-]+)")
 # The end of a name whose value is a secret, once only its letters are left: api_key, X-Api-Key and apiKey are all apikey.
 SECRET_NAME = re.compile(
-    r"(?:token|secret|password|passwd|passphrase|pwd|credentials?|signature|jwt|bearer|authorization"
-    r"|(?:api|access|secret|private|auth|client|subscription|account)key)$|^(?:key|auth|sig|pass|pat)$"
+    r"(?:token|secret|password|passwd|passphrase|pwd|signature|jwt|bearer|authorization"
+    r"|(?:api|access|secret|private|auth|client|subscription|account)key)$|^(?:sig|pass|pat)$"
 )
-# A name with a value after it: NAME=value, as in a query, or at the start, or in quotes, Name: value, as a header is.
-ASSIGNED = re.compile(r"""([\w.-]+)["']?(?=\s*=\s*["']?[^\s"'=])|(?:^|["'])([\w.-]+)["']?(?=\s*:\s*["']?[^\s"'/])""")
+# Names whose value is a secret in an address or a setting, but often a plain word or a path as an argument: --auth oauth.
+SECRET_OR_WORD = re.compile(r"credentials?$|^(?:key|auth)$")
+ASSIGNED = re.compile(r"""([\w.-]+)(?=\s*=\s*["']?[^\s"'=])""")  # NAME=value, as in a query
 
 
 # Reading [mcp.<name>].
@@ -79,7 +79,7 @@ class Server:
 
 
 def load_servers(root: Path) -> list[Server]:
-    """The servers in ~/.asink/agents.toml. None if there's no file, which load_agents reports."""
+    """The servers in ~/.asink/agents.toml, or an empty list if there's no file, which load_agents reports."""
     text = _read_source(root, SOURCE)
     return [] if text is None else parse_servers(text)
 
@@ -92,7 +92,7 @@ def parse_servers(text: str) -> list[Server]:
     servers = []
     for name, fields in sections.items():
         where = f"{SOURCE}: [mcp.{_named(_short(name))}]"
-        if not SERVER.fullmatch(name) or not name[0].isalpha():
+        if not _is_name(name):
             raise ValueError(f"{where}: a server's name is letters, digits, hyphens and single underscores between them, and starts with a letter")
         if not isinstance(fields, dict):
             raise ValueError(f"{where}: must be a section, with fields on the lines below it")
@@ -119,6 +119,11 @@ def parse_servers(text: str) -> list[Server]:
     return servers
 
 
+def _is_name(name: str) -> bool:
+    """Whether every tool, but for Gemini CLI with _, takes this as a server's name."""
+    return bool(SERVER.fullmatch(name)) and name[0].isalpha()
+
+
 def _check_command(command: object, args: object, where: str) -> None:
     if not isinstance(command, str) or not command.strip() or not command.isprintable():
         raise ValueError(f"{where}: command must be a program's name or path, on one line")
@@ -128,9 +133,9 @@ def _check_command(command: object, args: object, where: str) -> None:
         if any("$" in value for value in values):
             raise ValueError(f"{where}: {key} has a $, which the tools read differently. List a variable the program needs in env, by name.")
         after_flag = any(  # --api-key, then the key
-            re.fullmatch(r"--?[\w.-]+", flag) and _secret_name(flag) and value and not value.startswith("-") for flag, value in zip(values, values[1:])
+            re.fullmatch(r"--?[\w.-]+", flag) and _secret_name(flag, argument=True) and value and not value.startswith("-") for flag, value in zip(values, values[1:])
         )
-        if after_flag or any(map(_has_secret, values)):
+        if after_flag or any(_has_secret(value, argument=True) for value in values):
             raise ValueError(f"{where}: {key} has what looks like a secret. Keep it in a variable the program reads, and list that variable's name in env. {NOT_SHOWN}")
 
 
@@ -144,7 +149,8 @@ def _check_url(url: object, where: str) -> None:
         host, _ = parts.hostname, parts.port  # an error for a port that isn't a number
     except ValueError:  # whose text can repeat part of the address
         raise ValueError(f"{where}: url isn't an address asink can read. {NOT_SHOWN}") from None
-    if "@" in parts.netloc or _has_secret(url):
+    rest = url.partition("://")[2].removeprefix(parts.netloc)  # the path, query and fragment, where a key is often the address itself
+    if "@" in parts.netloc or _has_secret(url) or _random(rest) or _random(unquote(rest)):
         raise ValueError(f"{where}: url has what looks like a secret. Keep it in a variable, and name that variable in bearer or headers. {NOT_SHOWN}")
     local = host == "localhost" or host == "::1" or re.fullmatch(r"127(?:\.\d{1,3}){3}", host or "")
     if not host or not (parts.scheme == "https" or parts.scheme == "http" and local):
@@ -158,31 +164,41 @@ def _check_variables(fields: dict, where: str) -> None:
     if not isinstance(headers, dict):
         raise ValueError(f'{where}: headers must be a table of headers and variables\' names, such as {{ X-Api-Key = "SEARCH_KEY" }}. {NOT_SHOWN}')
     for key, names in (("env", env), ("bearer", [fields["bearer"]] if "bearer" in fields else []), ("headers", headers.values())):
-        if not all(isinstance(name, str) and VARIABLE.fullmatch(name) and not KEY.search(name) and not RANDOM.search(name) for name in names):
+        if not all(isinstance(name, str) and VARIABLE.fullmatch(name) and not _has_key(name) and not _random(name) for name in names):
             raise ValueError(
                 f"{where}: {key} takes the names of variables, such as GITHUB_TOKEN, never their values. "
                 f"A name is letters, digits and underscores, and can't look like a key. {NOT_SHOWN}"
             )
-    if not all(HEADER_NAME.fullmatch(name) and not KEY.search(name) for name in headers):
+    if not all(HEADER_NAME.fullmatch(name) and not _has_key(name) for name in headers):
         raise ValueError(f"{where}: headers has a header name asink can't use. Names are letters, digits, hyphens, dots and underscores. {NOT_SHOWN}")
     folded = [name.lower() for name in headers] + ["authorization"] * ("bearer" in fields)  # which bearer sends
     if len(set(folded)) < len(folded):
         raise ValueError(f"{where}: sends one header twice. A header's name is the same in any case, and bearer sends Authorization.")
 
 
-def _secret_name(name: str) -> bool:
-    return bool(SECRET_NAME.search(re.sub(r"[^a-z]", "", name.lower())))
+def _secret_name(name: str, argument: bool = False) -> bool:
+    letters = re.sub(r"[^a-z]", "", name.lower())
+    return bool(SECRET_NAME.search(letters) or not argument and SECRET_OR_WORD.search(letters))
 
 
-def _has_secret(value: str) -> bool:
+def _random(text: str, least: int = 20) -> bool:
+    """Whether text has a long run of letters and digits that switches between capitals, small letters and digits as often as
+    a random key does: every 2 or 3 characters. In words, such as OAUTH2CLIENTCREDENTIALS, a run of one kind is longer."""
+    runs = re.findall(rf"[A-Za-z0-9]{{{least},}}", text)
+    return any(re.search(r"\d", run) and len(run) < 4 * len(re.findall(r"[A-Z]?[a-z]+|[A-Z]+|\d+", run)) for run in runs)
+
+
+def _has_key(text: str) -> bool:
+    return bool(KEY.search(text)) or any(_random(rest, 16) for rest in KEY_OR_WORD.findall(text))
+
+
+def _has_secret(value: str, argument: bool = False) -> bool:
     """Whether text holds what looks like a secret: a known kind of key, a password in an address, or a value given
     to a name such as token or api_key. Escapes such as %5F are read too."""
     for text in {value, unquote(value)}:
-        if KEY.search(text) or re.search(r"\bbearer\s+\S", text, re.IGNORECASE):
+        if _has_key(text) or any(_secret_name(name, argument) for name in ASSIGNED.findall(text)):
             return True
         if re.search(r"://[^/\s?#@]*:[^/\s?#]*@|https?://[^/\s?#]*@", text, re.IGNORECASE):  # ssh://git@host has no secret
-            return True
-        if any(_secret_name(query or header) for query, header in ASSIGNED.findall(text)):
             return True
     return False
 
@@ -285,7 +301,10 @@ def _secret_in(value: object, name: str = "") -> bool:
         return any(_secret_in(item, key) for key, item in value.items())
     if isinstance(value, list):
         return any(_secret_in(item, name) for item in value)
-    return isinstance(value, str) and bool(value) and (_secret_name(name) or _has_secret(value))
+    if not isinstance(value, str) or not value:
+        return False
+    header = re.match(r"([\w-]+)\s*:\s*\S", value)  # Name: value
+    return _secret_name(name) or _has_secret(value) or bool(re.search(r"\bbearer\s+\S", value, re.IGNORECASE)) or bool(header and _secret_name(header[1]))
 
 
 def _fields(tool: str) -> tuple[str, ...]:
@@ -338,6 +357,7 @@ def _plan_file(root: Path, tool: str, wanted: dict[str, dict], recorded: dict[st
 def _plan(root: Path, servers: list[Server], tools: list[str], record: dict[str, dict[str, list[dict]]]) -> tuple[dict[str, FilePlan], list[str]]:
     """What to change in every tool's file, and everything in the way. Nothing is changed if there's a problem."""
     wanted, plans, problems, places = _wanted(servers, tools), {}, [], {}
+    check_servers(servers, tools)
     for tool, rel in SERVER_FILES.items():
         if not wanted.get(rel) and not record.get(rel):
             continue
@@ -435,7 +455,7 @@ def _without_empty(settings: dict) -> dict:
 
 def _codex_server(raw: str, name: str, entry: dict | None, there: bool) -> str:
     """raw with one server's table added at the end, updated where it is, or removed, its sub-tables too. An update changes only
-    asink's fields. Comments always stay."""
+    asink's fields. Comments stay, except one at the end of a line asink wrote."""
     newline = "\r\n" if "\r\n" in raw else "\n"
     lines = [f"{key} = {_toml_value(value)}{newline}" for key, value in (entry or {}).items() if key in CODEX_FIELDS]
     if not there:
@@ -534,7 +554,14 @@ def _change_claude(root: Path, name: str, entry: dict | None, plan: FilePlan, li
             again = "If you add it back, you may need to sign in again." if entry is None else "You may need to sign in again, with /mcp."
             lines.append(f"note: Claude Code drops its sign-in to {name} with the old entry. {again}")
     if entry is not None:
-        _run_claude(root, "add-json", name, json.dumps(entry))
+        try:
+            _run_claude(root, "add-json", name, json.dumps(entry))
+        except (OSError, ValueError) as error:
+            if name in plan.added or name in _servers_in(_read_file(root, "claude-code"), "claude-code"):
+                raise
+            again = f"Run {_command(root, 'sync')} again"
+            why = _message(error).removesuffix(f" {again} to finish.").removesuffix(".")
+            raise ValueError(f"{why}. Claude Code no longer has it. {again} to put it back.") from None
     there = _servers_in(_read_file(root, "claude-code"), "claude-code").get(name)
     done = there is None if entry is None else _same("claude-code", there, entry)
     if not done:
@@ -551,12 +578,19 @@ def _read_record(root: Path) -> dict[str, dict[str, list[dict]]]:
     path = root / RECORD
     if not path.exists():
         return {}
-    record = _settings(_read_settings(path, RECORD), RECORD).get("servers")
+    advice = "Restore it, or delete it. Without it, asink takes every MCP server in your tools' settings for yours, so it won't change or remove any."
+    try:
+        record = _settings(_read_settings(path, RECORD), RECORD).get("servers")
+    except ValueError as error:
+        raise ValueError(f"{str(error).removesuffix('.')}. {advice}") from None
+    # Only files and names asink writes, since each name is printed, and passed to claude, where --help would be an option.
     if not isinstance(record, dict) or not all(
-        isinstance(servers, dict) and all(isinstance(entries, list) and all(isinstance(entry, dict) for entry in entries) for entries in servers.values())
-        for servers in record.values()
+        rel in SERVER_FILES.values() and isinstance(servers, dict) and all(
+            _is_name(name) and isinstance(entries, list) and all(isinstance(entry, dict) for entry in entries) for name, entries in servers.items()
+        )
+        for rel, servers in record.items()
     ):
-        raise ValueError(f"{RECORD} isn't as asink writes it. Restore it, or delete it, and asink takes every MCP server in your tools' settings for yours.")
+        raise ValueError(f"{RECORD} isn't as asink writes it. {advice}")
     return record
 
 
@@ -564,14 +598,10 @@ def _write_record(root: Path, before: dict, record: dict) -> dict:
     """Save the record if it changed, or remove it if it's empty. Returns what it now holds."""
     record = {rel: servers for rel, servers in record.items() if servers}
     if record != before:
-        _apply(root, {RECORD: _settings_text({"servers": record}, "") if record else None})
+        _apply(root, {RECORD: _settings_text({"servers": record}, "") if record else None}, private=True)
+    elif record:
+        tighten(root, RECORD)
     return record
-
-
-def server_problems(root: Path, tools: list[str]) -> list[str]:
-    """What would stop sync_servers, for init to say before it changes any file."""
-    servers, record = load_servers(root), _read_record(root)
-    return _plan(root, servers, tools, record)[1]
 
 
 def sync_servers(root: Path) -> tuple[list[str], list[str]]:
@@ -609,12 +639,19 @@ def sync_servers(root: Path) -> tuple[list[str], list[str]]:
                     raise ValueError(" ".join(planned.problems))
                 if planned.text is not None:
                     _apply(root, {rel: planned.text})
+                failed = len(problems)
                 for name, entry in planned.entries.items():
                     if tool == "claude-code":
-                        _change_claude(root, name, entry, planned, notes)
+                        try:
+                            _change_claude(root, name, entry, planned, notes)
+                        except (OSError, ValueError) as error:  # which doesn't stop the other servers
+                            problems.append(_message(error))
+                            continue
                         notes.append("note: a Claude Code session that's open keeps its old MCP servers until you restart it.")
                     lines.append(_said(root, rel, name, entry, name in planned.added))
                 notes += _env_notes([server for server in servers if tool == "antigravity" and planned.entries.get(server.name)], ["antigravity"])
+                if len(problems) > failed:
+                    continue  # the record keeps the old and the new, for the next sync
             done[rel] = planned.record
         except (OSError, ValueError) as error:
             problems.append(_message(error))
@@ -677,10 +714,7 @@ def server_notice(root: Path) -> str | None:
         servers, record = load_servers(root), _read_record(root)
         if not servers and not record:
             return None
-        tools = load_config(root)
-        if record == {rel: {name: [entry] for name, entry in entries.items()} for rel, entries in _wanted(servers, tools).items()}:
-            return None  # without reading the tools' files, since Claude Code's can be large
-        plans, problems = _plan(root, servers, tools, record)
+        plans, problems = _plan(root, servers, load_config(root), record)
     except (OSError, ValueError):
         problems = [""]
     if problems:
