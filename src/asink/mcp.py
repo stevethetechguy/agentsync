@@ -606,7 +606,7 @@ def _write_record(root: Path, before: dict, record: dict) -> dict:
     """Save the record if it changed, or remove it if it's empty. Returns what it now holds."""
     record = {rel: servers for rel, servers in record.items() if servers}
     if record != before:
-        _apply(root, {RECORD: _settings_text({"servers": record}, "") if record else None}, private=True)
+        _apply(root, {RECORD: _settings_text({"servers": record}, "") if record else None}, {RECORD: 0o600})
     elif record:
         tighten(root, RECORD)
     return record

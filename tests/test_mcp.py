@@ -900,11 +900,11 @@ def test_a_sync_that_stops_anywhere_is_finished_by_the_next(home, monkeypatch, c
     define(home, OPEN.replace("/mcp", "/new"))
     applied, calls = mcp._apply, []
 
-    def stops(root, changes, **options):
+    def stops(root, changes, *modes):
         calls.append(changes)
         if len(calls) == stop_at:
             raise KeyboardInterrupt
-        return applied(root, changes, **options)
+        return applied(root, changes, *modes)
 
     monkeypatch.setattr(mcp, "_apply", stops)
     assert run(capsys, "sync")[0] == (130 if stop_at < 7 else 0)
@@ -921,10 +921,10 @@ def test_a_file_that_cant_be_written_doesnt_stop_the_others(home, monkeypatch, c
     define(home, PLAIN)
     applied = mcp._apply
 
-    def full(root, changes, **options):
+    def full(root, changes, *modes):
         if ".codex/config.toml" in changes:
             raise OSError(28, "No space left on device")
-        return applied(root, changes, **options)
+        return applied(root, changes, *modes)
 
     monkeypatch.setattr(mcp, "_apply", full)
     code, out, err = run(capsys, "sync")
@@ -1026,3 +1026,19 @@ def test_init_global_adds_servers_after_everything_else(home, capsys):
     assert code == 0 and "added MCP server plain to ~/.codex/config.toml" in out
     code, out, _ = run(capsys, "check")
     assert code == 0, out
+
+
+def test_a_bad_server_never_stops_the_copies_of_agents_and_skills(home, capsys):
+    # As in a hook, which updates only the copies. By hand, the error comes after them.
+    skill = "---\nname: review\ndescription: Reviews.\n---\n"
+    write(home / ".agents/skills/review/SKILL.md", skill)
+    define(home, "[agents.x]\ndescription = 'd'\ninstructions = 'i'\n[skills]\ncopy = true\n[mcp.bad]\nnope = 1\n", tools=("claude-code",))
+    assert run(capsys, "sync", "--hook", "PostToolUse")[0] == 0
+    copies = [home / ".claude/agents/x.md", home / ".claude/skills/review/SKILL.md"]
+    assert all(copy.exists() for copy in copies)
+    for copy in copies:
+        copy.unlink()
+    code, out, err = run(capsys, "sync")
+    assert code == 1 and "unknown field 'nope'" in err and all(copy.exists() for copy in copies)
+    code, out, _ = run(capsys, "check")
+    assert code == 1 and "ok     ~/.agents/skills: 1 skill" in out and "ok     The copies in each tool's folder are up to date." in out and "unknown field 'nope'" in out

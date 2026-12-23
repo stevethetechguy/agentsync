@@ -8,7 +8,9 @@ import json
 import os
 import re
 import shutil
+import stat
 import time
+from collections.abc import Collection
 from pathlib import Path
 
 MARKDOWN_FOLDERS = {
@@ -19,6 +21,7 @@ MARKDOWN_FOLDERS = {
     "antigravity": ".agents/agents",
 }
 CODEX_FOLDER = ".codex/agents"
+SKILL_COPIES = ".claude/skills"  # each a folder, where the other tools read .agents/skills/ itself
 # Each tool, as named in config.toml: its name on screen, the formats it reads agents in
 # (a key of MARKDOWN_FOLDERS, or "codex"), and the settings files that hold its hooks. Grok Build
 # comes as a Terminal UI, which reads .grok/, and an Agents Window, the former Cursor, which reads .cursor/.
@@ -113,20 +116,21 @@ def _copy_folders(root: Path) -> tuple[str, ...]:
     return (*(_at(root, folder) for folder in MARKDOWN_FOLDERS.values()), CODEX_FOLDER)
 
 
-def _apply(root: Path, changes: dict[str, str | None], private: bool = False) -> list[str]:
+def _apply(root: Path, changes: dict[str, str | None], modes: dict[str, int] | None = None, later: Collection[str] = ()) -> list[str]:
     """Make the changes plan() checked, and say what they were. Old files go first, so removing
     Reviewer.md can't take the reviewer.md written in its place. A copy is written whole, and a
-    file of yours, such as .gitignore, updated. With private, only you can read what's written."""
-    copies = _copy_folders(root)
+    file of yours, such as .gitignore, updated. modes has the mode of each file that must
+    have one, such as a skill's own or 0o600 for one only you may read, and later those the caller makes itself, once these are done."""
+    copies, modes = _copy_folders(root), modes or {}
     said = [
-        f"{'removed' if text is None else 'updated' if rel.rpartition('/')[0] not in copies and (root / rel).exists() else 'wrote'} {_named(rel)}"
+        f"{'removed' if text is None else 'updated' if rel.rpartition('/')[0] not in copies and not rel.startswith(f'{SKILL_COPIES}/') and (root / rel).exists() else 'wrote'} {_named(rel)}"
         for rel, text in changes.items()
     ]
-    for rel in [rel for rel, text in changes.items() if text is None]:
+    for rel in [rel for rel, text in changes.items() if text is None and rel not in later]:
         _remove(root, rel)
     for rel, text in changes.items():
-        if text is not None:
-            _write(root, rel, text, private)
+        if text is not None and rel not in later:
+            _write(root, rel, text, modes.get(rel))
     return said
 
 
@@ -171,6 +175,21 @@ def _read(path: Path) -> str | None:
         return None
 
 
+def _contents(path: Path, most: int) -> tuple[bytes, int]:
+    """What's in a file, up to one byte more than most, and its mode. It's opened once, never through a symlink in its place,
+    and only what was there just before counts, so another file can't be swapped in between a check and the read."""
+    flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)  # which Windows lacks. Without the second, a pipe would wait.
+    for _ in range(3):  # an editor may have just replaced it
+        seen = os.lstat(path)
+        if not stat.S_ISREG(seen.st_mode):
+            break
+        with open(path, "rb", opener=lambda name, given: os.open(name, given | flags)) as file:
+            opened = os.fstat(file.fileno())
+            if os.path.samestat(seen, opened):
+                return file.read(most + 1), opened.st_mode
+    raise OSError(errno.EBUSY, "This changed while asink read it", str(path))
+
+
 def _real(path: Path) -> Path:
     """path with every symlink in it followed, or an error where one can't be, as for a loop, or a
     chain of them too long for the system to look up, where Python's lenient realpath would guess.
@@ -189,6 +208,11 @@ def _real(path: Path) -> Path:
         return Path(os.path.realpath(path, strict=os.path.ALLOW_MISSING))  # from Python 3.12.11 and 3.13.4
     except RecursionError:  # Python 3.12's follows each link one call deeper, so 1,100 in a chain run out of stack
         raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path)) from None
+
+
+def _is_link(path: Path | os.DirEntry[str]) -> bool:
+    """Whether path is a symlink, or on Windows, a junction, without following it."""
+    return path.is_symlink() or path.is_junction()
 
 
 def _link_target(path: Path) -> str | None:
@@ -223,19 +247,22 @@ def _inside(root: Path, rel: str) -> Path:
     return place
 
 
-def _write(root: Path, rel: str, text: str, private: bool = False) -> None:
+def _write(root: Path, rel: str, text: str, mode: int | None = None) -> None:
     """Write a new file beside the old one, then move it into place, so asink running in another
-    hook never reads half a file. A symlink is followed, and stays one, as dotfiles need."""
+    hook never reads half a file. A symlink is followed, and stays one, as dotfiles need.
+    The file gets the mode given, or else keeps its own."""
     place = _inside(root, rel)
     place.parent.mkdir(parents=True, exist_ok=True)
     new = place.with_name(f".{place.name}.{os.urandom(4).hex()}.tmp")  # starts with a dot, so plan() skips it
-    mode = 0o600 if private else place.stat().st_mode & 0o777 if place.exists() else 0o666  # yours, so a file you keep private stays so
+    given, mode = mode, mode if mode is not None else place.stat().st_mode & 0o777 if place.exists() else 0o666  # yours, so a file you keep private stays so
     try:
         # "x" never opens a symlink left there. surrogateescape writes back bytes that weren't UTF-8.
         made = lambda path, flags: os.open(path, flags, mode)  # private from the start, before it holds any text
         with open(new, "x", encoding="utf-8", errors="surrogateescape", newline="\n", opener=made) as file:
             file.write(text)
-        if place.exists() and not private:
+        if given is not None:
+            os.chmod(new, given)
+        elif place.exists():
             shutil.copymode(place, new)  # exactly, as your umask may have left out some of it
         for wait in (0.05, 0.1, 0.2, 0.4):  # Windows can't replace a file another hook has open, so wait a moment
             try:
@@ -256,6 +283,13 @@ def tighten(root: Path, rel: str) -> None:
 
 def _remove(root: Path, rel: str) -> None:
     """Remove a file from the folder it's really in, and if it's a symlink, the link itself, not
-    the file it leads to, which would leave a link to nothing in the way of a new copy."""
+    the file it leads to, which would leave a link to nothing in the way of a new copy. A skill's copy is
+    a folder, so its folders go too, once they're empty."""
     folder, _, name = rel.rpartition("/")
     (_inside(root, folder) / name).unlink(missing_ok=True)  # missing_ok: a hook running at the same time may have removed it
+    while folder.startswith(f"{SKILL_COPIES}/"):
+        try:
+            _inside(root, folder).rmdir()
+        except OSError:  # not empty, or a hook running at the same time has removed it
+            break
+        folder = folder.rpartition("/")[0]
