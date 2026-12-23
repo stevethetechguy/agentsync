@@ -365,18 +365,20 @@ def _plan_own(root: Path, tool: str, wanted: dict[str, str]) -> FilePlan:
 def _held_back(root: Path, tool: str, wanted: dict[str, str], record: dict[str, dict[str, list[str]]]) -> tuple[dict[str, str], list[str]]:
     """wanted without anything looser than the rules asink has in the tool's file now, and what that leaves out."""
     before: dict[str, str] = {}
+    yours: set[str] = set()  # each allow that's in the file already, whoever wrote it, so there's nothing to add
     if tool in SETTINGS:
         lists = _read_json(root, SETTINGS[tool])[1].get("permissions", {})
         for kind in reversed(KINDS):  # so the strictest counts
             ours = [rule for rule in record.get(SETTINGS[tool], {}).get(kind, []) if rule in lists.get(kind, [])]
             commands = dict.fromkeys(_command_in(tool, kind, rule) for rule in ours)
             before |= {command: kind for command in commands if kind != "allow" or set(settings_rules(tool, kind, command)) <= {*ours}}
+        yours = {command for command, kind in wanted.items() if kind == "allow" and all(rule in lists.get(kind, []) for rule in settings_rules(tool, kind, command))}
     elif (text := _read(root / OWN_FILES[tool]) or "").startswith(HEADER):
         before = _own_rules(tool, text)
     kept, held = {}, []
     for command in dict.fromkeys([*wanted, *before]):
         old, new = before.get(command), wanted.get(command)
-        if STRICTNESS[new] < STRICTNESS[old]:
+        if STRICTNESS[new] < STRICTNESS[old] and not (old is None and command in yours):
             held.append(f"didn't add allow {command}" if old is None else f"left {old} {command} as it was")
             new = old
         if new:

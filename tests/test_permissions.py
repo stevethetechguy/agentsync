@@ -436,6 +436,16 @@ def test_without_a_terminal_the_stricter_changes_are_still_made(home, monkeypatc
     assert lists(home, CLAUDE)["allow"] == commands("claude-code", "allow", "bad idea") and lists(home, CLAUDE)["ask"] == commands("claude-code", "ask", "npm publish")
 
 
+def test_without_a_terminal_an_allow_you_already_have_isnt_held_back(home, capsys, no_terminal):
+    yours = {"permissions": {"allow": commands("claude-code", "allow", "x")}}
+    write(home / CLAUDE, json.dumps(yours))
+    define(home, section(allow=["x"]), tools=["claude-code"])
+    no_terminal()
+    assert sync(capsys) == "" and lists(home, CLAUDE) == yours["permissions"] and record(home) == {} and hook(capsys) == "" and fine(capsys)
+    define(home, section(allow=["x", "y"]), tools=["claude-code"])
+    assert "so it didn't add allow y. " in run(capsys, "sync")[2] and lists(home, CLAUDE) == yours["permissions"]
+
+
 def test_without_a_terminal_dropping_a_tool_or_an_allow_deleted_by_hand_changes_nothing(home, capsys, no_terminal):
     define(home, EVERYDAY)
     sync(capsys)
