@@ -1628,7 +1628,7 @@ def forge(app, other, back=None):
     """Make app's .git a file that names a worktree of other, which has one unless back is None, that names back."""
     (app / ".git").rmdir()
     write(app / ".git", f"gitdir: {other / '.git/worktrees/tree'}\n")
-    if back:
+    if back is not None:
         write(other / ".git/worktrees/tree/gitdir", f"{back}\n")
 
 
@@ -1643,6 +1643,16 @@ def test_a_forged_git_file_cant_borrow_another_folders_settings_or_trust(app, ho
     write(other / LOCAL, ON)
     write(app / SHARED, OFF)
     assert entries.switched_off() == in_claude(f"this project's {SHARED}")  # and its hooks being on hide nothing
+
+
+def test_a_main_checkout_inside_the_project_is_forged(app, home):
+    """Claude Code keeps hooks off there, so one with hooks on must not hide the note."""
+    forge(app, app / "decoy", app / ".git")
+    write(app / "decoy" / LOCAL, ON)
+    write(app / SHARED, OFF)
+    write(app / CONFIG, TOML_OFF)
+    trust(home, app / "decoy")
+    assert entries.switched_off() == in_claude(f"this project's {SHARED}")
 
 
 @not_on_windows
@@ -1676,6 +1686,16 @@ def test_a_worktree_git_made_is_known(app, home, tmp_path, monkeypatch, relative
     trust(home, app)
     monkeypatch.chdir(tree)
     assert entries.switched_off() == in_claude(paths._named((app / LOCAL).as_posix())) + in_codex(f"this project's {CONFIG}")
+
+
+def test_a_git_file_that_names_another_kind_of_folder_borrows_no_trust(app, home):
+    """Two folders above what it names is the project's own parent, which you may trust, though its settings aren't this project's."""
+    (app / ".git").rmdir()
+    write(app / ".git", "gitdir: e/f\n")
+    write(app / "e/f/gitdir", f"{app / '.git'}\n")
+    write(app / CONFIG, TOML_OFF)
+    trust(home, app.parent)
+    assert entries.switched_off() == []
 
 
 def test_a_git_file_that_is_no_worktrees_leaves_the_project_as_it_is(app, tmp_path):

@@ -781,7 +781,8 @@ def _main_checkout(top: Path, windows: bool = os.name == "nt") -> Path:
         back = os.path.normpath(place / _limited(place / "gitdir").strip())  # either may be a relative path
     except (OSError, ValueError):
         return top
-    return place.parents[2] if back == str(path) else top
+    main = place.parents[2]
+    return main if back == str(path) and not main.is_relative_to(top) else top  # a project can hold both halves of a forged one
 
 
 def _setting_text(root: Path, folder: Path, rel: str) -> str | None:
