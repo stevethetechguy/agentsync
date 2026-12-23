@@ -169,11 +169,14 @@ def _check_loads(where: str, text: str, files: Files) -> None:
                 f"{where}: line {version.count(chr(10), 0, found.start()) + 1} has ! before a command in backquotes, or after ```, which makes Claude Code "
                 "run it as it loads the skill. Ask for the command in words instead."
             )
-    plain = text.replace("@${CLAUDE_SKILL_DIR}/", "@")
+    plain, seen = text.replace("@${CLAUDE_SKILL_DIR}/", "@"), set()  # each @path is looked at once, though most are in every version
     for version in _filled_in(where, plain) if "@" in text else ():
         for found in MENTION.finditer(version):
-            path = found[1] if found[1] is not None else found[2]
-            if _outside(path, version[found.start() - 1:found.start()], inside):
+            path, before = found[1] if found[1] is not None else found[2], version[found.start() - 1:found.start()]
+            if (path, before) in seen:
+                continue
+            seen.add((path, before))
+            if _outside(path, before, inside):
                 raise ValueError(
                     f"{where}: line {version.count(chr(10), 0, found.start()) + 1} has {_named('@' + path, chr(34))}, which can make Claude Code read a file from outside "
                     "the skill as it loads it. Name the file without the @, or put it in the skill."
