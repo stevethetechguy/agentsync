@@ -3159,6 +3159,24 @@ def test_links_are_checked_before_they_are_opened(tmp_path, monkeypatch, capsys,
         assert found and found.group(1) == place, (command, said)
 
 
+@pytest.mark.parametrize("shape", ["itself", "through a link"])
+@pytest.mark.parametrize("place", [".asink", ".asink/agents.toml", ".claude/agents/x.md", ".claude/skills", "asink.cmd"])
+def test_the_check_is_what_keeps_a_link_from_being_opened(tmp_path, monkeypatch, away, place, shape):
+    # The same link, with the check and without it. These places are among those asink opens by their own name, which a pipe sees.
+    root = limited_project(tmp_path)
+    link_away(root, place, shape, away)
+
+    def opened_by_check():
+        with opens_of(away) as opened, contextlib.suppress(OSError, ValueError):
+            find_root(root / "src/deep")
+            cli.report(root)
+        return opened
+
+    assert opened_by_check() == []
+    monkeypatch.setattr(paths._check_way, "__defaults__", (False,))
+    assert opened_by_check() != []
+
+
 def test_every_project_path_is_among_the_places_tried():
     assert {str(path.as_posix()) for rel in cli.PROJECT_PATHS for path in (Path(rel), *Path(rel).parents[:-1])} <= {*LINKED_PLACES}
 
@@ -3794,6 +3812,7 @@ def test_upgrade_never_runs_a_program_in_the_current_folder(pypi, tmp_path, monk
     monkeypatch.chdir(project)
     here = ["", ".", "bin", str(project)]
     monkeypatch.setenv("PATH", os.pathsep.join(here))
+    assert shutil.which(name)  # which Python's own lookup finds there
     assert cli.main(["upgrade"]) == 1
     assert pypi == [] and f"the upgrade didn't finish. Run it yourself: {name} " in capsys.readouterr().err
     yours = program_in(tmp_path / "tools", name)
@@ -3843,6 +3862,9 @@ def test_a_program_in_the_current_folder_isnt_even_opened(tmp_path, monkeypatch,
     with opens_of(away) as opened:
         assert paths._find_program("uv") is None
     assert opened == []
+    with opens_of(away) as opened:
+        shutil.which("uv")
+    assert opened  # by Python's own lookup, which does look there
 
 
 def test_upgrade_uses_pipx_when_pipx_installed_asink(pypi, tmp_path):
