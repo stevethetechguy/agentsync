@@ -1,0 +1,224 @@
+"""asink's own files, .asink/agents.toml, .asink/agents.local.toml and .asink/config.toml: reading and checking them."""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .paths import TOOLS, _command, _from_home, _inside, _named, _reason, _short, is_home
+
+SOURCE = ".asink/agents.toml"
+# Agents in .asink/agents.local.toml are synced like the others, with .local in each
+# copy's name, so a few .gitignore lines keep the file and its copies out of git.
+LOCAL_SOURCE = ".asink/agents.local.toml"
+LOCAL = ".local"
+CONFIG = ".asink/config.toml"
+# The fields an [agents.<name>] section can have, and their types.
+FIELDS = {  # in the order an agent lists them
+    "description": str, "readonly": bool, "can": list, "mcp": list, "model": dict, "tools": list, "instructions": str,
+}
+REQUIRED = ["description", "instructions"]
+# What an agent can do beyond reading, as can lists it.
+WORDS = ("edit", "shell", "web")
+ANTIGRAVITY_MODELS = ("inherit", "flash", "pro")
+
+NAME = re.compile(r"[a-z0-9][a-z0-9-]*")  # the whole name, with fullmatch: $ would let a final newline through
+# Names Windows keeps for devices, with an extension after them too, so con.md is the console there, not a file.
+WINDOWS_DEVICE = re.compile(r"con|prn|aux|nul|com[0-9]|lpt[0-9]")
+# An MCP server's name. "__" ends the server's name in Claude Code's names for its tools, so a _ is only ever
+# between other characters: github_ would give mcp__github___*, which could match the server github's too.
+SERVER = re.compile(r"[A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*")
+# Git's <<<<<<< and >>>>>>> lines. "=======" alone is left out: Markdown uses it under headings.
+# Inside an instructions block, these lines would still be valid TOML, so they're checked first.
+CONFLICT_MARKER = re.compile(r"^(<{7}|>{7})( |$)", re.MULTILINE)
+
+
+# Reading .asink/agents.toml.
+
+
+@dataclass(frozen=True)
+class Agent:
+    name: str
+    description: str
+    readonly: bool
+    instructions: str
+    local: bool = False
+    tools: tuple[str, ...] = ()  # empty: every tool in config.toml
+    can: tuple[str, ...] | None = None  # the WORDS it lists, or None without can
+    mcp: tuple[str, ...] | None = None  # MCP servers' names, or None without mcp
+    model: dict[str, str] = field(default_factory=dict)  # by tool
+
+    @property
+    def limited(self) -> bool:
+        return self.readonly or self.can is not None
+
+    @property
+    def stem(self) -> str:
+        return f"{self.name}{LOCAL}" if self.local else self.name
+
+
+def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list[Agent]:
+    text = text.replace("\r\n", "\n")
+    if CONFLICT_MARKER.search(text):
+        raise ValueError(f"{filename}: has merge conflict markers. Resolve the conflict, then run asink sync.")
+    try:
+        data = tomllib.loads(text)
+    except (tomllib.TOMLDecodeError, RecursionError) as error:
+        raise ValueError(f"{filename}: {_reason(error)}") from None
+    for key in data:
+        if key == "mcp":
+            raise ValueError(
+                f"{filename}: unknown section 'mcp'. asink doesn't set up MCP servers: "
+                "add them in each tool's own settings, and list their names in an agent's mcp."
+            )
+        if key != "agents":
+            raise ValueError(f"{filename}: unknown section {_named(key, "'")}. Agents go in [agents.<name>] sections.")
+    sections = data.get("agents", {})
+    if not isinstance(sections, dict):
+        raise ValueError(f"{filename}: agents must be [agents.<name>] sections")
+
+    agents = []
+    for name, fields in sections.items():
+        where = f"{filename}: [agents.{_named(_short(name))}]"
+        if not NAME.fullmatch(name):
+            raise ValueError(f"{where}: a name is lowercase letters, digits and hyphens")
+        if WINDOWS_DEVICE.fullmatch(name):
+            raise ValueError(f"{where}: Windows keeps that name for a device, so its copies can't be files there")
+        if not isinstance(fields, dict):
+            raise ValueError(f"{where}: must be a section, with fields on the lines below it")
+        for key, value in fields.items():
+            if key not in FIELDS:
+                raise ValueError(f"{where}: unknown field {_named(key, "'")}. The fields are {', '.join(FIELDS)}.")
+            if key == "tools":
+                check_tools(value, where)
+            elif key in FIELD_CHECKS:
+                FIELD_CHECKS[key](value, where)
+            elif not isinstance(value, FIELDS[key]):
+                raise ValueError(f"{where}: {key} must be {'true or false' if FIELDS[key] is bool else 'text'}")
+        for key in REQUIRED:
+            if not fields.get(key, "").strip():
+                raise ValueError(f"{where}: needs {key}")
+        if "readonly" in fields and "can" in fields:
+            raise ValueError(f"{where}: has both readonly and can. Use one: readonly = true, or can with the words it needs.")
+        readonly = fields.get("readonly", False)
+        if "mcp" in fields and not readonly and "can" not in fields:
+            raise ValueError(f"{where}: mcp needs readonly or can. Without either, the agent already has every MCP server you've set up.")
+        # \r\n and \r, as escapes can write them, become \n, as a copy is read back: by asink, which
+        # would see a hand edit, and by Codex, whose TOML can't hold a lone \r.
+        instructions = fields["instructions"].replace("\r\n", "\n").replace("\r", "\n")
+        # Spaces at the ends of lines, and blank lines at the end, go: whitespace fixers such as pre-commit's
+        # would take them out of the copies, which asink would then see as edited by hand.
+        instructions = re.sub(r"[ \t\v\f]+$", "", instructions, flags=re.MULTILINE).rstrip("\n") + "\n"
+        agents.append(Agent(
+            name, fields["description"], readonly, instructions, local, tuple(fields.get("tools", ())),
+            can=tuple(word for word in WORDS if word in fields["can"]) if "can" in fields else None,
+            mcp=tuple(dict.fromkeys(fields["mcp"])) if "mcp" in fields else None,
+            model=fields.get("model", {}),
+        ))
+    return agents
+
+
+def _check_can(can: object, where: str) -> None:
+    if not isinstance(can, list) or not all(isinstance(word, str) for word in can):
+        raise ValueError(f'{where}: can must be a list of words, such as ["edit", "shell"]')
+    for word in can:
+        if word not in (*WORDS, "read"):  # read is what every agent can do, so listing it changes nothing
+            raise ValueError(f"{where}: can has {_named(word, '"')}. The words are edit, shell and web, and reading is always allowed.")
+
+
+def _check_mcp(mcp: object, where: str) -> None:
+    if isinstance(mcp, dict) or isinstance(mcp, list) and any(isinstance(server, dict) for server in mcp):
+        raise ValueError(
+            f"{where}: mcp has a server definition. asink doesn't set up MCP servers: "
+            "add the server in each tool's own settings, then list its name here."
+        )
+    if not isinstance(mcp, list) or not all(isinstance(server, str) for server in mcp):
+        raise ValueError(f'{where}: mcp must be a list of MCP server names, such as ["github"]')
+    for server in mcp:
+        if not SERVER.fullmatch(server):
+            raise ValueError(f"{where}: {_named(server, '"')} isn't an MCP server name asink can use. Names are letters, digits, hyphens and single underscores between them.")
+
+
+def _check_model(model: object, where: str) -> None:
+    if not isinstance(model, dict):
+        raise ValueError(f'{where}: model must be a table of tools and models, such as model = {{ claude-code = "haiku", codex = "gpt-6-luna" }}')
+    for tool, name in model.items():
+        if tool not in TOOLS:
+            raise ValueError(f"{where}: model has unknown tool {_named(tool, "'")}. The tools are {', '.join(TOOLS)}.")
+        if tool == "antigravity":
+            if name not in ANTIGRAVITY_MODELS:
+                raise ValueError(f"{where}: model for antigravity must be inherit, flash or pro")
+        elif not isinstance(name, str) or not name.strip() or not name.isprintable():  # no line break or control character is printable
+            raise ValueError(f"{where}: model for {tool} must be a model name on one line")
+        elif name != name.strip():
+            raise ValueError(f"{where}: model for {tool} can't start or end with a space")
+
+
+FIELD_CHECKS = {"can": _check_can, "mcp": _check_mcp, "model": _check_model}
+
+
+def read_agents(root: Path, local: bool = False, missing_ok: bool = False) -> list[Agent]:
+    """The agents in agents.toml, or with local, in agents.local.toml, which can be left out, as
+    can agents.toml with missing_ok."""
+    rel = LOCAL_SOURCE if local else SOURCE
+    text = _read_source(root, rel)
+    if text is None and (local or missing_ok):
+        return []
+    if text is None:
+        raise FileNotFoundError(f"no {SOURCE} in {_from_home(root)}. Run {_command(root, 'init')} first.")
+    return parse_agents(text, rel, local)
+
+
+def load_agents(root: Path, missing_ok: bool = False) -> list[Agent]:
+    agents = read_agents(root, missing_ok=missing_ok) + ([] if is_home(root) else read_agents(root, local=True))
+    shared = {agent.name for agent in agents if not agent.local}
+    for agent in agents:
+        if agent.local and agent.name in shared:
+            raise ValueError(f"{LOCAL_SOURCE}: [agents.{agent.name}] is in {SOURCE} too. Rename one of them.")
+    return agents
+
+
+def load_config(root: Path, missing_ok: bool = False) -> list[str]:
+    """The tools in .asink/config.toml. Without the file, an error, or with missing_ok, as for
+    a first asink init, every tool."""
+    text = _read_source(root, CONFIG)
+    if text is None:
+        if missing_ok:
+            return list(TOOLS)
+        raise ValueError(f"no {CONFIG} in {_from_home(root)}. Run {_command(root, 'init')} to choose your tools.")
+    try:
+        settings = tomllib.loads(text.replace("\r\n", "\n"))
+    except (tomllib.TOMLDecodeError, RecursionError) as error:
+        raise ValueError(f"{CONFIG}: {_reason(error)}") from None
+    for key in settings:
+        if key != "tools":
+            raise ValueError(f"{CONFIG}: unknown setting {_named(key, "'")}. The only setting is tools.")
+    if "tools" not in settings:
+        raise ValueError(f'{CONFIG}: needs tools, such as tools = ["claude-code", "codex"]')
+    return check_tools(settings["tools"], CONFIG)
+
+
+def check_tools(tools: object, where: str) -> list[str]:
+    if not isinstance(tools, list) or not all(isinstance(tool, str) for tool in tools):
+        raise ValueError(f'{where}: tools must be a list of names, such as ["claude-code", "codex"]')
+    for tool in tools:
+        if tool not in TOOLS:
+            raise ValueError(f"{where}: unknown tool {_named(tool, "'")}. The tools are {', '.join(TOOLS)}.")
+    if not tools:
+        raise ValueError(f"{where}: choose at least one tool")
+    return tools
+
+
+def _read_source(root: Path, rel: str) -> str | None:
+    """One of asink's TOML files, or None if it's missing. In a project, never one a symlink leads
+    to out of it, such as your global agents.toml. Text that isn't UTF-8 is an error, not
+    characters lost, and a BOM at the start, as Notepad and PowerShell can write, is left out."""
+    path = _inside(root, rel)
+    if not path.is_file():
+        return None
+    try:
+        return path.read_bytes().decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{rel} isn't UTF-8 text, at byte {error.start}. Save it as UTF-8.") from None

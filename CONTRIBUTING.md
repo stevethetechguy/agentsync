@@ -9,7 +9,14 @@ uv sync
 uv run pytest
 ```
 
-All the code is in `src/asink/cli.py`. It uses only the Python standard library and questionary, for the checkboxes in `asink init`. Please don't add other dependencies.
+The code is in `src/asink/`. Each of these modules imports only from those above it, so no import goes in a circle:
+
+- `paths.py`: finding the project's folder, reading and writing files without following a symlink out of it, showing names and paths in messages, and the tables of tools, their folders and their hooks.
+- `source.py`: reading and checking `agents.toml`, `agents.local.toml` and `config.toml`.
+- `entries.py`: asink's hooks in each tool's settings, and the command your global hooks run.
+- `cli.py`: the commands, and working out and checking each tool's copies.
+
+It uses only the Python standard library and questionary, for the checkboxes in `asink init`. Please don't add other dependencies.
 
 How asink is put together, and why, is in [ARCHITECTURE.md](ARCHITECTURE.md), with diagrams in `diagrams/`. Update it when you change the structure.
 
