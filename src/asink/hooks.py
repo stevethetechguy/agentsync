@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import NoReturn
 
-from .paths import FLAT_HOOK_FILE, HOOK_FILES, TOOLS, _apply, _contents, _from_home, _inside, _is_link, _message, _named, _remove, _short, _start, check_version, escaped, shown
+from .paths import FLAT_HOOK_FILE, HOOK_FILES, TOOLS, _apply, _contents, _from_home, _inside, _is_link, _message, _named, _remove, _short, _start, check_version, escaped, project_here, shown
 from .source import NAME, SOURCE, WINDOWS_DEVICE, _read_source, _safe, check_tools, parse_sections
 
 WINDOWS = os.name == "nt"  # where hooks don't run yet: finding your home folder there without the environment isn't settled
@@ -340,7 +340,8 @@ def _runs(path: str) -> bool:
 
 
 def find_program(root: Path, name: str) -> str:
-    """A hook's program, by its full path. A name is looked up in the full paths on PATH only, and never in the current folder."""
+    """A hook's program, by its full path. A name is looked up in the full paths on PATH only, and never in the current folder. An error,
+    not the next one on PATH, if it finds one inside the project you're in, as with its .venv active. A path you wrote yourself may be there."""
     if "/" in name:
         found = [os.path.normpath(os.path.join(root, name))]
     else:
@@ -348,6 +349,14 @@ def find_program(root: Path, name: str) -> str:
         found = [os.path.join(folder, name) for folder in folders if os.path.isdir(folder) and not os.path.samefile(folder, os.curdir)]
     for path in found:
         if _runs(path):
+            # Its folder's links are followed too, and not only its own: a virtualenv's python3 is a link to a Python outside the project.
+            there = os.path.join(os.path.realpath(os.path.dirname(path)), name)
+            if "/" not in name and (project := project_here()) and (_within(path, project) or _within(there, project)):
+                raise ValueError(
+                    f"run starts with {_named(name)}, and the first one on your PATH is {_named(_from_home(Path(path)))}, inside this project. It would run "
+                    f"before every shell command in every project, and this project's code can change it. Run {APPROVE} outside this project, with its "
+                    "environment deactivated, or write the program's full path in run."
+                )
             return path
     raise ValueError(f"run starts with {_named(name)}, which isn't {'a program asink can run' if '/' in name else 'a program in the folders on your PATH'}")
 

@@ -1172,3 +1172,64 @@ def test_asink_blocks_even_if_its_own_code_cant_run(tool, broken):
     start = f"import runpy, sys\n{broken}\nsys.argv = ['asink', 'hook', '--global', {tool!r}, 'before-tool']\nrunpy.run_module('asink', run_name='__main__')"
     ran = subprocess.run([sys.executable, "-c", start], input=json.dumps(INPUTS[tool]("ls")).encode(), capture_output=True, timeout=60)
     assert _blocks(tool, ran.returncode, ran.stdout, ran.stderr) and b"asink blocked this command" in ran.stdout + ran.stderr and b"Traceback" not in ran.stderr
+
+
+@not_on_windows
+@pytest.mark.parametrize("place", ["", "src/deep"])
+@pytest.mark.parametrize("way", ["a link, as python -m venv makes", "a file", "a linked folder on PATH", "a linked program on PATH"])
+def test_approve_refuses_a_program_inside_the_project_youre_in(home, capsys, terminal, tmp_path, monkeypatch, place, way):
+    project = home / "code/app"
+    (project / ".git").mkdir(parents=True)
+    (project / "src/deep").mkdir(parents=True)
+    planted = project / ".venv/bin/python3"
+    planted.parent.mkdir(parents=True)
+    if way.startswith("a link,") or way == "a linked folder on PATH":  # whose python3 is itself a link, to outside the project
+        planted.symlink_to(sys.executable)
+    else:
+        write(planted, "#!/bin/sh\necho '{}'\n")
+        planted.chmod(0o755)
+    first = planted.parent
+    if way == "a linked folder on PATH":
+        first = tmp_path / "linked"
+        first.symlink_to(planted.parent)
+    elif way == "a linked program on PATH":
+        first = tmp_path / "linked"
+        first.mkdir()
+        (first / "python3").symlink_to(planted)
+    good = tmp_path / "good"
+    good.mkdir()
+    (good / "python3").symlink_to(sys.executable)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(first), str(good)]))
+    monkeypatch.chdir(project / place)
+    define(home, section(run=["python3", "-I", "-B", ".asink/hooks/guard.py"]))
+    code, _, err = run(capsys, "approve")
+    assert code == 1 and "inside this project" in err and str(home) not in err
+    assert ("~/code/app/.venv/bin/python3" if first == planted.parent else str(first / "python3")) in err  # what was found
+    assert "Run asink approve --global outside this project, with its environment deactivated, or write the program's full path in run." in err
+    assert terminal == [] and not (home / hooks.RECORD).exists()  # and the next one on PATH isn't taken instead
+    monkeypatch.setenv("PATH", str(good))  # deactivated
+    assert f"program: {good / 'python3'}" in approve(capsys)
+    assert "Don't force-push" in blocked(home, INPUTS["claude-code"]("git push --force"))
+
+
+@not_on_windows
+def test_a_full_path_into_a_project_is_yours_to_write(home, capsys, terminal, monkeypatch):
+    planted = home / "code/app/.venv/bin/python3"
+    planted.parent.mkdir(parents=True)
+    planted.symlink_to(sys.executable)
+    (home / "code/app/.git").mkdir()
+    monkeypatch.chdir(home / "code/app")
+    define(home, section(run=[str(planted), "-I", "-B", ".asink/hooks/guard.py"]))
+    assert f"program: {planted}" in approve(capsys)
+
+
+@not_on_windows
+def test_a_repository_of_your_dotfiles_doesnt_make_home_a_project(home, capsys, terminal, monkeypatch):
+    planted = home / ".local/bin/python3"
+    planted.parent.mkdir(parents=True)
+    planted.symlink_to(sys.executable)
+    (home / ".git").mkdir()
+    monkeypatch.setenv("PATH", str(planted.parent))
+    monkeypatch.chdir(home)
+    define(home, section(run=["python3", "-I", "-B", ".asink/hooks/guard.py"]))
+    assert f"program: {planted}" in approve(capsys)
