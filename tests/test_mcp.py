@@ -284,6 +284,7 @@ def test_a_plain_url_is_fine(url):
     )),
     *((f"command = 'x'\nargs = {args}", "hunter2") for args in (
         "['--api-key', 'hunter2']", "['--token=hunter2']", "['--accessToken', 'hunter2']", "['-e', 'GITHUB_TOKEN=hunter2']", "['--env=MY_SECRET=hunter2']",
+        "['--header', 'Authorization: Bearer hunter2']", "['-H', 'Authorization:Basic hunter2']", "['--header=X-Api-Key: hunter2']", "['X-Auth-Token:hunter2']",
         "['postgres://sam:hunter2@db.example.com/x']", "['https://hunter2@x.example.com']", "['https://x.example.com/?api_key=hunter2']",
     )),
     *((f"url = '{url}'", "hunter2") for url in (
@@ -342,7 +343,8 @@ def test_a_key_in_config_toml_isnt_repeated(home, capsys):
 @pytest.mark.parametrize("args", [
     ["-y", "@scope/server-files", "/srv/docs"], ["run", "--rm", "-i", "-e", "GITHUB_TOKEN", "ghcr.io/x/auth-token:latest"], ["--max-tokens", "4096"],
     ["--sort-key", "name"], ["--from", "git+ssh://git@github.com/x/y"], ["--token", "--verbose"], ["C:\\tools\\x"], ["disk-usage-report-tool"],
-    ["pypi-query-mcp-server"], ["hf_transfer"], ["xai-grok-mcp"], ["@x/npm-registry"], ["sk-learn-tools"], ["sk-learn-tools-for-python-3"],
+    ["--header", "Accept: text/plain"], ["localhost:8080"], ["token:8080"], ["my-secret:443/path"], ["https://x.example.com:8443/mcp"], ["pass://vault/item"],
+    ["C:\\token"], ["{\"apiKey\": \"x\"}"], ["pypi-query-mcp-server"], ["hf_transfer"], ["xai-grok-mcp"], ["@x/npm-registry"], ["sk-learn-tools"], ["sk-learn-tools-for-python-3"],
     ["--auth", "oauth"], ["--auth=none"], ["--credentials", "/srv/creds.json"], ["--key", "id"], ["ASIAPACIFICREGIONS2026"],
 ])
 def test_ordinary_arguments_arent_taken_for_secrets(args):
@@ -393,6 +395,35 @@ def test_changing_a_server_updates_it_and_keeps_settings_you_added(home, capsys)
     assert sync(capsys) == ""
 
 
+def test_settings_taken_out_are_named_when_claude_code_then_fails(home, capsys):
+    define(home, OPEN, tools=["claude-code"])
+    sync(capsys)
+    with_oauth(home, {"clientId": "abc"})
+    define(home, "[mcp.open]\ncommand = 'x'\n", tools=["claude-code"])
+    write(home / "claude-fails", "remove")
+    assert "takes out" not in run(capsys, "sync")[1]  # they're still there
+    write(home / "claude-fails", "add-json")
+    assert run(capsys, "sync")[1].count("so asink takes out oauth.") == 1
+
+
+@pytest.mark.parametrize("source, misfit", [("remote", 'env = { MODE = "hunter2" }'), ("remote", 'cwd = "hunter2"'), ("local", 'http_headers = { A = "hunter2" }'), ("local", 'auth = "hunter2"')])
+@pytest.mark.parametrize("recorded", ["the same kind", "the other kind"])
+def test_check_catches_settings_codex_wont_start_with(home, capsys, source, misfit, recorded):
+    now, other = (REMOTE_ONE, LOCAL_ONE) if source == "remote" else (LOCAL_ONE, REMOTE_ONE)
+    define(home, now if recorded == "the same kind" else other, tools=["codex"])
+    sync(capsys)
+    define(home, now, tools=["codex"])
+    line = "url = 'https://x.example.com/mcp'" if source == "remote" else "command = 'npx'"
+    write(home / ".codex/config.toml", f"[mcp_servers.x]\n{line}\nunknown = 1\n{misfit}\n")
+    code, out, _ = run(capsys, "check")
+    name = misfit.split(" = ")[0]
+    assert code == 1 and "hunter2" not in out
+    assert f"error  out of date: MCP server x in ~/.codex/config.toml. It's a {source} server now, so asink takes out {name}, which" in out
+    assert f"is a {source} server now, so asink takes out {name}. Add back" in sync(capsys)
+    entry = servers_in(home, ".codex/config.toml")["x"]
+    assert name not in entry and entry["unknown"] == 1 and sync(capsys) == ""
+
+
 LOCAL_ONE, REMOTE_ONE = "[mcp.x]\ncommand = 'npx'\n", "[mcp.x]\nurl = 'https://x.example.com/mcp'\n"
 
 
@@ -406,17 +437,18 @@ def test_a_server_that_turns_local_or_remote_keeps_only_codex_settings_that_fit(
     sync(capsys)
     path = home / ".codex/config.toml"
     fits = 'enabled = false # off\ntool_timeout_sec = 5\n'
+    misfits += 'default_tools_approval_mode = "approve"\n'  # it's a new server, so Codex asks again
     write(path, path.read_text(encoding="utf-8") + fits + misfits + 'unknown = 1\n[mcp_servers.x.tools.read]\napproval_mode = "approve"\n[mcp_servers.x.other]\na = 1\n')
     define(home, after, tools=["codex"])
     out = sync(capsys)
-    names = [line.split(" = ")[0] for line in misfits.splitlines()] + ["unknown", "other"]
+    names = [line.split(" = ")[0] for line in misfits.splitlines()] + ["unknown", "tools", "other"]
     kind = "remote" if after == REMOTE_ONE else "local"
     assert out.splitlines()[1:] == [
-        f"note: x is now a {kind} server, so asink took out settings in ~/.codex/config.toml that may not fit it: {', '.join(names)}. Add back any you still need."
+        f"note: x in ~/.codex/config.toml is a {kind} server now, so asink takes out {', '.join(names)}. Add back any it still needs."
     ]
     assert "hunter2" not in out
     entry = servers_in(home, ".codex/config.toml")["x"]
-    assert set(entry) == {"url" if kind == "remote" else "command", "enabled", "tool_timeout_sec", "tools"}
+    assert set(entry) == {"url" if kind == "remote" else "command", "enabled", "tool_timeout_sec"}
     assert fits in path.read_text(encoding="utf-8") and sync(capsys) == ""
 
 
@@ -432,7 +464,7 @@ def test_the_other_tools_keep_only_settings_that_fit_too(home, capsys, tool, fit
     write(path, json.dumps(settings))
     define(home, LOCAL_ONE, tools=[tool])
     out = sync(capsys)
-    assert "that may not fit it: oauth, trust. Add back" in out and "hunter2" not in out
+    assert "local server now, so asink takes out oauth, trust. Add back" in out and "hunter2" not in out
     entry = servers_in(home, mcp.SERVER_FILES[tool])["x"]
     assert entry == {"command": "npx", **fits} | ({"type": "stdio"} if tool == "claude-code" else {})
 
@@ -446,7 +478,7 @@ def test_a_server_interrupted_in_claude_code_then_changed_in_kind_keeps_only_set
     run(capsys, "sync")
     (home / "claude-fails").unlink()
     define(home, "[mcp.open]\ncommand = 'x'\n", tools=["claude-code"])
-    sync(capsys)
+    assert "local server now, so asink takes out oauth. Add back" in sync(capsys)
     assert servers_in(home, ".claude.json") == {"open": {"type": "stdio", "command": "x"}}
 
 
