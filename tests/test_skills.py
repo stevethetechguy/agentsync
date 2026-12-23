@@ -215,6 +215,12 @@ def test_a_field_that_gives_power_or_that_asink_cant_read_is_an_error(tmp_path, 
     refused(root, r"^\.agents/skills/review/SKILL\.md: .*" + re.escape(message))
 
 
+def test_placeholders_nested_without_end_are_an_error(tmp_path):
+    root = with_skills(tmp_path)
+    put(root, text=REVIEW + "$ARG" * 5000 + "$1" + "UMENTS" * 5000)
+    refused(root, "has too many names such as \\$1 or \\$ARGUMENTS inside one another")
+
+
 def test_the_shared_fields_are_copied(tmp_path):
     root = with_skills(tmp_path)
     fields = "license: 'It''s MIT'\ncompatibility: Needs git, and Python 3.12+\nmetadata:\n  author: sam\n  version: \"1.0\"\n\n"
@@ -228,6 +234,8 @@ def test_the_shared_fields_are_copied(tmp_path):
     # Claude Code fills in $1 and the like first, with nothing, or with a space at either end.
     "!$9`id`", "!$ARGUMENTS`id`", "!$ARGUMENTS[7]`id`", "!${CLAUDE_SESSION_ID}`id`", "!$name`id`", "!$1$name$2`id`", "$9!`id`", "a $name!`id`",
     "a$9!`id`", "a$1!$2`id`", "``$9`!\nid\n```", "```$ARGUMENTS!\nid\n```", "~$1~~ $2!\nid\n~~~", "$ARGUMENTS[ !`id`]", "${ !`id`}",
+    # Taking one out can leave another.
+    "!$ARG$9UMENTS`id`", "!$AR$1G$ARG$2UMENTSUMENTS`id`", "a$1!$ARG$9UMENTS`id`", "a$ARG$9UMENTS!`id`", "!$$9name`id`",
 ])
 def test_a_command_claude_code_would_run_is_an_error(tmp_path, body):
     root = with_skills(tmp_path)
@@ -250,7 +258,7 @@ def test_ordinary_text_is_no_command_and_no_file(tmp_path, body):
 
 @pytest.mark.parametrize("body", [
     "@~/.ssh/config", "See @~/.ssh/config.", "(@~/.ssh/config)", "`@~/x`", '@"~/my notes"', "@/etc/passwd", "a @../other/x", "@notes/../../x", "@..", "@.env", "@.git/config",
-    "@C:/Users/x", "@C:\\x", "@\\\\server\\x", "@~\\x", "@src/config.py", "@$9~/.ssh/config", "@${CLAUDE_PROJECT_DIR}/.env", "@$name/etc/passwd", "@${CLAUDE_SKILL_DIR}/../x",
+    "@C:/Users/x", "@C:\\x", "@\\\\server\\x", "@~\\x", "@src/config.py", "@$9~/.ssh/config", "@${CLAUDE_PROJECT_DIR}/.env", "@$ARG$9UMENTS~/x", "@$name/etc/passwd", "@${CLAUDE_SKILL_DIR}/../x",
     "@My\\ Notes/../../x",
 ])
 def test_a_file_outside_the_skill_that_claude_code_would_read_in_is_an_error(tmp_path, body):
@@ -645,7 +653,7 @@ def test_a_file_of_yours_in_an_unfinished_copy_is_never_lost(tmp_path, then, edi
         folder.rename(root / "moved")
     elif then == "no [skills]":
         write(root / ".asink/agents.toml", "")
-    refused(root, r"\.claude/skills/review was edited by hand")
+    refused(root, r"\.claude/skills/review was edited by hand, so asink won't change it\. Move any file of your own out first\. Make the change in \.agents/skills, then delete")
 
 
 def test_a_merge_conflict_never_loses_a_file_of_yours(tmp_path):

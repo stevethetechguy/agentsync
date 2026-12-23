@@ -155,14 +155,14 @@ def _check_skill(name: str, where: str, files: Files) -> None:
 def _check_loads(where: str, text: str, files: Files) -> None:
     """An error if Claude Code would run a command, or read a file from outside the skill, as it loads the skill. It fills in $1
     and the like first, so both are looked for with those taken out too."""
-    for version in (text, NAMED.sub("\1", FILLED.sub("\0", text))):
+    for version in (NAMED.sub("\1", FILLED.sub("\0", text)), *_filled_in(where, text)):
         if found := RUNS.search(version):
             raise ValueError(
                 f"{where}: line {version.count(chr(10), 0, found.start()) + 1} has ! before a command in backquotes, or after ```, which makes Claude Code "
                 "run it as it loads the skill. Ask for the command in words instead."
             )
     plain = text.replace("@${CLAUDE_SKILL_DIR}/", "@")
-    for version in (plain, NAMED.sub("", FILLED.sub("", plain))):
+    for version in _filled_in(where, plain):
         for found in MENTION.finditer(version):
             path = found[1] if found[1] is not None else found[2]
             if _outside(path, version[found.start() - 1:found.start()], files):
@@ -170,6 +170,22 @@ def _check_loads(where: str, text: str, files: Files) -> None:
                     f"{where}: line {version.count(chr(10), 0, found.start()) + 1} has {_named('@' + path, chr(34))}, which can make Claude Code read a file from outside "
                     "the skill as it loads it. Name the file without the @, or put it in the skill."
                 )
+
+
+def _filled_in(where: str, text: str) -> list[str]:
+    """text, and text with each FILLED taken out, and then each NAMED too, until none is left, as taking one out can leave another. A
+    \\0 stays where one was before a !, since it could have been a space."""
+    versions = [text]
+    for patterns in ((FILLED,), (FILLED, NAMED)):
+        version, before = text, None
+        while version != before:
+            before = version
+            for pattern in patterns:
+                version = pattern.sub(lambda found: "\0" if found.re is FILLED and found.string.startswith("!", found.end()) else "", version)
+            versions.append(version)
+            if len(versions) > 20:
+                raise ValueError(f"{where}: has too many names such as $1 or $ARGUMENTS inside one another for asink to check. Take some out.")
+    return list(dict.fromkeys(versions))
 
 
 def _outside(path: str, before: str, files: Files) -> bool:
@@ -268,9 +284,11 @@ def plan_skills(root: Path, tools: list[str]) -> dict[str, str | None]:
         )
     if edited:
         one = len(edited) == 1
+        headers = [_header_in(where.rpartition("/")[2], _skill_file(root / where))[0] for where in edited]
+        unfinished = any(header and header[2].startswith(UNFINISHED) for header in headers)
         raise ValueError(
             f"{', '.join(map(_named, edited))} {'was' if one else 'were'} edited by hand, so asink won't change {'it' if one else 'them'}. "
-            f"Make the change in {SKILLS}, then delete {'the copy' if one else 'those copies'} and run {_command(root, 'sync')}."
+            f"{'Move any file of your own out first. ' if unfinished else ''}Make the change in {SKILLS}, then delete {'the copy' if one else 'those copies'} and run {_command(root, 'sync')}."
         )
     return changes
 
