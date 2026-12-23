@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import errno
 import json
+import ntpath
 import os
 import re
 import shutil
+import stat
 import time
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 
 MARKDOWN_FOLDERS = {
     "claude": ".claude/agents",
@@ -48,6 +50,8 @@ HOOK_FILES = {
 GROUPED_HOOK_FILE, HOOK_GROUP = ".agents/hooks.json", "asink"
 # The Agents Window's file has a version, and one command in each entry, with no "hooks" list around it.
 FLAT_HOOK_FILE = ".cursor/hooks.json"
+# How os.readlink on Windows starts a full path on this computer, or on a drive you mapped.
+LOCAL_TARGET = re.compile(r"\\\\\?\\([A-Za-z]:|Volume\{[0-9A-Fa-f-]+\})(\\|$)")
 
 
 def find_root(start: Path) -> Path:
@@ -64,7 +68,13 @@ def find_root(start: Path) -> Path:
 
 
 def _is_project(folder: Path) -> bool:
-    """Whether folder holds a .git, or an .asink/, of yours."""
+    """Whether folder holds a .git, or an .asink/, of yours. On Windows, also if either is a link _check_way
+    refuses, without opening it: the command then stops with that error, where main can show it."""
+    try:
+        for name in (".git", ".asink"):
+            _check_way(folder, name)
+    except ValueError:
+        return True
     return _yours(folder / ".git") or ((folder / ".asink").is_dir() and _yours(folder / ".asink"))
 
 
@@ -202,10 +212,94 @@ def _link_target(path: Path) -> str | None:
     return target.removeprefix("\\\\?\\") if re.match(r"\\\\\?\\[A-Za-z]:", target) else target
 
 
+def _windows_order(target: str) -> str:
+    """A link's target with each .. worked out in its text, before any link in it is followed, as Windows does.
+    macOS and Linux follow the links first, so there it's as it is."""
+    return os.path.normpath(target) if os.name == "nt" else target
+
+
+def _check_way(root: Path, rel: str | Path, windows: bool = os.name == "nt") -> None:
+    """On Windows, in a project, an error if a link on the way to rel leads to a network or device path. It
+    looks only at the links themselves, never at what they lead to, so call it before anything opens rel.
+    Whether rel is inside the project is for _inside to say."""
+    if not windows or is_home(root):
+        return
+    project, names, links = root.resolve(), Path(rel).parts, []
+    ways = [(project, project)]
+    for index, name in enumerate(names):
+        try:
+            ways = [end for place, opened in ways for end in _step(place, opened, name, links)]
+        except (OSError, RecursionError, ValueError) as error:
+            reason = str(error) if isinstance(error, ValueError) else "leads through symlinks asink can't follow, so asink won't touch it."
+            raise ValueError(f"{_named('/'.join(names[:index + 1]))} {reason}") from None
+
+
+def _step(place: PurePath, opened: PurePath, name: str, links: list[PurePath], above: tuple = ()) -> list[tuple[PurePath, PurePath]]:
+    """Where name in a folder leads, for _check_way, with every link on the way followed: nowhere, if it isn't there.
+    The folder is given twice, as Windows takes a link's .. from either: place, with no links in it, and
+    opened, which still has the junctions it was reached through. links gets each link followed, and above has
+    those that lead to this one."""
+    ends = []
+    for name in dict.fromkeys((name, name.rstrip(". ") or name)):  # Windows may leave out dots and spaces at a name's end
+        here, said = place / name, opened / name
+        try:
+            info = os.lstat(_exactly(here))
+        except FileNotFoundError:
+            continue
+        except OSError:  # as for a folder you can't look in
+            ends.append((here, said))
+            continue
+        junction = getattr(info, "st_reparse_tag", 0) == 0xA0000003  # stat.IO_REPARSE_TAG_MOUNT_POINT, which only Windows has
+        if not junction and not stat.S_ISLNK(info.st_mode):
+            ends.append((here, said))
+            continue
+        links.append(here)
+        if len(links) > 1000:
+            raise ValueError("leads through more symlinks than asink can follow, so asink won't touch it.")
+        target = os.readlink(_exactly(here))
+        if _leads_off(target):
+            raise ValueError("is a link, or goes through one, to a network or device path, so asink won't open it. Remove the link, then run asink sync.")
+        if (here, said) in above or len(above) == 100:  # a loop, or more links than the 63 Windows follows, so it opens nothing
+            continue
+        target = PureWindowsPath(ntpath.normpath(re.sub(r"^\\\\\?\\([A-Za-z]:)", r"\1\\", target)))  # Windows works out .. in the text first
+        if target.is_absolute():
+            starts = [(type(here)(target.anchor), target.parts[1:])]  # from its drive, for the links on that way too
+        else:
+            down = [part for part in target.parts if part != ".."]
+            base, other = here.parent, said.parent
+            for _ in range(len(target.parts) - len(down)):  # each .. is at the start now
+                base, other = base.parent, other.parent
+            starts = [(base, down)] + ([(type(here)(other.anchor), [*other.parts[1:], *down])] if other != base else [])
+        for start, names in starts:
+            ways = [(start, start)]
+            for part in names:
+                ways = [end for way in ways for end in _step(*way, part, links, (*above, (here, said)))]
+            ends += [(end, said if junction else as_opened) for end, as_opened in ways]
+    return ends
+
+
+def _exactly(path: PurePath) -> str:
+    """path for Windows to take as it is, at any length, rather than with a name's last dots left out. No other path changes."""
+    text = str(path)
+    if re.match(r"[A-Za-z]:\\", text):
+        return f"\\\\?\\{text}"
+    return f"\\\\?\\UNC\\{text[2:]}" if re.match(r"\\\\[^\\?.]", text) else text
+
+
+def _leads_off(target: str) -> bool:
+    """Whether a link's target, as Windows gives it, may be a network or device path: any that starts with a
+    slash, unless it's a drive's or a volume's, and one on a drive with no slash after it, such as C:name."""
+    if LOCAL_TARGET.match(target):
+        return False
+    path = PureWindowsPath(target)
+    return target[:1] in ("\\", "/") or bool(path.drive) and not path.is_absolute()
+
+
 def _inside(root: Path, rel: str) -> Path:
     """Where root / rel really is, for asink to read or change it there and nowhere else. In a
     project, an error if a symlink takes it out of the project, as one a cloned repo commits could,
     or into git's own files in .git."""
+    _check_way(root, rel)
     try:
         place, project = _real(root / rel), _real(root)
     except OSError as error:

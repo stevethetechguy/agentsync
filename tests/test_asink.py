@@ -1,3 +1,5 @@
+import builtins
+import contextlib
 import functools
 import inspect
 import io
@@ -6,12 +8,16 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import sysconfig
 import threading
 import tomllib
-from pathlib import Path
+import warnings
+from multiprocessing.connection import Client, Listener
+from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
 
 import pytest
 
@@ -2963,6 +2969,348 @@ def test_every_write_and_removal_goes_through_the_symlink_check():
         for line in module.read_text(encoding="utf-8").splitlines():
             if writes.search(line):
                 assert line in allowed, (module.name, line)
+
+
+# Checking where a project's links lead before opening them, on Windows.
+
+
+@contextlib.contextmanager
+def opens_of(target):
+    """Whatever opens target, or anything below it, while this runs, as a list, complete once it ends. On Windows,
+    target is a named pipe on this computer, which sees each open of it, but not of a name below it. Elsewhere,
+    it's a folder, and each function of Python's that opens paths is wrapped."""
+    opened = []
+    if os.name == "nt":
+        address = PIPE + target.rpartition("\\")[2]
+        listener = Listener(address, "AF_PIPE")
+
+        def listen():
+            released = 0
+            while released < 2:
+                with listener.accept() as connection:
+                    try:  # a moment, as asink may wait for the pipe to say something. Nothing asink opens sends.
+                        ours = connection.poll(2) and connection.recv() == "done"
+                    except (EOFError, OSError):  # closed already
+                        ours = False
+                    if ours:
+                        released += 1
+                        connection.send("seen")
+                    else:
+                        opened.append(target)
+
+        thread = threading.Thread(target=listen, daemon=True)
+        thread.start()
+        try:
+            yield opened
+        finally:
+            for _ in range(2):  # opens it here, to end accept(): twice, so an open just before is counted first
+                with Client(address, "AF_PIPE") as connection:
+                    connection.send("done")
+                    with contextlib.suppress(EOFError, OSError):
+                        connection.recv()
+            thread.join(10)
+            listener.close()
+        assert not thread.is_alive()
+        return
+
+    place, realpath, looking = os.path.realpath(target), os.path.realpath, []
+
+    def watched(function, of_the_link):
+        def wrapper(path=".", *args, **kwargs):
+            if not looking and isinstance(path, (str, os.PathLike)):
+                looking.append(path)
+                try:
+                    where = Path(realpath(os.path.dirname(os.path.abspath(path)) if of_the_link else path))
+                finally:
+                    looking.pop()
+                if where.is_relative_to(place):
+                    opened.append(f"{function.__name__}({os.fspath(path)})")
+            return function(path, *args, **kwargs)
+        return wrapper
+
+    with pytest.MonkeyPatch.context() as patch:
+        for module, names in ((os, ("stat", "open", "access", "scandir", "listdir", "lstat", "readlink", "unlink", "mkdir")), (io, ("open",)), (builtins, ("open",)), (os.path, ("realpath",))):
+            for name in names:
+                patch.setattr(module, name, watched(getattr(module, name), name in ("lstat", "readlink", "unlink", "mkdir")))
+        yield opened
+
+
+PIPE = "\\\\.\\pipe\\"
+PIPE_FORMS = ("\\\\localhost\\pipe\\", PIPE)  # a network path that stays on this computer, and a device path
+
+
+def plain_link(link, target, folder=False):
+    """A link to target, as text, of the kind Windows makes for a folder if folder. Made before opens_of(target) starts, since making one on Windows looks at what it leads to."""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(target, link, target_is_directory=folder)
+    except OSError:
+        if os.environ.get("CI"):
+            raise
+        pytest.skip("can't make symlinks here")
+
+
+def sees_an_open(link, target):
+    plain_link(link, target)
+    with opens_of(target) as opened:
+        with contextlib.suppress(OSError):
+            os.stat(link)
+    return bool(opened)
+
+
+@pytest.fixture
+def away(tmp_path, monkeypatch):
+    """Where a link leads that asink must never open. It first proves that opens_of sees a link to such a place
+    opened. On macOS and Linux, asink is told it's on Windows, and the place is given by its full path."""
+    if os.name != "nt":
+        monkeypatch.setattr(paths._check_way, "__defaults__", (True,))
+        for name in ("proof", "away"):
+            (tmp_path / "outside" / name).mkdir(parents=True)
+        assert sees_an_open(tmp_path / "links/proof", str(tmp_path / "outside/proof"))
+        return str(tmp_path / "outside/away")
+    seen = [form for index, form in enumerate(PIPE_FORMS) if sees_an_open(tmp_path / f"links/{index}", f"{form}asink-{os.urandom(8).hex()}")]
+    assert seen, "neither form of link to a pipe was seen to open it, so these tests would prove nothing"
+    if len(seen) < len(PIPE_FORMS):
+        warnings.warn(f"only links to {seen} are seen to open a pipe here")
+    return f"{seen[0]}asink-{os.urandom(8).hex()}"
+
+
+LEADS_AWAY = r"(\S+) is a link, or goes through one, to a network or device path, so asink won't open it\. Remove the link, then run asink sync\."
+# Every place asink opens in a project: the tables', each folder on the way to one, a copy and a file of yours in each
+# tool's folder, a program named like asink, and a link below a folder of agents, where _check_reach looks.
+LINKED_PLACES = sorted({
+    str(path.as_posix()) for rel in cli.PROJECT_PATHS for path in (Path(rel), *Path(rel).parents) if path != Path(".")
+} | {f"{folder}/{name}" for folder in cli.MARKDOWN_FOLDERS.values() for name in ("x.md", "mine.md")} | {
+    ".codex/agents/x.toml", ".codex/agents/mine.toml", "asink.cmd", ".asink/asink.cmd", ".agents/asink.exe", ".claude/agents/one/two", ".claude/agents/one/x.md",
+})
+
+
+def limited_project(tmp_path):
+    root = make_project(tmp_path / "project", agent_with("readonly = true"))
+    set_tools(root, "claude-code", "gemini-cli", "grok-build")
+    init(root)
+    (root / "src/deep").mkdir(parents=True)
+    return root
+
+
+def link_away(root, place, shape, away):
+    """A link at place that leads away: itself, through another link, or as Windows reads its text."""
+    if (root / place).is_dir():
+        shutil.rmtree(root / place)
+    (root / place).unlink(missing_ok=True)
+    up = "../" * place.count("/")
+    if shape == "itself":
+        plain_link(root / place, away)
+        return
+    if shape == "through a link":
+        text = f"{up}one"
+    elif shape == "through a name with a dot":  # which Windows may leave out
+        text = f"{up}one."
+    else:  # Windows works out .. in the text, so this is one, though d/.. is sub
+        write(root / "sub/one", "")
+        plain_link(root / "d", os.path.join("sub", "deep"), folder=True)
+        text = f"{up}d/../one"
+    plain_link(root / place, text.replace("/", os.sep))
+    plain_link(root / "one", away)
+
+
+def commands_opening_nothing(root, away, monkeypatch, capsys):
+    """Run every command, and assert that none opens away. What each says is wrong, by its name."""
+    def error_of(run):
+        with pytest.raises(ValueError) as error:
+            run(root)
+        return str(error.value)
+
+    monkeypatch.chdir(root / "src/deep")
+    commands = {
+        "find_root": lambda: find_root(Path.cwd()),
+        "sync": lambda: error_of(sync),
+        "check": lambda: "\n".join(cli.report(root)[0]),
+        "init": lambda: error_of(init),
+        "init with tools": lambda: error_of(lambda root: init(root, ["claude-code"])),
+        "watch": lambda: run_watch(root, lambda: None) or capsys.readouterr().err,
+        "a hook": lambda: json.loads((cli.main(["sync", "--hook", "SessionStart"]), capsys.readouterr().out)[1])["systemMessage"],
+    }
+    said = {}
+    for name, command in commands.items():
+        with opens_of(away) as opened:
+            said[name] = command()
+        assert opened == [], name
+    assert said.pop("find_root") == root.resolve()
+    assert said["watch"].count("asink: ") == 1  # once, not on every turn
+    return said
+
+
+@pytest.mark.parametrize("shape", ["itself", "through a link", "through text", "through a name with a dot"])
+@pytest.mark.parametrize("place", LINKED_PLACES)
+def test_links_are_checked_before_they_are_opened(tmp_path, monkeypatch, capsys, away, place, shape):
+    root = limited_project(tmp_path)
+    link_away(root, place, shape, away)
+    for command, said in commands_opening_nothing(root, away, monkeypatch, capsys).items():
+        found = re.search(LEADS_AWAY, said)
+        assert found and found.group(1) == place, (command, said)
+
+
+@pytest.mark.parametrize("place", [".git", ".asink"])
+@pytest.mark.parametrize("shape", ["itself", "through a link", "through text"])
+def test_a_folder_with_a_link_that_isnt_opened_is_still_the_project(tmp_path, away, place, shape):
+    root = tmp_path / "project"
+    (root / "src/deep").mkdir(parents=True)
+    link_away(root, place, shape, away)
+    with opens_of(away) as opened:
+        assert find_root(root / "src/deep") == root.resolve()
+    assert opened == []
+
+
+def test_watch_checks_links_on_every_turn(tmp_path, capsys, away):
+    root = limited_project(tmp_path)
+    plain_link(root / "later", away)
+    with opens_of(away) as opened:
+        run_watch(root, lambda: ((root / ".asink").rename(root / "kept"), (root / "later").rename(root / ".asink")), lambda: None)
+    assert opened == []
+    assert len(re.findall(LEADS_AWAY, capsys.readouterr().err)) == 1
+
+
+@pytest.mark.skipif(os.name != "nt", reason="macOS and Linux follow a link before the .. after it")
+@pytest.mark.parametrize("target, folder, message", [(r"..\..\d\..", True, ""), (r"..\..\d\..\.claude\agents\x.md", False, "lead to the same file")])
+def test_a_link_windows_leaves_out_of_a_path_isnt_opened(tmp_path, away, target, folder, message):
+    # d\.. is where d is, whatever d leads to, so asink has no reason to look there. The second gives two tools one file.
+    root = limited_project(tmp_path)
+    (root / ".cursor/agents/x.md").unlink()
+    plain_link(root / ".cursor/agents/x.md", target, folder)
+    plain_link(root / "d", away)
+    for run in (sync, check):
+        with opens_of(away) as opened, pytest.raises(ValueError, match=message):
+            run(root)
+        assert opened == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows has junctions")
+def test_a_link_reached_through_a_junction_is_checked_from_there_too(tmp_path, away):
+    # Windows takes the .. of a link below a junction from the junction, not from the folder it leads to.
+    import _winapi
+    root = limited_project(tmp_path)
+    (root / "deep/shared").mkdir(parents=True)
+    write(root / "deep/one", "")
+    _winapi.CreateJunction(str(root / "deep/shared"), str(root / "j"))
+    plain_link(root / "deep/shared/link", r"..\one")
+    plain_link(root / "one", away)
+    (root / ".gitignore").unlink()
+    plain_link(root / ".gitignore", r"j\link")
+    with opens_of(away) as opened, pytest.raises(ValueError, match=LEADS_AWAY):
+        sync(root)
+    assert opened == []
+
+
+def test_links_in_your_home_folder_arent_checked(home, monkeypatch, away):
+    write(home / ".asink/agents.toml", BUILDER)
+    set_tools(home, "claude-code")
+    plain_link(home / ".cursor", away)
+    try:
+        sync(home)
+    except (OSError, ValueError) as error:  # as Windows gives for a pipe, which is no folder
+        assert not re.search(LEADS_AWAY, str(error))
+    paths._check_way(home, ".cursor/agents")
+
+
+def test_links_that_stay_in_a_project_still_work_where_they_are_checked(tmp_path, monkeypatch):
+    if os.name != "nt":
+        monkeypatch.setattr(paths._check_way, "__defaults__", (True,))
+    root = make_project(tmp_path / "project", BUILDER)
+    write(tmp_path / "mine/agent.md", "Mine.")
+    link_to(root / ".claude/agents", root / "one")  # a chain
+    link_to(root / "one", root / "shared/agents")
+    (root / "shared/agents").mkdir(parents=True)
+    link_to(root / ".cursor/agents/loop", root / ".cursor/agents/loop")
+    link_to(root / ".cursor/agents/mine.md", tmp_path / "mine/agent.md")  # yours, in another folder, which asink leaves alone
+    sync(root)
+    assert "You build things." in (root / "shared/agents/demo-builder.md").read_text()
+    assert check(root) == [] and (tmp_path / "mine/agent.md").read_text() == "Mine."
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows has junctions, and gives a full path with its drive")
+@pytest.mark.parametrize("kind", ["junction", "full path", "full path to nothing yet"])
+def test_links_by_full_path_and_junctions_in_a_project_still_work(tmp_path, kind):
+    import _winapi
+    root = make_project(tmp_path, BUILDER)
+    (root / ".claude").mkdir()
+    if kind != "full path to nothing yet":
+        (root / "shared").mkdir()
+    if kind == "junction":
+        _winapi.CreateJunction(str(root / "shared"), str(root / ".claude/agents"))
+    else:
+        plain_link(root / ".claude/agents", str(root / "shared"), folder=True)
+    sync(root)
+    assert "You build things." in (root / "shared/demo-builder.md").read_text()
+    assert check(root) == []
+
+
+@pytest.mark.parametrize("target, off", [
+    *((target, True) for target in (
+        r"\\host\share", "//host/share", r"\\?\UNC\h\s", r"\??\UNC\h\s", r"\\.\pipe\x", r"\\.\UNC\h\s", r"\\?\GLOBALROOT\Device\Mup\h\s",
+        r"\\?\pipe\x", r"\Device\Mup\h", r"\a", "/a", "C:a", "//?/C:/a", r"\\?\C:a", r"\\?\Volume{x}\a",
+    )),
+    *((target, False) for target in (r"\\?\C:\a", r"\\?\C:", r"\\?\Volume{12ab-3}\a", r"C:\a", "C:/a", r"..\a", "a/b", ".")),
+])
+def test_which_link_targets_are_a_network_or_device_path(target, off):
+    assert paths._leads_off(target) is off
+
+
+@pytest.mark.parametrize("links, rel, link", [
+    ({}, ".asink/agents.toml", None),
+    ({r"C:\p\.asink": r"\\?\C:\p\shared"}, ".asink/agents.toml", None),
+    ({r"C:\p\.asink": r"\\?\Volume{12ab-3}\x"}, ".asink", None),
+    ({r"C:\p\.asink": ".asink"}, ".asink", None),  # a loop, which opens nothing
+    ({r"C:\p\.asink": r"b\.asink", r"C:\p\b": "."}, ".asink/x", None),
+    ({r"C:\p\.asink": r"nowhere\one", r"C:\p\one": r"\\host\share"}, ".asink", None),
+    ({r"C:\p\.asink": r"d\..", r"C:\p\d": r"\\host\share"}, ".asink", None),  # the text leaves d out
+    ({r"C:\p\.asink": r"\\host\share"}, ".asink/agents.toml", ".asink"),
+    ({r"C:\p\.claude": "sub", r"C:\p\sub\agents": "../one", r"C:\p\one": r"\??\UNC\host\share"}, ".claude/agents/x.md", ".claude/agents"),
+    ({r"C:\p\.asink": r"d\..\one", r"C:\p\d": r"sub\deep", r"C:\p\one": r"\\host\share"}, ".asink", ".asink"),
+    ({r"C:\p\.asink": r"\\?\C:\other\x", r"C:\other": r"C:name"}, ".asink", ".asink"),  # a link on the way from the drive
+    ({r"C:\p\.asink": "one. ", r"C:\p\one": r"\\host\share"}, ".asink", ".asink"),
+    ({r"C:\p\.asink": r"j\link", r"C:\p\j": (r"\\?\C:\p\sub\deep",), r"C:\p\sub\deep\link": r"..\one", r"C:\p\one": r"\\host\share"}, ".asink", ".asink"),  # from the junction
+    ({r"C:\p\.asink": r"j\link", r"C:\p\j": (r"\\?\C:\p\sub\deep",), r"C:\p\sub\deep\link": r"..\one", r"C:\p\sub\one": r"\\host\share"}, ".asink", ".asink"),  # from the folder
+    ({r"C:\p\.asink": r"\\?\C:\p\one", r"C:\p\one": None}, ".asink", ".asink"),  # a link that can't be read
+])
+def test_links_are_followed_as_windows_does(monkeypatch, tmp_path, links, rel, link):
+    # Made-up links on a made-up drive, so this runs everywhere. A junction's target is in a tuple.
+    folders = {r"C:\p", r"C:\p\sub\deep", r"C:\p\sub\one", r"C:\p\shared\agents.toml", r"C:\other\x", *links}
+    lstat, readlink = os.lstat, os.readlink
+
+    def look(path):
+        assert path.startswith("\\\\?\\"), path
+        path = path.removeprefix("\\\\?\\")
+        assert path.startswith("Volume{") or not any(PureWindowsPath(path).is_relative_to(PureWindowsPath(link) / "x") or PureWindowsPath(link) in PureWindowsPath(path).parents for link in links), f"looked through a link: {path}"
+        return path
+
+    def fake_lstat(path, **kwargs):
+        if not isinstance(path, str) or not path.startswith("\\\\?\\"):
+            return lstat(path, **kwargs)
+        path = look(path)
+        if path not in links and not any(PureWindowsPath(folder).is_relative_to(path) for folder in folders):
+            raise FileNotFoundError(path)
+        junction = isinstance(links.get(path), tuple)
+        return SimpleNamespace(st_mode=stat.S_IFLNK if path in links and not junction else stat.S_IFDIR, st_reparse_tag=0xA0000003 if junction else 0)
+
+    def fake_readlink(path, **kwargs):
+        if not isinstance(path, str) or not path.startswith("\\\\?\\"):
+            return readlink(path, **kwargs)
+        target = links[look(path)]
+        if target is None:
+            raise PermissionError(path)
+        return target[0] if isinstance(target, tuple) else target
+
+    root = tmp_path / "project"
+    root.mkdir()
+    monkeypatch.setattr(type(root), "resolve", lambda path, strict=False: PureWindowsPath(r"C:\p") if path == root else path)
+    monkeypatch.setattr(os, "lstat", fake_lstat)
+    monkeypatch.setattr(os, "readlink", fake_readlink)
+    if link is None:
+        paths._check_way(root, rel, windows=True)
+    else:
+        with pytest.raises(ValueError, match=rf"^{re.escape(link)} (is a link, or goes through one, to a network or device path|leads through symlinks asink can't follow)"):
+            paths._check_way(root, rel, windows=True)
 
 
 # A program a cloned repo leaves where a hook could run it in asink's place.
