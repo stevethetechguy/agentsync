@@ -23,12 +23,12 @@ POWERS = {"allowed-tools": "lets a skill use tools without asking", "hooks": "le
 FIELD = re.compile(r"( *)([A-Za-z0-9_-]+):(?: +(.*?))? *")
 # A value every YAML reader takes for one piece of text: in quotes, or plain, with nothing in it that means something to YAML.
 VALUE = re.compile(r""""(?:[^"\\]|\\["\\/bfnrt]|\\u[0-9A-Fa-f]{4})*"|'(?:[^']|'')*'|(?![-?:,\[\]{}#&*!|>@`%"'])(?:(?!: | #).)*(?<!:)""")
-# What Claude Code can put something in place of as it loads a skill, or take out, and any other $name.
-FILLED = re.compile(r"\$ARGUMENTS(?:\[[^\]\n]*\])?|\$\d+|\$\{[^}\n]*\}")
-NAMED = re.compile(r"\$[A-Za-z_][A-Za-z0-9_-]*")
+# What Claude Code can put something in place of as it loads a skill, or take out. Another $NAME stays as it is, since it fills in only those that
+# a skill's arguments field declares, which asink refuses.
+FILLED = re.compile(r"\$ARGUMENTS(?:\[[^\]\n]*\])?|\$\d+|\$\{CLAUDE_[^}\n]*\}")
 # Commands Claude Code runs as it loads a skill: !`command`, where the ! starts a line or follows a space, and a block that starts ```!.
-# \0 stands for each FILLED, which could be a space or nothing, and \1 for each NAMED, which could be nothing.
-RUNS = re.compile(r"(?:^|(?<=[\s\ufeff\x00]))\x01*![\x00\x01]*`|(?:`[\x00\x01]*){3}[`\x00\x01 \t]*!|(?:~[\x00\x01]*){3}[~\x00\x01 \t]*!", re.MULTILINE)
+# \0 stands for each FILLED, which could be a space or nothing.
+RUNS = re.compile(r"(?:^|(?<=[\s\ufeff\x00]))!\x00*`|(?:`\x00*){3}[`\x00 \t]*!|(?:~\x00*){3}[~\x00 \t]*!", re.MULTILINE)
 # @path, which makes Claude Code put a file into the skill's text.
 MENTION = re.compile(r"""(?<![A-Za-z0-9_@])@(?:"([^"\n]*)|((?:\\.|[^\s"'`()<>\[\]{},;@\\])+|\\\S*))""")
 # What can't be anywhere in a skill, and why.
@@ -155,14 +155,14 @@ def _check_skill(name: str, where: str, files: Files) -> None:
 def _check_loads(where: str, text: str, files: Files) -> None:
     """An error if Claude Code would run a command, or read a file from outside the skill, as it loads the skill. It fills in $1
     and the like first, so both are looked for with those taken out too."""
-    for version in (NAMED.sub("\1", FILLED.sub("\0", text)), *_filled_in(where, text)):
+    for version in (FILLED.sub("\0", text), *_filled_in(where, text)) if "!" in text else ():
         if found := RUNS.search(version):
             raise ValueError(
                 f"{where}: line {version.count(chr(10), 0, found.start()) + 1} has ! before a command in backquotes, or after ```, which makes Claude Code "
                 "run it as it loads the skill. Ask for the command in words instead."
             )
     plain = text.replace("@${CLAUDE_SKILL_DIR}/", "@")
-    for version in _filled_in(where, plain):
+    for version in _filled_in(where, plain) if "@" in text else ():
         for found in MENTION.finditer(version):
             path = found[1] if found[1] is not None else found[2]
             if _outside(path, version[found.start() - 1:found.start()], files):
@@ -173,29 +173,27 @@ def _check_loads(where: str, text: str, files: Files) -> None:
 
 
 def _filled_in(where: str, text: str) -> list[str]:
-    """text, and text with each FILLED taken out, and then each NAMED too, until none is left, as taking one out can leave another. A
-    \\0 stays where one was before a !, since it could have been a space."""
+    """text, and text with each FILLED taken out, until none is left, as taking one out can leave another. A \\0 stays where one was
+    before a !, since it could have been a space."""
     versions = [text]
-    for patterns in ((FILLED,), (FILLED, NAMED)):
-        version, before = text, None
-        while version != before:
-            before = version
-            for pattern in patterns:
-                version = pattern.sub(lambda found: "\0" if found.re is FILLED and found.string.startswith("!", found.end()) else "", version)
-            versions.append(version)
-            if len(versions) > 20:
-                raise ValueError(f"{where}: has too many names such as $1 or $ARGUMENTS inside one another for asink to check. Take some out.")
-    return list(dict.fromkeys(versions))
+    while (version := FILLED.sub(lambda found: "\0" if found.string.startswith("!", found.end()) else "", versions[-1])) != versions[-1]:
+        versions.append(version)
+        if len(versions) > 20:
+            raise ValueError(f"{where}: has too many names such as $1 or $ARGUMENTS inside one another for asink to check. Take some out.")
+    return versions
 
 
 def _outside(path: str, before: str, files: Files) -> bool:
     """Whether the path after an @ could be a file outside the skill. Not a name with no folder, such as @pytest.fixture, or one like
-    @types/node, which aren't files, nor @/ in quotes, as JavaScript imports have it."""
+    @types/node, which aren't files. After a quote or a closing bracket, only one that plainly leads out is, since JavaScript imports
+    "@/lib/x.js" and a shell copies to ${USER}@host:/srv/x.tgz."""
     parts = re.split(r"[\\/]", path)
     if path.startswith(("~", "\\")) or ".." in parts or re.match(r"[A-Za-z]:[\\/]", path):
         return True
+    if before and before in "'\"`)]}>":
+        return False
     if path.startswith("/"):
-        return before not in ("'", '"', "`")
+        return True
     name = re.sub(r"#.*|[.:!?*]+$", "", path).replace("\\ ", " ").removeprefix("./").rstrip("/")
     if name in files or any(rel.startswith(f"{name}/") for rel in files):
         return False
