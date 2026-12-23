@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from .entries import _read_settings, _settings, _settings_text
-from .paths import TOOLS, _apply, _command, _inside, _message, _named, _short, shown, tighten
+from .paths import TOOLS, _apply, _check_way, _command, _find_program, _inside, _message, _named, _short, shown, tighten
 from .source import NOT_SHOWN, SERVER, SOURCE, _read_source, _safe, check_tools, has_key, load_config, parse_sections, random_looking, toml_reason
 
 # Where each tool in config.toml keeps your MCP servers, in your home folder. Both of Grok Build's forms read .cursor/mcp.json.
@@ -409,6 +409,7 @@ def _plan(root: Path, servers: list[Server], tools: list[str], record: dict[str,
 def _read_file(root: Path, tool: str) -> str:
     """A tool's settings, or nothing if there's no file. Codex's keep their line endings, since asink edits them as text."""
     rel = SERVER_FILES[tool]
+    _check_way(root, rel)
     path = root / rel
     if not path.exists():
         return ""
@@ -544,18 +545,13 @@ def _toml_value(value: str | list | dict) -> str:
 
 
 def _find_claude(root: Path, windows: bool = os.name == "nt") -> str:
-    """The claude program's full path, from the full paths on PATH only, and never the current folder, where a cloned
-    repository could leave one."""
-    program = "claude.exe" if windows else "claude"
-    for entry in os.environ.get("PATH", "").split(os.pathsep):
-        folder = Path(entry.strip('"') if windows else entry)
-        path = folder / program
-        if folder.is_absolute() and path.is_file() and os.access(path, os.X_OK) and not folder.samefile(Path.cwd()):
-            return str(path)
+    """The claude program's full path, or an error that says how to go on without one."""
+    if program := _find_program("claude", windows):
+        return program
     # cmd.exe, which would run a claude.cmd, reads the quotes and symbols in a server's JSON as its own.
     why = " asink can't use claude.cmd, since cmd.exe would misread what it's given." if windows else ""
     raise ValueError(
-        f"asink changes Claude Code's MCP servers with its own command, and there's no {program} in the folders on your PATH.{why} "
+        f"asink changes Claude Code's MCP servers with its own command, and there's no {'claude.exe' if windows else 'claude'} in the folders on your PATH.{why} "
         f"Install Claude Code, or add its folder to your PATH, then run {_command(root, 'sync')}."
     )
 
@@ -605,6 +601,7 @@ def _change_claude(root: Path, name: str, entry: dict | None, plan: FilePlan, li
 
 def _read_record(root: Path) -> dict[str, dict[str, list[dict]]]:
     """What asink wrote, as each file's servers, and each one's entries. Without it, every server is yours."""
+    _check_way(root, RECORD)
     path = root / RECORD
     if not path.exists():
         return {}

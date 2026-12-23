@@ -20,6 +20,7 @@ jobs:
   test:
     name: test (${{ matrix.os }}, ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20  # the slowest takes about 5. Without this, a test that hangs would run for six hours.
     permissions:
       contents: read
     env:
@@ -42,7 +43,10 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync
-      - run: uv run pytest -q
+      - run: uv run pytest -q -rfEs  # names each test that failed or was skipped, and why
+      # By name, so the log shows that these ran on Windows, even if a test above failed.
+      - if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: uv run pytest -v -k "check_is_what_keeps_a_link or program_in_the_current_folder"
 
   # The one check branch protection requires, so the matrix can change freely.
   tests-pass:

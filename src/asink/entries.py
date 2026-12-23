@@ -18,10 +18,10 @@ from pathlib import Path
 from . import __version__
 from .hooks import (
     APPROVE, ENTRY_TIMEOUT, EVENT, GATE_NOTES, GATES, LIMITS, SCRIPTS, SHELL_TOOLS, Files, Hook, _described, _sum, account_home, ai_mark, approval_problem,
-    by_hand, check_hooks, check_scripts, find_program, load_hooks, own_terminal, read_scripts,
+    by_hand, check_hooks, check_scripts, load_hooks, own_terminal, read_scripts,
 )
 from .paths import (
-    FLAT_HOOK_FILE, GROUPED_HOOK_FILE, HOOK_FILES, HOOK_GROUP, TOOLS, _apply, _at, _command, _from_home,
+    FLAT_HOOK_FILE, GROUPED_HOOK_FILE, HOOK_FILES, HOOK_GROUP, TOOLS, _apply, _at, _check_way, _command, _find_program, _from_home,
     _message, _named, _read, _reason, escaped, is_home, project_here, shown,
 )
 from .source import CONFIG, load_config
@@ -139,6 +139,7 @@ def _hook_rewrites(root: Path) -> tuple[dict[str, tuple[str, list[str]]], list[E
         rel = _at(root, setting)
         path = root / rel
         try:
+            _check_way(root, rel)
             raw = _read_settings(path, rel) if path.exists() else ""
             if HOOK_COMMAND not in raw:
                 continue  # no hook of asink's
@@ -441,6 +442,7 @@ def _gate(root: Path, setting: str, wanted: bool) -> Gate | None:
     where it is, since Codex trusts a hook by its place, yours too."""
     tool, event, closed = GATES[setting]
     rel, grouped, flat = _at(root, setting), setting == GROUPED_HOOK_FILE, setting == FLAT_HOOK_FILE
+    _check_way(root, rel)
     if not wanted and (not (root / rel).exists() or GATE_COMMAND.encode() not in (root / rel).read_bytes()):
         return None  # before it's read as text, so a file that's broken, but not asink's to change, isn't an error here
     raw = _read_settings(root / rel, rel) if (root / rel).exists() else "{}"
@@ -517,6 +519,7 @@ def _checked(root: Path) -> tuple[list[Hook], Files, list[str], list[str]]:
 def _reviewed(root: Path) -> dict | None:
     """The gate you said you had reviewed in Codex, or None if there's none, or asink can't tell."""
     try:
+        _check_way(root, PLACE)
         return _settings(_read_settings(root / PLACE, PLACE), PLACE)
     except (OSError, ValueError):
         return None
@@ -565,10 +568,12 @@ def _old_tools(root: Path, gates: dict[str, Gate]) -> list[str]:
     for tool in dict.fromkeys(GATES[setting][0] for setting, gate in gates.items() if gate.place):
         if tool not in FIRST_CLOSED:
             continue
-        program, first, then = FIRST_CLOSED[tool]
+        command, first, then = FIRST_CLOSED[tool]
+        if (program := _find_program(command)) is None:
+            continue
         try:
-            ran = subprocess.run([find_program(root, program), "--version"], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
-        except (OSError, ValueError, subprocess.SubprocessError):
+            ran = subprocess.run([program, "--version"], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
             continue
         found = re.search(rb"\b(\d+)\.(\d+)\.(\d+)", ran.stdout)
         if found and tuple(map(int, found.groups())) < first:

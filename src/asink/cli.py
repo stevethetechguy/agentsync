@@ -9,7 +9,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -21,11 +20,11 @@ from .entries import _check_hook_commands, _check_python, _hook_files, _hook_not
 from .hooks import approve, hook_reply, run_hooks
 from .mcp import report_servers, server_notice, sync_servers
 from .paths import (
-    CODEX_FOLDER, HOOK_FILES, MARKDOWN_FOLDERS, TOOLS, _at, _command, _copy_folders,
-    _from_home, _inside, _message, _named, _read, _real, check_version, escaped, find_root, is_home, shown,
+    CODEX_FOLDER, HOOK_FILES, MARKDOWN_FOLDERS, SKILL_COPIES, TOOLS, _at, _check_way, _command, _copy_folders, _find_program,
+    _from_home, _inside, _message, _named, _read, _real, _windows_order, check_version, escaped, find_root, is_home, shown,
 )
 from .permissions import permission_notice, report_permissions, sync_permissions
-from .skills import make_changes, plan_skills, report_skills, watched_skills
+from .skills import SKILLS, make_changes, plan_skills, report_skills, watched_skills
 from .source import CONFIG, LOCAL, LOCAL_SOURCE, SOURCE, Agent, check_tools, load_agents, load_config, read_agents
 
 GITIGNORE_HEADER = "# asink: local agents and their copies"
@@ -110,6 +109,8 @@ STAND_INS = {
     f"asink{extension}"
     for extension in (".com", ".exe", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msc", ".cpl", ".py", ".pyw", ".ps1")
 }
+# Every file and folder asink may open in a project, but for the files in the copies' folders. _check_ways looks where each leads first.
+PROJECT_PATHS = (SOURCE, LOCAL_SOURCE, CONFIG, ".gitignore", ".agents", *MARKDOWN_FOLDERS.values(), CODEX_FOLDER, SKILLS, SKILL_COPIES, *HOOK_FILES)
 
 
 # Writing each tool's format.
@@ -198,6 +199,12 @@ def _string(value: str) -> str:
 # Syncing.
 
 
+def _check_ways(root: Path) -> None:
+    """_check_way for each of PROJECT_PATHS, before a command opens any."""
+    for rel in PROJECT_PATHS:
+        _check_way(root, rel)
+
+
 def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None] | None = None) -> dict[str, str | None]:
     """Every change to make, as each file's new text, or None to remove it: the files given, by
     init, then the .gitignore lines that keep local agents out of git, then the copies, with the
@@ -206,6 +213,7 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
     you make in a tool's folder are left alone. A copy edited by hand is an error, never
     overwritten, and so is an agent's limit that a tool can't enforce, a symlink that gives two tools
     one file for different copies, and a change one takes out of the project, all before any is made."""
+    _check_ways(root)
     _no_stand_ins(root)
     # next, so a project without asink's files hears about agents.toml, unless init is starting it
     agents = load_agents(root, missing_ok=SOURCE in (files or {}))
@@ -220,9 +228,11 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
                 wanted[rel] = _fingerprinted(render_codex(agent) if fmt == "codex" else render_markdown(fmt, agent))
                 if agent.limited:
                     limited[rel] = tool, agent.name
-    current = {  # but not files whose names start with a dot: no copy's does, and _write writes those first
-        f"{folder}/{path.name}": _read(path) for folder in _copy_folders(root) for path in sorted((root / folder).glob("[!.]*"))
-    }
+    current = {}
+    for folder in _copy_folders(root):
+        for path in sorted((root / folder).glob("[!.]*")):  # not names that start with a dot: no copy's does, and _write writes those first
+            _check_way(root, rel := f"{folder}/{path.name}")
+            current[rel] = _read(path)
     writes = {rel: text for rel, text in wanted.items() if current.get(rel) != text}
     needed, folded = _check_links(root, wanted), {rel.casefold(): rel for rel in wanted}
 
@@ -336,6 +346,7 @@ def _check_reach(root: Path, tools: list[str], limited: dict[str, tuple[str, str
         while todo:
             path = todo.pop()  # as the tool reaches it, from root
             try:
+                _check_way(root, path)
                 real = _real(root / path)
                 place = place_of(real)
                 for rel, copy, above in holds.get(place, ()):
@@ -403,7 +414,7 @@ def _hops(path: Path) -> list[tuple[int, int, str]]:
             hops.append(_place(_real(path.parent) / path.name))
             if not path.is_symlink():
                 return hops
-            path = _real(path.parent) / os.readlink(path)  # from where the link is, as its folder may be linked too
+            path = _real(path.parent) / _windows_order(os.readlink(path))  # from where the link is, as its folder may be linked too
     except OSError:
         return []
 
@@ -437,7 +448,7 @@ def _links_on(root: Path, rel: str) -> dict[str, bool]:
             if home and not link.startswith("."):  # shown() writes ~/ only before a path that starts with a dot
                 link = _from_home(place)
             links.setdefault(link, inner)
-            target = Path(os.readlink(place).removeprefix("\\\\?\\"))  # which Windows puts before a whole path
+            target = Path(_windows_order(os.readlink(place).removeprefix("\\\\?\\")))  # which Windows puts before a whole path
             place = Path(target.anchor) if target.is_absolute() else place.parent
             parts += [(part, inner) for part in reversed(target.parts[1:] if target.is_absolute() else target.parts)]
     return links
@@ -453,7 +464,9 @@ def _no_stand_ins(root: Path) -> None:
     found, names = [], _stand_ins()
     for folder in ("", ".asink/", ".agents/"):
         try:
-            found += sorted(f"{folder}{path.name}" for path in (root / folder).iterdir() if path.name.casefold() in names and path.is_file())
+            for name in sorted(path.name for path in (root / folder).iterdir() if path.name.casefold() in names):
+                _check_way(root, f"{folder}{name}")
+                found += [f"{folder}{name}"] if (root / folder / name).is_file() else []
         except OSError:  # no such folder
             pass
     if found:
@@ -496,6 +509,10 @@ def report(root: Path) -> tuple[list[str], bool]:
 
     lines = []
     try:
+        _check_ways(root)
+    except ValueError as error:
+        return ready([f"error  {_message(error)}"]), False
+    try:
         _no_stand_ins(root)  # whether or not asink's files are fine, since it's about what a hook runs
     except ValueError as error:
         lines.append(f"error  {_message(error)}")
@@ -529,7 +546,11 @@ def watch(root: Path, interval: float = 0.5, should_stop: Callable[[], bool] = l
         try:
             # Compare contents, not timestamps: Windows updates a file's timestamp only
             # every ~16 ms, so a second quick save can keep the same one.
-            current = [_read(root / name) for name in (SOURCE, LOCAL_SOURCE)] + [watched_skills(root)]
+            try:
+                _check_ways(root)  # each time, as a git pull can add a link
+                current = [_read(root / name) for name in (SOURCE, LOCAL_SOURCE)] + [watched_skills(root)]
+            except ValueError as error:
+                current = str(error)  # which sync gives below, once, not on every turn
             if current != last:
                 last = current
                 for change in sync(root):
@@ -586,6 +607,7 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
     if is_home(root):
         _check_python()
         _check_hook_commands(root, tools)
+    _check_ways(root)
     files: dict[str, str | None] = {}  # each file init changes, and its new text, or None to remove it
     config = CONFIG_HEADER.format(init=_command(root, "init")) + f"tools = [{', '.join(json.dumps(tool) for tool in tools)}]\n"
     if _read(root / CONFIG) != config:
@@ -628,7 +650,8 @@ def upgrade(version: str | None = None) -> None:
     else:
         raise ValueError(f"asink upgrades itself only when uv or pipx installed it. Run: pip install asink-cli=={target}")
     print(f"asink {__version__} -> {target}: {' '.join(command)}", flush=True)
-    if not shutil.which(command[0]) or subprocess.run(command).returncode:
+    program = _find_program(command[0])  # by its full path, since Windows looks for a name in the current folder first
+    if program is None or subprocess.run([program, *command[1:]]).returncode:
         raise ValueError(f"the upgrade didn't finish. Run it yourself: {' '.join(command)}")
 
 
