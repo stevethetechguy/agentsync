@@ -51,7 +51,7 @@ KEY = re.compile(
 # Starts that are also how ordinary names begin, as in sk-learn and npm_config_registry, so what follows must look random too, or be about as
 # long as a key with no break in it.
 KEY_OR_WORD = re.compile(r"(?<![A-Za-z0-9])(?:sk|npm|hf|gsk|pypi|xai|xapp|tvly|figd|ntn|glsa|dop_v1|lin_api|whsec|[srp]k_(?:live|test))[_-]([\w-]+)")
-_LONG = re.compile(r"(?=[A-Za-z]*\d)[A-Za-z0-9]{24}")
+_LONG = re.compile(r"(?=[A-Za-z]{0,23}\d)[A-Za-z0-9]{24}")
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 
 
@@ -74,7 +74,7 @@ def has_key(text: str) -> bool:
 def _safe(name: str, quote: str = "") -> str:
     """A name from asink's own files, for a message, as _named gives it, unless it could be a key. Hiding a name costs less than
     refusing one, so any long run of letters and digits counts."""
-    hidden = has_key(name) or UUID.search(name) or re.search(r"(?=[A-Za-z]*\d)[A-Za-z0-9]{16}", name)
+    hidden = has_key(name) or UUID.search(name) or re.search(r"(?=[A-Za-z]{0,15}\d)[A-Za-z0-9]{16}", name)
     return "(not shown, in case it's a key)" if hidden else _named(name, quote)
 
 
@@ -202,7 +202,7 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False, home: b
         instructions = fields["instructions"].replace("\r\n", "\n").replace("\r", "\n")
         # Spaces at the ends of lines, and blank lines at the end, go: whitespace fixers such as pre-commit's
         # would take them out of the copies, which asink would then see as edited by hand.
-        instructions = re.sub(r"[ \t\v\f]+$", "", instructions, flags=re.MULTILINE).rstrip("\n") + "\n"
+        instructions = re.sub(r"(?<![ \t\v\f])[ \t\v\f]+$", "", instructions, flags=re.MULTILINE).rstrip("\n") + "\n"
         agents.append(Agent(
             name, fields["description"], readonly, instructions, local, tuple(fields.get("tools", ())),
             can=tuple(word for word in WORDS if word in fields["can"]) if "can" in fields else None,
@@ -301,7 +301,7 @@ def load_config(root: Path, missing_ok: bool = False) -> list[str]:
             raise ValueError(f"{CONFIG}: unknown setting {_safe(key, "'")}. The only setting is tools.")
     if "tools" not in settings:
         raise ValueError(f'{CONFIG}: needs tools, such as tools = ["claude-code", "codex"]')
-    return check_tools(settings["tools"], CONFIG)
+    return list(dict.fromkeys(check_tools(settings["tools"], CONFIG)))  # each once, since every agent goes to each
 
 
 def check_tools(tools: object, where: str) -> list[str]:
