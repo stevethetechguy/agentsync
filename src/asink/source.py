@@ -59,14 +59,19 @@ class Agent:
         return f"{self.name}{LOCAL}" if self.local else self.name
 
 
-def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list[Agent]:
+def parse_sections(text: str, filename: str) -> dict:
+    """An agents file's TOML, or an error that says what's wrong with it."""
     text = text.replace("\r\n", "\n")
     if CONFLICT_MARKER.search(text):
         raise ValueError(f"{filename}: has merge conflict markers. Resolve the conflict, then run asink sync.")
     try:
-        data = tomllib.loads(text)
+        return tomllib.loads(text)
     except (tomllib.TOMLDecodeError, RecursionError) as error:
         raise ValueError(f"{filename}: {_reason(error)}") from None
+
+
+def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list[Agent]:
+    data = parse_sections(text, filename)
     for key in data:
         if key == "mcp":
             raise ValueError(
