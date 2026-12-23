@@ -95,12 +95,16 @@ def _command(root: Path, name: str) -> str:
     return f"asink {name} --global" if is_home(root) else f"asink {name}"
 
 
+def escaped(text: str) -> str:
+    """text on one line. Characters that aren't printable, such as control characters and every kind of
+    line break, are escaped, so a file name can't add a line or send your terminal escape codes."""
+    return "".join(char if char.isprintable() else ascii(char)[1:-1] for char in text)
+
+
 def shown(text: str, root: Path) -> str:
-    """A line of text for you or the AI. Characters that aren't printable, such as control
-    characters and every kind of line break, are escaped, so a file name can't add a line or send
-    your terminal escape codes. Paths in your home folder are written from ~/, so neither you
-    nor the AI takes ~/.asink/agents.toml for a project's .asink/agents.toml."""
-    text = "".join(char if char.isprintable() else ascii(char)[1:-1] for char in text)
+    """A line of text for you or the AI, escaped. Paths in your home folder are written from ~/, so neither
+    you nor the AI takes ~/.asink/agents.toml for a project's .asink/agents.toml."""
+    text = escaped(text)
     return re.sub(r"(?<![\w/\\~])\.(?=[a-z])", "~/.", text) if is_home(root) else text  # not in C:\Users\sam\.claude
 
 
@@ -109,10 +113,10 @@ def _copy_folders(root: Path) -> tuple[str, ...]:
     return (*(_at(root, folder) for folder in MARKDOWN_FOLDERS.values()), CODEX_FOLDER)
 
 
-def _apply(root: Path, changes: dict[str, str | None]) -> list[str]:
+def _apply(root: Path, changes: dict[str, str | None], private: bool = False) -> list[str]:
     """Make the changes plan() checked, and say what they were. Old files go first, so removing
     Reviewer.md can't take the reviewer.md written in its place. A copy is written whole, and a
-    file of yours, such as .gitignore, updated."""
+    file of yours, such as .gitignore, updated. With private, only you can read what's written."""
     copies = _copy_folders(root)
     said = [
         f"{'removed' if text is None else 'updated' if rel.rpartition('/')[0] not in copies and (root / rel).exists() else 'wrote'} {_named(rel)}"
@@ -122,7 +126,7 @@ def _apply(root: Path, changes: dict[str, str | None]) -> list[str]:
         _remove(root, rel)
     for rel, text in changes.items():
         if text is not None:
-            _write(root, rel, text)
+            _write(root, rel, text, private)
     return said
 
 
@@ -219,19 +223,19 @@ def _inside(root: Path, rel: str) -> Path:
     return place
 
 
-def _write(root: Path, rel: str, text: str) -> None:
+def _write(root: Path, rel: str, text: str, private: bool = False) -> None:
     """Write a new file beside the old one, then move it into place, so asink running in another
     hook never reads half a file. A symlink is followed, and stays one, as dotfiles need."""
     place = _inside(root, rel)
     place.parent.mkdir(parents=True, exist_ok=True)
     new = place.with_name(f".{place.name}.{os.urandom(4).hex()}.tmp")  # starts with a dot, so plan() skips it
-    mode = place.stat().st_mode & 0o777 if place.exists() else 0o666  # yours, so a file you keep private stays so
+    mode = 0o600 if private else place.stat().st_mode & 0o777 if place.exists() else 0o666  # yours, so a file you keep private stays so
     try:
         # "x" never opens a symlink left there. surrogateescape writes back bytes that weren't UTF-8.
         made = lambda path, flags: os.open(path, flags, mode)  # private from the start, before it holds any text
         with open(new, "x", encoding="utf-8", errors="surrogateescape", newline="\n", opener=made) as file:
             file.write(text)
-        if place.exists():
+        if place.exists() and not private:
             shutil.copymode(place, new)  # exactly, as your umask may have left out some of it
         for wait in (0.05, 0.1, 0.2, 0.4):  # Windows can't replace a file another hook has open, so wait a moment
             try:
@@ -241,6 +245,13 @@ def _write(root: Path, rel: str, text: str) -> None:
         os.replace(new, place)
     finally:
         new.unlink(missing_ok=True)
+
+
+def tighten(root: Path, rel: str) -> None:
+    """Let only you read a file, if others can. Windows has no such modes, and your home folder is yours there."""
+    place = _inside(root, rel)
+    if os.name != "nt" and place.stat().st_mode & 0o077:
+        place.chmod(0o600)
 
 
 def _remove(root: Path, rel: str) -> None:
