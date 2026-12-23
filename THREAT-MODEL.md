@@ -115,13 +115,13 @@ The sync hooks are built. The rows about your own hooks are **Planned**: step 1 
 | Threat | Mitigation | Status |
 |---|---|---|
 | A cloned repository adds an `allow`, so its code runs without a question | `[permissions.<name>]` in a project is an error | Mitigated |
-| Something in a session changes your rules through asink | Only `sync --global` and `init --global` change them, and they print each change. A hook only says they're out of date. The AI can run those commands if it can run a shell. | Partly |
+| Something in a session changes your rules through asink | Only `sync --global` and `init --global` change them, and they print each change. Without a terminal, they never add an `allow`, or remove or weaken an `ask` or `deny` (provisional). An AI that gets a terminal, or edits the tools' files itself, gets past that. | Partly |
 | A command breaks out of its rule and allows more | Commands hold only characters that mean nothing special in any tool's rules | Mitigated |
-| An `allow` covers more than it seems to | Shells and programs that start others are refused when nothing follows them. Options that take a value get past that, as in `sudo -u root`, and no list is complete. | Partly |
+| An `allow` covers more than it seems to | A shell, or a program that starts others, is refused unless what it runs comes right after it. No list is complete. | Partly |
 | An `allow` lets a command leave the sandbox | asink writes no `allow` for Codex or Antigravity | Mitigated |
-| asink removes or loosens a rule of yours | A record says which rules are asink's, and without it, every rule is yours. But in Gemini CLI the highest number wins, so asink's `allow` beats a `deny` of yours with a lower one, and applies in plan mode too. | Partly |
-| A tool ignores a rule that asink reports as set | `check` compares files, not what a tool does with them. It names the parts of Grok Build and Antigravity that take no limits. A Gemini CLI project you trust can replace all your rules, and asink doesn't look at `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. | Partly |
-| `check` repeats a secret from a rule of yours | Without a record, it lists your rules that look like asink's, and doesn't look for keys in them | Open |
+| asink removes or loosens a rule of yours | A record says which rules are asink's, and without it, every rule is yours. In Gemini CLI, where the highest number wins, `allow` has the lowest and stays out of plan mode. `ask` can still turn a `deny` of yours with a lower number into a question. | Partly |
+| A tool ignores a rule that asink reports as set | `check` compares files, not what a tool does with them. It names the parts of Grok Build and Antigravity that take no limits. A Gemini CLI project you trust can replace all your rules, and rules don't follow `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, though `check` says if one is set. | Partly |
+| `check` repeats a secret from a rule of yours | It lists your rules that look like asink's, but hides those that seem to hold a key. One it can't recognise is shown. | Partly |
 
 ### Releases (B9)
 
@@ -150,6 +150,7 @@ The sync hooks are built. The rows about your own hooks are **Planned**: step 1 
 | A project's environment can change what your hook's script imports, and so let a command through | As for asink's Python: by then the tool trusts the project. `-I` in `run` closes it for `PYTHONPATH`. | **Proposed** | As for asink's Python |
 | A Gemini CLI project you trust can switch off every rule in your home folder | The switch, `policyPaths`, is the tool's. The README says to look for it before you trust a project. | **Proposed** | Gemini CLI lets your own rules win |
 | After Grok Build's `/import-claude`, an `allow` you remove from asink lives on in Grok Build's own settings | asink doesn't edit that file. The README says to remove it by hand. | **Proposed** | asink writes Grok Build's own rules |
+| In Gemini CLI, asink's `ask` can turn your own `deny` into a question | A lower number would let your own `allow` beat asink's `ask`. The README says to give your `deny` 999. | **Proposed** | Gemini CLI lets the strictest rule win |
 | An `allow` can cover a program that runs anything, such as `python` or `make` | No list is complete, and you wrote the rule. The README says so. | **Proposed** | Rules come from anywhere but your own file |
 | A skill's `@path` after a quote or closing bracket can pass | Claude Code doesn't seem to read one there, though its docs don't say. A repository can commit `.claude/skills/` itself anyway. | Maintainer, 2026-12-23 | Claude Code documents where an `@path` counts |
 | A skill's folder, swapped for a link and back while asink reads it, can bring in outside text | It needs a program already running as you | Maintainer, 2026-12-23 | Skills are read from anywhere but your own files |
@@ -165,7 +166,7 @@ The sync hooks are built. The rows about your own hooks are **Planned**: step 1 
 | Injected fields and text | A closed list of fields, one escaping function per format, `_named` and `escaped` | Tests with hostile values |
 | Limits a tool can't enforce | The `LIMITS` table in `cli.py` | A test for each row. Checked in the real tools on each release. |
 | Power from a project | MCP servers, and hooks and permissions (both **Planned**), are refused outside your home folder | Tests |
-| Home settings changed behind your back | MCP servers, hook entries and permissions change only when you run asink | Tests that a hook changes none of them |
+| Home settings changed behind your back | MCP servers, hook entries and permissions change only when you run asink, and permissions loosen only in a terminal (provisional) | Tests that a hook changes none of them, and of each way to loosen a rule |
 | Unapproved hooks (**Planned**) | The approval record, checked before any hook runs | A test for each kind of edit and deletion |
 | Hooks switched off by a project (**Planned**) | The random group name in Antigravity, and the README's wording | A real run in each tool on each release |
 | Copies out of date | `asink check` in CI, or as a pre-commit hook | Your own project's setup |
