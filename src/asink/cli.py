@@ -23,6 +23,7 @@ from .paths import (
     CODEX_FOLDER, HOOK_FILES, MARKDOWN_FOLDERS, SKILL_COPIES, TOOLS, _at, _check_way, _command, _copy_folders, _find_program,
     _from_home, _inside, _message, _named, _read, _real, _windows_order, check_version, escaped, find_root, is_home, shown,
 )
+from .permissions import permission_notice, report_permissions, sync_permissions
 from .skills import SKILLS, make_changes, plan_skills, report_skills, watched_skills
 from .source import CONFIG, LOCAL, LOCAL_SOURCE, SOURCE, Agent, check_tools, load_agents, load_config, read_agents
 
@@ -530,11 +531,12 @@ def report(root: Path) -> tuple[list[str], bool]:
     hooks = _hook_problems(root) if is_home(root) else []
     servers, servers_ok = report_servers(root) if is_home(root) else ([], True)
     gates, gates_ok = report_gates(root) if is_home(root) else ([], True)
+    permissions, permissions_ok = report_permissions(root) if is_home(root) else ([], True)
     if problems:
         copies = [*(f"error  {problem}" for problem in problems), f"       Run {_command(root, 'sync')} to update them."]
     else:
         copies = ["ok     The copies in each tool's folder are up to date."]
-    return ready([*lines, *copies, *hooks]) + gates + ready(servers), not problems and not hooks and gates_ok and servers_ok
+    return ready([*lines, *copies, *hooks]) + gates + ready(servers) + permissions, not problems and not hooks and gates_ok and servers_ok and permissions_ok
 
 
 def watch(root: Path, interval: float = 0.5, should_stop: Callable[[], bool] = lambda: False) -> None:
@@ -708,8 +710,8 @@ def main(argv: list[str] | None = None) -> int:
         return failed(error)
 
     def add_rest(said: list[str]) -> int:
-        """Update the entries that run your hooks, then your MCP servers, in your home folder only, and say what changed, but for a file
-        already said to be updated. By hand only, never from a hook."""
+        """Update the entries that run your hooks, then your MCP servers, then your permission rules, in your home folder only, and say
+        what changed, but for a file already said to be updated. By hand only, never from a hook."""
         if not is_home(root):
             return 0
         lines, wrong = sync_gates(root)
@@ -723,7 +725,12 @@ def main(argv: list[str] | None = None) -> int:
             print(escaped(change))  # not shown(), which would write ~/ before an argument such as .config
         for problem in problems:
             failed(ValueError(shown(problem, root)))
-        return 1 if problems or wrong else 0
+        changes, refused = sync_permissions(root)
+        for change in changes:
+            print(change)
+        for problem in refused:
+            failed(ValueError(problem))
+        return 1 if problems or wrong or refused else 0
 
     root = Path.home() if getattr(args, "home", False) else find_root(Path.cwd())
     try:
@@ -766,7 +773,7 @@ def main(argv: list[str] | None = None) -> int:
                 for problem in problems:
                     failed(ValueError(shown(problem, root)))
                 return add_rest(changes) or (1 if problems else 0)
-            elif is_home(root) and args.hook in ("SessionStart", "sessionStart") and (notice := "\n".join(filter(None, [_hook_notice(root), gate_notice(root), server_notice(root)]))):
+            elif is_home(root) and args.hook in ("SessionStart", "sessionStart") and (notice := "\n".join(filter(None, [_hook_notice(root), gate_notice(root), server_notice(root), permission_notice(root)]))):
                 # systemMessage, which these tools show you, not the AI. Antigravity has nothing like it, and the
                 # Agents Window shows nothing at a session's start, so they say nothing.
                 print(json.dumps({"systemMessage": notice}))

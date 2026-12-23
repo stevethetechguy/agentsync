@@ -115,14 +115,14 @@ def parse_sections(text: str, filename: str) -> dict:
 
 
 def parse_agents(text: str, filename: str = SOURCE, local: bool = False, home: bool = False) -> list[Agent]:
-    """The agents in an agents file. Only the one in your home folder can have [mcp.<name>] and
-    [hooks.<name>] sections too, which mcp.py and hooks.py read."""
+    """The agents in an agents file. Only the one in your home folder can have [mcp.<name>],
+    [hooks.<name>] and [permissions.<name>] sections too, which mcp.py, hooks.py and permissions.py read."""
     data = parse_sections(text, filename)
     for key in data:
         if key == "skills":
             _check_skills(data[key], filename, local)
             continue
-        if key in ("mcp", "hooks") and home:
+        if key in ("mcp", "hooks", "permissions") and home:
             continue
         if key == "mcp":
             raise ValueError(
@@ -134,10 +134,15 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False, home: b
                 f"{filename}: hooks can't be defined in a project yet. Define them in [hooks.<name>] sections in ~/.asink/agents.toml, "
                 "then run asink sync --global."
             )
+        if key == "permissions":
+            raise ValueError(
+                f"{filename}: permissions can't be set in a project, since a cloned repository could allow its own code to run without asking you. "
+                "Set them in [permissions.<name>] sections in ~/.asink/agents.toml, then run asink sync --global."
+            )
         if key != "agents":
             raise ValueError(
                 f"{filename}: unknown section {_safe(key, "'")}. Agents go in [agents.<name>] sections, [skills] turns on copying skills, "
-                "and MCP servers and hooks go in [mcp.<name>] and [hooks.<name>] sections in ~/.asink/agents.toml."
+                "and MCP servers, hooks and permissions go in [mcp.<name>], [hooks.<name>] and [permissions.<name>] sections in ~/.asink/agents.toml."
             )
     sections = data.get("agents", {})
     if not isinstance(sections, dict):
