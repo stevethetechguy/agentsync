@@ -114,23 +114,29 @@ def parse_sections(text: str, filename: str) -> dict:
 
 
 def parse_agents(text: str, filename: str = SOURCE, local: bool = False, home: bool = False) -> list[Agent]:
-    """The agents in an agents file. Only the one in your home folder can have [mcp.<name>] sections too, which mcp.py reads."""
+    """The agents in an agents file. Only the one in your home folder can have [mcp.<name>] and
+    [permissions.<name>] sections too, which mcp.py and permissions.py read."""
     data = parse_sections(text, filename)
     for key in data:
         if key == "skills":
             _check_skills(data[key], filename, local)
             continue
-        if key == "mcp" and home:
+        if key in ("mcp", "permissions") and home:
             continue
         if key == "mcp":
             raise ValueError(
                 f"{filename}: MCP servers can't be defined in a project, since a definition starts a program, and a cloned repository could "
                 "bring one. Define them in [mcp.<name>] sections in ~/.asink/agents.toml, then run asink sync --global."
             )
+        if key == "permissions":
+            raise ValueError(
+                f"{filename}: permissions can't be set in a project, since a cloned repository could allow its own code to run without asking you. "
+                "Set them in [permissions.<name>] sections in ~/.asink/agents.toml, then run asink sync --global."
+            )
         if key != "agents":
             raise ValueError(
                 f"{filename}: unknown section {_safe(key, "'")}. Agents go in [agents.<name>] sections, [skills] turns on copying skills, "
-                "and MCP servers go in [mcp.<name>] sections in ~/.asink/agents.toml."
+                "and MCP servers and permissions go in [mcp.<name>] and [permissions.<name>] sections in ~/.asink/agents.toml."
             )
     sections = data.get("agents", {})
     if not isinstance(sections, dict):

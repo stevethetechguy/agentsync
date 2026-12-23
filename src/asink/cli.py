@@ -24,6 +24,7 @@ from .paths import (
     CODEX_FOLDER, FLAT_HOOK_FILE, HOOK_FILES, MARKDOWN_FOLDERS, TOOLS, _at, _command, _copy_folders,
     _from_home, _inside, _message, _named, _read, _real, escaped, find_root, is_home, shown,
 )
+from .permissions import permission_notice, report_permissions, sync_permissions
 from .skills import make_changes, plan_skills, report_skills, watched_skills
 from .source import CONFIG, LOCAL, LOCAL_SOURCE, SOURCE, Agent, check_tools, load_agents, load_config, read_agents
 
@@ -481,6 +482,9 @@ def check(root: Path) -> list[str]:
 def report(root: Path) -> tuple[list[str], bool]:
     """What asink check prints: a line for each of asink's files, then the copies, and whether
     all is well. Each file is checked on its own, so you see every problem at once."""
+    def ready(lines: list[str]) -> list[str]:
+        return [shown(line, root) for line in lines]
+
     def status(describe: Callable[[], str]) -> str:
         try:
             return f"ok     {describe()}"
@@ -502,16 +506,19 @@ def report(root: Path) -> tuple[list[str], bool]:
     if not any(line.startswith("error") for line in lines):
         lines += report_skills(root, load_config(root))
     if any(line.startswith("error") for line in lines):
-        return lines + ["       The copies are checked once the errors above are fixed."], False
+        return ready([*lines, "       The copies are checked once the errors above are fixed."]), False
     try:
         problems = check(root)
     except (OSError, ValueError) as error:
-        return lines + [f"error  {_message(error)}"], False
+        return ready([*lines, f"error  {_message(error)}"]), False
     hooks = _hook_problems(root) if is_home(root) else []
     servers, servers_ok = report_servers(root) if is_home(root) else ([], True)
+    permissions, permissions_ok = report_permissions(root) if is_home(root) else ([], True)
     if problems:
-        return lines + [f"error  {problem}" for problem in problems] + [f"       Run {_command(root, 'sync')} to update them."] + hooks + servers, False
-    return lines + ["ok     The copies in each tool's folder are up to date."] + hooks + servers, not hooks and servers_ok
+        copies = [*(f"error  {problem}" for problem in problems), f"       Run {_command(root, 'sync')} to update them."]
+    else:
+        copies = ["ok     The copies in each tool's folder are up to date."]
+    return ready([*lines, *copies, *hooks, *servers]) + permissions, not problems and not hooks and servers_ok and permissions_ok
 
 
 def watch(root: Path, interval: float = 0.5, should_stop: Callable[[], bool] = lambda: False) -> None:
@@ -698,20 +705,27 @@ def main(argv: list[str] | None = None) -> int:
             "Reinstall asink on a newer Python: uv tool install --python 3.14 --reinstall asink-cli, or pipx reinstall --python 3.14 asink-cli."
         ))
 
-    def add_servers() -> int:
-        """Update your MCP servers, in your home folder only, and say what changed. By hand only, never from a hook."""
-        changes, problems = sync_servers(root) if is_home(root) else ([], [])
+    def add_rest() -> int:
+        """Update your MCP servers, then your permission rules, in your home folder only, and say what changed. By hand only, never from a hook."""
+        if not is_home(root):
+            return 0
+        changes, problems = sync_servers(root)
         for change in changes:
             print(escaped(change))  # not shown(), which would write ~/ before an argument such as .config
         for problem in problems:
             failed(ValueError(shown(problem, root)))
-        return 1 if problems else 0
+        changes, wrong = sync_permissions(root)
+        for change in changes:
+            print(change)
+        for problem in wrong:
+            failed(ValueError(problem))
+        return 1 if problems or wrong else 0
 
     root = Path.home() if getattr(args, "home", False) else find_root(Path.cwd())
     try:
         if args.command == "check":
             lines, ok = report(root)
-            print("\n".join(shown(line, root) for line in lines))
+            print("\n".join(lines))
             if not ok:
                 return 1
         elif args.command == "watch":
@@ -728,7 +742,7 @@ def main(argv: list[str] | None = None) -> int:
                 tools = None  # not in a terminal, as in CI: keep config.toml as it is
             for change in init(root, tools):
                 print(shown(change, root))
-            return add_servers()
+            return add_rest()
         else:
             changes = sync(root)
             if not args.hook:  # a hook prints only JSON, which some tools insist on
@@ -739,8 +753,8 @@ def main(argv: list[str] | None = None) -> int:
                     print(shown(change, root))
                 for problem in problems:
                     failed(ValueError(shown(problem, root)))
-                return add_servers() or (1 if problems else 0)
-            elif is_home(root) and args.hook in ("SessionStart", "sessionStart") and (notice := "\n".join(filter(None, [_hook_notice(root), server_notice(root)]))):
+                return add_rest() or (1 if problems else 0)
+            elif is_home(root) and args.hook in ("SessionStart", "sessionStart") and (notice := "\n".join(filter(None, [_hook_notice(root), server_notice(root), permission_notice(root)]))):
                 # systemMessage, which these tools show you, not the AI. Antigravity has nothing like it, and the
                 # Agents Window shows nothing at a session's start, so they say nothing.
                 print(json.dumps({"systemMessage": notice}))
