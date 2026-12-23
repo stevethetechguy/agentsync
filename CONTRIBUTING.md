@@ -13,6 +13,7 @@ The code is in `src/asink/`. Each of these modules imports only from those above
 
 - `paths.py`: finding the project's folder, reading and writing files without following a symlink out of it, showing names and paths in messages, and the tables of tools, their folders and their hooks.
 - `source.py`: reading and checking `agents.toml`, `agents.local.toml` and `config.toml`.
+- `skills.py`: checking the skills in `.agents/skills/`, and working out Claude Code's copies in `.claude/skills/`.
 - `entries.py`: asink's hooks in each tool's settings, and the command your global hooks run.
 - `cli.py`: the commands, and working out and checking each tool's copies.
 
