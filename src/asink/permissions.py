@@ -15,7 +15,7 @@ from pathlib import Path
 from .entries import _read_settings, _settings, _settings_text
 from .hooks import ai_mark, by_hand, own_terminal
 from .mcp import _has_secret, _secret_name
-from .paths import TOOLS, _apply, _command, _inside, _message, _named, _read, _short, escaped, shown, tighten
+from .paths import TOOLS, _apply, _check_way, _command, _inside, _message, _named, _read, _short, escaped, shown, tighten
 from .source import NAME, NOT_SHOWN, SOURCE, WINDOWS_DEVICE, _read_source, _safe, check_tools, has_key, load_config, parse_sections, random_looking
 
 STRICTNESS = {"allow": 0, None: 1, "ask": 2, "deny": 3}  # None: no rule, so the tool decides
@@ -292,6 +292,7 @@ def _wanted(permissions: list[Permissions], tools: list[str]) -> dict[str, dict[
 
 
 def _read_json(root: Path, rel: str) -> tuple[str, dict]:
+    _check_way(root, rel)
     path, name = root / rel, f"~/{rel}"
     raw = _read_settings(path, name) if path.exists() else ""
     settings = _settings(raw if raw.strip() else "{}", name)
@@ -333,11 +334,17 @@ def _plan_settings(root: Path, tool: str, wanted: dict[str, str], recorded: dict
     return plan
 
 
+def _read_own(root: Path, tool: str) -> str | None:
+    """What's in the file that's all asink's, or None if there's none."""
+    _check_way(root, OWN_FILES[tool])
+    return _read(root / OWN_FILES[tool])
+
+
 def _plan_own(root: Path, tool: str, wanted: dict[str, str]) -> FilePlan:
     """What to do with a file that's all asink's. One without its header is yours, and one edited by hand is never overwritten."""
     plan = FilePlan(OWN_FILES[tool])
     path, again = root / plan.rel, f"run {_command(root, 'sync')}"
-    text = _read(path)
+    text = _read_own(root, tool)
     if text is None and path.exists():
         raise Problem(f"~/{plan.rel} isn't a file, so asink can't write its rules there. Move it, then {again}.")
     new = render_own(tool, wanted) if wanted else None
@@ -373,7 +380,7 @@ def _held_back(root: Path, tool: str, wanted: dict[str, str], record: dict[str, 
             commands = dict.fromkeys(_command_in(tool, kind, rule) for rule in ours)
             before |= {command: kind for command in commands if kind != "allow" or set(settings_rules(tool, kind, command)) <= {*ours}}
         yours = {command for command, kind in wanted.items() if kind == "allow" and all(rule in lists.get(kind, []) for rule in settings_rules(tool, kind, command))}
-    elif (text := _read(root / OWN_FILES[tool]) or "").startswith(HEADER):
+    elif (text := _read_own(root, tool) or "").startswith(HEADER):
         before = _own_rules(tool, text)
     kept, held = {}, []
     for command in dict.fromkeys([*wanted, *before]):
@@ -394,7 +401,7 @@ def _plan(root: Path, loosen: bool = True) -> tuple[list[Permissions], list[str]
     """Your permissions, the tools in config.toml, the record, what to change in each tool's file, and what's in the way. Nothing is
     changed if there's a problem. Without loosen, the plans only make rules stricter. No plans if there are no permissions, and nothing of asink's left to take out."""
     permissions, record = load_permissions(root), _read_record(root)
-    if not permissions and not record and not any((_read(root / rel) or "").startswith(HEADER) for rel in OWN_FILES.values()):
+    if not permissions and not record and not any((_read_own(root, tool) or "").startswith(HEADER) for tool in OWN_FILES):
         return [], [], {}, {}, []
     tools = load_config(root)
     check_permissions(permissions, tools)
@@ -424,6 +431,7 @@ def _ready(error: Exception, root: Path) -> str:
 
 def _read_record(root: Path) -> dict[str, dict[str, list[str]]]:
     """The rules asink added, by file and list. Without the record, every rule is yours."""
+    _check_way(root, RECORD)
     path, name = root / RECORD, f"~/{RECORD}"
     if not path.exists():
         return {}

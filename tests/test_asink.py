@@ -21,7 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from asink import cli, entries, hooks, mcp, paths
+from asink import cli, entries, hooks, mcp, paths, permissions
 from asink.cli import ask_tools, check, find_root, init, render_codex, sync, watch
 from asink.source import parse_agents
 
@@ -3199,6 +3199,11 @@ HOME_READERS = {
     **{f"{setting} rewritten": lambda root: raise_first(entries._hook_rewrites(root)[1]) for setting in paths.HOOK_FILES},
     **{f"{rel} servers": functools.partial(lambda tool, root: mcp._read_file(root, tool), tool) for tool, rel in mcp.SERVER_FILES.items()},
     mcp.RECORD: mcp._read_record, hooks.RECORD: hooks._read_record, hooks.SCRIPTS: hooks.read_scripts,
+    **{f"{rel} rules": functools.partial(lambda rel, root: permissions._read_json(root, rel), rel) for rel in permissions.SETTINGS.values()},
+    **{f"{rel} rules": functools.partial(lambda tool, root: permissions._plan_own(root, tool, {}), tool) for tool, rel in permissions.OWN_FILES.items()},
+    **{f"{rel} held back": functools.partial(lambda tool, root: permissions._held_back(root, tool, {}, {}), tool) for tool, rel in {**permissions.SETTINGS, **permissions.OWN_FILES}.items()},
+    **{f"{rel} planned": permissions._plan for rel in permissions.OWN_FILES.values()},
+    permissions.RECORD: permissions._read_record,
 }
 
 
