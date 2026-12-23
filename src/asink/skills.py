@@ -291,9 +291,14 @@ def _own_folder(root: Path) -> Path:
 def _only_skills(folder: Path) -> bool:
     """Whether a folder has nothing in it but skills, yours or asink's, and links, which asink never follows."""
     return not folder.is_dir() or all(
-        path.name.startswith(".") or NOISE.fullmatch(path.name) or path.name in RESERVED or _is_link(path) or (path / SKILL_FILE).is_file() or _is_free(path)
+        path.name.startswith(".") or NOISE.fullmatch(path.name) or path.name in RESERVED or _is_link(path) or _has_skill(path) or _is_free(path)
         for path in folder.iterdir()
     )
+
+
+def _has_skill(folder: Path) -> bool:
+    """Whether a folder has a SKILL.md of its own, not a link to one."""
+    return not _is_link(folder / SKILL_FILE) and (folder / SKILL_FILE).is_file()
 
 
 def _read_copy(name: str, path: Path, wanted: Files) -> Files | None:
@@ -340,14 +345,14 @@ def _is_free(path: Path) -> bool:
     """Whether a copy can go here: there's nothing yet, or only folders and files that aren't part of any skill."""
     if _is_link(path) or path.exists() and not path.is_dir():
         return False
-    return all(NOISE.fullmatch(entry.name) or entry.is_dir() and _is_free(entry) for entry in path.iterdir()) if path.exists() else True
+    return all(NOISE.fullmatch(entry.name) or _is_free(entry) for entry in path.iterdir()) if path.exists() else True
 
 
 def _skill_file(folder: Path) -> bytes | None:
     """The SKILL.md in a folder of .claude/skills/, or None if there's none to read. A link is never asink's."""
     path = folder / SKILL_FILE
     try:
-        return None if _is_link(path) or not path.is_file() else _contents(path, MOST_BYTES)[0]
+        return _contents(path, MOST_BYTES)[0] if _has_skill(folder) else None
     except OSError:
         return None
 

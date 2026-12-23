@@ -713,18 +713,52 @@ def test_a_link_to_a_copy_is_never_taken_for_one(tmp_path):
     assert everything(root / "review") == before and (root / COPY).is_symlink()
 
 
+def watch_links(monkeypatch):
+    """The links that something looks through, rather than at."""
+    followed = []
+    for name in ("is_file", "is_dir", "exists"):
+        def look(path, *args, real=getattr(Path, name), **given):
+            if path.is_symlink():
+                followed.append(path)
+            return real(path, *args, **given)
+        monkeypatch.setattr(Path, name, look)
+    return followed
+
+
 def test_links_are_looked_for_before_what_they_lead_to(tmp_path, monkeypatch):
-    # On Windows, looking at what a link leads to can open a network path.
     root = with_skills(tmp_path)
     put(root)
-    write(tmp_path / "notes", "x")
-    symlink(root / ".agents/skills/link", tmp_path / "notes")
-    symlink(root / ".claude/skills/mine/SKILL.md", tmp_path / "notes")
-    followed, real = [], Path.is_file
-    monkeypatch.setattr(Path, "is_file", lambda path, **given: followed.append(path) if path.is_symlink() else real(path, **given))
+    write(tmp_path / "notes/SKILL.md", REVIEW)
+    symlink(root / ".agents/skills/link", tmp_path / "notes/SKILL.md")
+    symlink(root / ".claude/skills/mine/SKILL.md", tmp_path / "notes/SKILL.md")
+    followed = watch_links(monkeypatch)
     with pytest.raises(ValueError, match=r"skills/link is a link"):
         sync(root)
     assert skills._skill_file(root / ".claude/skills/mine") is None
+    assert followed == []
+
+
+@pytest.mark.parametrize("link", ["mine/SKILL.md", "mine/sub"])
+def test_a_link_in_a_linked_folder_of_copies_is_never_followed(tmp_path, monkeypatch, link):
+    root = with_skills(tmp_path)
+    put(root)
+    write(tmp_path / "notes/SKILL.md", REVIEW)
+    symlink(root / "shared" / link, tmp_path / "notes" / ("SKILL.md" if link.endswith(".md") else ""))
+    symlink(root / ".claude/skills", root / "shared")
+    followed = watch_links(monkeypatch)
+    with pytest.raises(ValueError, match="which isn't a folder only for skills"):
+        sync(root)
+    assert followed == []
+
+
+def test_a_link_in_the_way_of_a_copy_is_never_followed(tmp_path, monkeypatch):
+    root = with_skills(tmp_path)
+    put(root)
+    (tmp_path / "empty").mkdir()
+    symlink(root / COPY / "sub", tmp_path / "empty")
+    followed = watch_links(monkeypatch)
+    with pytest.raises(ValueError, match="is not asink's"):
+        sync(root)
     assert followed == []
 
 
