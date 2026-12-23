@@ -1,0 +1,31 @@
+@startuml
+title MCP servers (proposed 2026-12-23, not approved): asink sync --global, with its error branches
+
+actor "You" as you
+participant "asink sync --global" as asink
+database "~/.asink/agents.toml" as source
+database "~/.asink/mcp.json\n(record)" as record
+participant "claude mcp" as claude
+database "The other tools'\nhome settings" as files
+
+you -> asink : run by hand, never by a hook
+asink -> source : read [mcp.<name>]
+asink -> record : read what asink wrote before
+asink -> files : read each tool's servers (and Claude Code's file)
+asink -> asink : plan every change; parse Codex's new text with tomllib
+
+alt a bad field, a literal secret, a tool that can't take a variable,\nyour own server with the same name, asink's entry changed by hand,\na file that can't be parsed, or no claude on PATH
+  asink --> you : error that names the file, the server and the fix.\nNothing is written.
+else every check passes
+  asink -> record : write the old and new values
+  asink -> claude : remove, then add-json, for each changed server
+  alt claude mcp fails
+    claude --> asink : error
+    asink --> you : error. The record still holds both values,\nso the next sync finishes the work.
+  else
+    asink -> files : read again, change only asink's servers, replace the file
+    asink -> record : keep only the new values
+    asink --> you : each server added, changed or removed
+  end
+end
+@enduml
