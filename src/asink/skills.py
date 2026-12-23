@@ -512,7 +512,9 @@ def _is_whole(folder: Path, text: bytes | None) -> bool:
 
 def _written(name: str, folder: Path) -> set[bytes]:
     """The sums of the files in a copy that asink can show it wrote, by its mark or its fingerprint. A mark another sync writes meanwhile
-    can list files this one didn't see, and would be lost under this one's, so it all counts only if SKILL.md is the same before and after."""
+    can list files this one didn't see, and would be lost under this one's, so it's all read again until SKILL.md is the same before and after.
+    After 20 tries the last sums are used anyway. That's harmless: each is still of a file asink wrote, so at worst one is missing, and a later
+    sync stops with an error instead of changing that file."""
     after = _skill_file(folder)
     for _ in range(20):
         text, sums = after, _marked(name, after)
