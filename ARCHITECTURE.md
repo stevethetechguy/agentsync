@@ -697,6 +697,7 @@ Decided by the owner on 2026-12-23, each as recommended. H1 was approved subject
 - **An entry is all asink's.** `sync` takes out a field you added, since one such as `async` would open the gate.
 - **`run`'s files.** An argument that names a file in your home folder outside `.asink/hooks/` is refused, whether or not it's a script. So is a first item that's a script given by its path. One found by name on PATH gets a `note`.
 - **Grok Build's `toolInputTruncated`** blocks when it's true, since a script would see only part of the command. So do its two forms of input when they disagree.
+- **In Antigravity's file, the entry has a group of its own,** apart from the sync hooks' group `asink`. Its name is `asink-` and 128 random bits, kept only in that file. `sync` finds the group by the entry's command, and keeps the name it has. asink never prints it: say "asink's hook group".
 - **Not on Windows.** A `[hooks]` section there is an error, until T17.
 - **`__version__` is looked up only when asked for,** since that takes longer than the rest of asink's start.
 - **Time:** asink adds about 29 ms to a script's own, of which Python's start is 14 (medians of 30 runs, on one Mac).

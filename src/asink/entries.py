@@ -100,15 +100,11 @@ def _hook_files(root: Path, tools: list[str]) -> dict[str, tuple[str | None, lis
             group = group if isinstance(group, dict) else {}
             for entries in group.values():
                 taken += [(hook["command"], "antigravity") for _, hook in _asinks_hooks(entries, "antigravity")]
-            # The gate is in the group too, and only sync_gates changes it.
-            gates = {event: kept for event, entries in group.items() if (kept := [entry for entry, _ in _asinks_hooks(entries, event, _is_gate)])}
-            if gates:
-                settings[HOOK_GROUP] = gates
             if setting in hooked:  # "--hook antigravity", for a reply in Antigravity's format
                 ours = lambda matcher: {"matcher": matcher, "hooks": [command("antigravity")]} if matcher else command("antigravity")
                 settings[HOOK_GROUP] = {
                     event: _updated(group.get(event), "antigravity", ours(matcher)) or [ours(matcher)] for event, matcher in events.items()
-                } | gates
+                }
         else:
             hooks = settings.setdefault("hooks", {})
             if not isinstance(hooks, dict) or not all(isinstance(entries, list) for entries in hooks.values()):
@@ -451,11 +447,13 @@ def _gate(root: Path, setting: str, wanted: bool) -> Gate | None:
     if not wanted and GATE_COMMAND not in raw:
         return None
     settings, before = _settings(raw, rel), _settings(raw, rel)
-    key = HOOK_GROUP if grouped else "hooks"
+    key = _gate_group(settings, event) if grouped else "hooks"
     events = settings.setdefault(key, {})
     entries = events.setdefault(event, []) if isinstance(events, dict) else None
     if not isinstance(entries, list):
         raise ValueError(f'{rel}: "{key}" must be an object with a list of hooks for each event, such as {{"Stop": [...]}}.')
+    if grouped:  # and no other field
+        events = settings[key] = {name: there for name, there in events.items() if isinstance(there, list)}
     hook = {"type": "command", "command": f"{_hook_python(setting)} -I -m {GATE_COMMAND} --global {tool} {EVENT}" if wanted else "", "timeout": ENTRY_TIMEOUT, **closed}
     matcher = f"^({'|'.join(SHELL_TOOLS[tool])})$"  # whole, or Bash would match a tool such as BashOutput
     entry = {"matcher": matcher, **hook} if flat else {"matcher": matcher, "hooks": [hook]}
@@ -478,6 +476,15 @@ def _gate(root: Path, setting: str, wanted: bool) -> Gate | None:
         return Gate(rel, "", place=place) if wanted else None
     empty = not settings or flat and set(settings) == {"version"}
     return Gate(rel, "removed" if not wanted else "updated" if found else "added", None if empty else _settings_text(settings, raw), place)
+
+
+def _gate_group(settings: dict, event: str) -> str:
+    """The name of the gate's group in Antigravity's file, which is the one it has, or a new one. It's kept only in that file, so
+    never print it: say "asink's hook group"."""
+    for name, group in settings.items():
+        if name != HOOK_GROUP and isinstance(group, dict) and _asinks_hooks(group.get(event), event, _is_gate):
+            return name
+    return f"{HOOK_GROUP}-{os.urandom(16).hex()}"
 
 
 def _hook_python(setting: str) -> str:

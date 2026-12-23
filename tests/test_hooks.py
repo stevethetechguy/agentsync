@@ -3,6 +3,7 @@ Everything runs in a throwaway home folder, which stands in for the account's.""
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -146,7 +147,8 @@ def gates(home):
         path = home / cli._at(home, setting)
         if path.exists():
             settings = json.loads(path.read_text(encoding="utf-8"))
-            found[path.relative_to(home).as_posix()] = settings.get("asink" if setting == paths.GROUPED_HOOK_FILE else "hooks", {}).get(event, [])
+            groups = [group for name, group in settings.items() if name.startswith("asink-")] if setting == paths.GROUPED_HOOK_FILE else [settings.get("hooks", {})]
+            found[path.relative_to(home).as_posix()] = [entry for group in groups for entry in group.get(event, [])]
     return {rel: entries for rel, entries in found.items() if entries}
 
 
@@ -824,7 +826,7 @@ def test_the_readmes_table_of_entries_is_what_sync_writes():
     for setting, (tool, _, closed) in hooks.GATES.items():
         files, _ = written.get(cli.TOOLS[tool][0], ([], None))
         written[cli.TOOLS[tool][0]] = [*files, f"`~/{paths.HOME_PATHS.get(setting, setting)}`"], bool(closed)
-    assert {row.split(" | ")[0].strip("| "): (row.split(" | ")[1].split(" and "), "is blocked" in row) for row in rows} == written
+    assert {row.split(" | ")[0].strip("| "): (row.split(" | ")[1].removesuffix(", in a group of its own").split(" and "), "is blocked" in row) for row in rows} == written
 
 
 @not_on_windows
@@ -836,3 +838,44 @@ def test_you_are_told_what_a_hook_cant_do(home, capsys, terminal):
     root = Path(__file__).parent.parent
     for name in ("README.md", "ARCHITECTURE.md"):
         assert hooks.LIMITS in (root / name).read_text(encoding="utf-8").replace("`", "")
+
+
+@not_on_windows
+def test_antigravitys_entry_has_a_group_of_its_own_with_a_name_asink_never_prints(home, capsys, terminal):
+    path, said = home / ".gemini/config/hooks.json", []
+    read = lambda: json.loads(path.read_text(encoding="utf-8"))
+    def go(*command):
+        said.extend(run(capsys, *command)[1:])
+    mine = {"PreToolUse": [{"matcher": "x", "hooks": [{"type": "command", "command": "mine"}]}]}
+    write(path, json.dumps({"mine": mine}))
+    define(home)
+    go("init", "--tools", ",".join(FOUR))
+    first = read()
+    [name] = [name for name in first if name not in ("mine", "asink")]
+    assert re.fullmatch("asink-[0-9a-f]{32}", name) and list(first[name]) == ["PreToolUse"]
+    assert first["mine"] == mine and "asink hook" not in json.dumps(first["asink"]) and "asink sync" in json.dumps(first["asink"])
+    go("approve")
+    for command in (["sync"], ["init", "--tools", ",".join(FOUR)]):
+        go(*command)
+        assert read() == first
+    # It keeps the name it has, whatever else is changed, and a hook of yours in the group stays.
+    changed = json.loads(json.dumps(first))
+    changed[name]["PreToolUse"][0]["hooks"][0]["timeout"] = 1
+    changed[name] |= {"other": False, "Stop": [{"type": "command", "command": "mine"}]}
+    write(path, json.dumps(changed))
+    go("check")
+    assert "out of date" in said[-2]
+    go("sync")
+    assert read() == first | {name: first[name] | {"Stop": [{"type": "command", "command": "mine"}]}}
+    write(path, json.dumps({"renamed": first[name]}))
+    go("sync")
+    assert list(read()) == ["renamed"]
+    write(path, json.dumps(first))
+    write(home / ".asink/agents.toml", "")
+    go("sync")
+    assert read() == {key: value for key, value in first.items() if key != name}
+    # A new one gets a new name.
+    write(home / ".asink/agents.toml", section())
+    go("sync")
+    [again] = [key for key in read() if key.startswith("asink-")]
+    assert again != name and not any(secret in text for secret in (name, again) for text in said)

@@ -404,7 +404,7 @@ asink runs only what you approved. If a hook changes, or a file in `~/.asink/hoo
 | Claude Code | `~/.claude/settings.json` | The command is blocked |
 | Codex | `~/.codex/hooks.json` | The command is blocked from 0.173.0. Before that, it may go ahead |
 | Grok Build | `~/.grok/hooks/asink.json` and `~/.cursor/hooks.json` | The command is blocked |
-| Antigravity | `~/.gemini/config/hooks.json` | The command goes ahead, and nothing says so |
+| Antigravity | `~/.gemini/config/hooks.json`, in a group of its own | The command goes ahead, and nothing says so |
 
 - **Codex relies on a setting its docs don't describe,** `onFailure`. It was last tested in Codex 0.180.0.
 - **In Codex, no hook sees text sent to a shell that's already running.**
