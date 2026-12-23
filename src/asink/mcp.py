@@ -3,14 +3,19 @@ adding them to each tool's settings in your home folder. Never in a project, sin
 
 from __future__ import annotations
 
+import copy
 import json
+import os
 import re
+import subprocess
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from .paths import TOOLS, _named, _short
-from .source import SERVER, SOURCE, _read_source, check_tools, parse_sections
+from .entries import _read_settings, _settings, _settings_text
+from .paths import TOOLS, _apply, _command, _inside, _message, _named, _reason, _short, shown
+from .source import SERVER, SOURCE, _read_source, check_tools, load_config, parse_sections
 
 # Where each tool in config.toml keeps your MCP servers, in your home folder. Both of Grok Build's forms read .cursor/mcp.json.
 SERVER_FILES = {
@@ -24,8 +29,17 @@ SERVER_FILES = {
 # text as it is, so a server with bearer or headers is an error there. One with env still goes, without it, since a program
 # Antigravity starts gets the variables Antigravity was started with. Tested in its CLI 1.6.3. If that changes, change this line.
 VARIABLES = {"claude-code": "${{{}}}", "codex": "{}", "gemini-cli": "${{{}}}", "grok-build": "${{env:{}}}", "antigravity": None}
+# The fields asink writes, or that would change what they mean, so a different value in one is a change by hand. Any
+# other, such as Codex's enabled, is yours or the tool's, and stays.
+CODEX_FIELDS = ("command", "args", "env_vars", "url", "bearer_token_env_var", "env_http_headers")
+JSON_FIELDS = ("type", "command", "args", "env", "url", "httpUrl", "serverUrl", "headers")
 # Names Claude Code keeps for its own servers, and refuses.
 CLAUDE_RESERVED = ("workspace", "claude-in-chrome", "computer-use")
+CLAUDE_TIMEOUT = 60  # seconds for each claude mcp command
+
+# What asink wrote in each file, by server. During a sync it holds the old and the new, so one that stops halfway can be
+# run again. A server that isn't in it is yours. It names variables, as the settings do, and holds no secrets.
+RECORD = ".asink/mcp.json"
 
 SERVER_FIELDS = ("command", "args", "env", "url", "bearer", "headers", "tools")
 VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -226,3 +240,451 @@ def render_server(tool: str, server: Server) -> dict:
             "headers": headers | {header: variable(name) for header, name in server.headers.items()},
         }
     return {key: value for key, value in entry.items() if value}
+
+
+# Working out what to change.
+
+
+@dataclass
+class FilePlan:
+    """What to change in one tool's settings file."""
+    entries: dict[str, dict | None]  # each server to write, whole, with the settings you or the tool added, or None to remove it
+    added: set[str]  # those that weren't there
+    remote: set[str]  # those that were there with an address, which Claude Code may hold a sign-in for
+    record: dict[str, list[dict]]  # what the record holds for the file once they're made
+    problems: list[str]
+    text: str | None = None  # the file's new text, or None for Claude Code's, which its own commands change
+
+
+def _wanted(servers: list[Server], tools: list[str]) -> dict[str, dict[str, dict]]:
+    """Each settings file's servers, as asink writes them."""
+    wanted: dict[str, dict[str, dict]] = {}
+    for server in servers:
+        for tool in _tools_of(server, tools):
+            wanted.setdefault(SERVER_FILES[tool], {})[server.name] = render_server(tool, server)
+    return wanted
+
+
+def _same(tool: str, there: object, entry: dict) -> bool:
+    """Whether a server in a tool's settings is the one asink writes, whatever else is set on it."""
+    def value(server: dict, key: str) -> object:
+        found = server.get(key)
+        return None if found in ("", [], {}) or (key, found) == ("type", "stdio") else found  # the same as left out
+
+    return isinstance(there, dict) and all(value(there, key) == value(entry, key) for key in _fields(tool))
+
+
+def _extra(tool: str, entry: dict) -> dict:
+    """The settings on a server that you or the tool added, such as Claude Code's oauth, which stay."""
+    return {key: value for key, value in entry.items() if key not in _fields(tool)}
+
+
+def _secret_in(value: object, name: str = "") -> bool:
+    """Whether a setting, or one inside it, looks like a secret."""
+    if isinstance(value, dict):
+        return any(_secret_in(item, key) for key, item in value.items())
+    if isinstance(value, list):
+        return any(_secret_in(item, name) for item in value)
+    return isinstance(value, str) and bool(value) and (_secret_name(name) or _has_secret(value))
+
+
+def _fields(tool: str) -> tuple[str, ...]:
+    return CODEX_FIELDS if tool == "codex" else JSON_FIELDS
+
+
+def _plan_file(root: Path, tool: str, wanted: dict[str, dict], recorded: dict[str, list[dict]]) -> FilePlan:
+    """What to change in one tool's file, from what's in it now, and what's in the way. A file that can't be read is an error."""
+    rel, again = SERVER_FILES[tool], f"then run {_command(root, 'sync')}"
+    raw = _read_file(root, tool)
+    servers = _servers_in(raw, tool)
+    plan = FilePlan({}, set(), set(), {}, [])
+    for name in dict.fromkeys([*wanted, *recorded]):
+        new, there, ours = wanted.get(name), servers.get(name), recorded.get(name, [])
+        if name not in servers:
+            if new:  # or else asink's own, already gone
+                # With the settings Claude Code's had, if a sync stopped after taking it out and before adding it back.
+                plan.entries[name], plan.record[name] = {**_extra(tool, ours[-1] if ours else {}), **new}, [new]
+                plan.added.add(name)
+        elif new and _same(tool, there, new):
+            if ours:  # or else yours, and it stays yours
+                plan.record[name] = [new]
+        elif not ours:
+            plan.problems.append(
+                f"{rel} already has an MCP server named {name} that asink didn't add, so asink won't overwrite it. "
+                f"Rename [mcp.{name}] in {SOURCE}, or remove yours, {again}."
+            )
+        elif not any(_same(tool, there, entry) for entry in ours):
+            plan.problems.append(
+                f"the MCP server {name} in {rel} was changed by hand, so asink won't {'overwrite' if new else 'remove'} it. "
+                + (f"Make the change in {SOURCE}, then remove {name} from {rel} and run {_command(root, 'sync')}." if new else f"Remove it yourself, {again}.")
+            )
+        else:
+            extra = _extra(tool, there)
+            if there.get("url"):
+                plan.remote.add(name)
+            if new and tool == "claude-code" and _secret_in(extra):  # it would be on claude's command line, which other programs can see
+                plan.problems.append(
+                    f"the MCP server {name} in {rel} has a setting asink didn't write that looks like a secret, and asink won't pass one to claude. "
+                    f"Remove the server with claude mcp remove --scope user {name}, {again}, and add the setting again. {NOT_SHOWN}"
+                )
+            plan.entries[name] = None if new is None else {**extra, **new}
+            if new:
+                plan.record[name] = [new]
+    if plan.entries and not plan.problems and tool != "claude-code":
+        plan.text = _codex_text(raw, plan.entries, rel) if tool == "codex" else _json_text(raw, plan.entries, rel)
+    return plan
+
+
+def _plan(root: Path, servers: list[Server], tools: list[str], record: dict[str, dict[str, list[dict]]]) -> tuple[dict[str, FilePlan], list[str]]:
+    """What to change in every tool's file, and everything in the way. Nothing is changed if there's a problem."""
+    wanted, plans, problems, places = _wanted(servers, tools), {}, [], {}
+    for tool, rel in SERVER_FILES.items():
+        if not wanted.get(rel) and not record.get(rel):
+            continue
+        try:
+            other = places.setdefault(_inside(root, rel), rel)
+            if other != rel:
+                raise ValueError(f"{other} and {rel} lead to the same file, but each needs MCP servers of its own. Remove the link, then run {_command(root, 'sync')}.")
+            plans[tool] = _plan_file(root, tool, wanted.get(rel, {}), record.get(rel, {}))
+            problems += plans[tool].problems
+        except (OSError, ValueError) as error:
+            problems.append(_message(error))
+    if "claude-code" in plans and plans["claude-code"].entries:
+        try:
+            _find_claude(root)
+        except ValueError as error:
+            problems.append(str(error))
+    return plans, problems
+
+
+def _read_file(root: Path, tool: str) -> str:
+    """A tool's settings, or nothing if there's no file. Codex's keep their line endings, since asink edits them as text."""
+    rel = SERVER_FILES[tool]
+    path = root / rel
+    if not path.exists():
+        return ""
+    if tool != "codex":
+        return _read_settings(path, rel)
+    try:
+        return path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{rel} isn't UTF-8 text, at byte {error.start}. Save it as UTF-8.") from None
+
+
+def _servers_in(raw: str, tool: str) -> dict:
+    rel, key = SERVER_FILES[tool], "mcp_servers" if tool == "codex" else "mcpServers"
+    servers = (_toml(raw, rel) if tool == "codex" else _json(raw, rel)).get(key, {})
+    if not isinstance(servers, dict):
+        raise ValueError(f"{rel}: {key} must hold a {'table' if tool == 'codex' else 'JSON object'} of servers")
+    return servers
+
+
+def _json(raw: str, rel: str) -> dict:
+    return _settings(raw if raw.strip() else "{}", rel)  # an empty file, as Antigravity leaves one, has no settings yet
+
+
+def _json_text(raw: str, entries: dict[str, dict | None], rel: str) -> str:
+    settings = _json(raw, rel)
+    servers = settings.setdefault("mcpServers", {})
+    for name, entry in entries.items():
+        if entry is None:
+            del servers[name]
+        else:
+            servers[name] = entry
+    return _settings_text(settings, raw)
+
+
+# Changing Codex's config.toml as text, since Python reads TOML but can't write it.
+
+
+def _toml(raw: str, rel: str) -> dict:
+    try:
+        # A BOM, as Notepad can leave, isn't TOML's. Numbers as text, so that nan, which never equals itself, does.
+        return tomllib.loads(raw.removeprefix("\ufeff"), parse_float=str)
+    except (tomllib.TOMLDecodeError, RecursionError) as error:
+        raise ValueError(f"{rel} isn't valid TOML: {_reason(error)}") from None
+
+
+def _codex_text(raw: str, entries: dict[str, dict | None], rel: str) -> str:
+    """config.toml with the servers written or removed, and every other line as it was. It's read back, and is an error
+    unless it says what it did before, with only those changes."""
+    wanted, text = copy.deepcopy(_toml(raw, rel)), raw
+    servers = wanted.setdefault("mcp_servers", {})
+    for name, entry in entries.items():
+        text = _codex_server(text, name, entry, name in servers)
+        if entry is None:
+            del servers[name]
+        else:
+            servers[name] = entry
+    try:
+        same = _without_empty(_toml(text, rel)) == _without_empty(wanted)
+    except ValueError:
+        same = False
+    if not same:
+        raise ValueError(
+            f"asink can't change the MCP servers in {rel} as they're written, such as mcp_servers = {{ ... }} on one line, so it left the file alone. "
+            f"Give each server an [mcp_servers.<name>] table of its own, then run {_command(Path.home(), 'sync')}."
+        )
+    return text
+
+
+def _without_empty(settings: dict) -> dict:
+    """settings, the same with no servers as with an empty table of them."""
+    return {key: value for key, value in settings.items() if key != "mcp_servers" or value}
+
+
+def _codex_server(raw: str, name: str, entry: dict | None, there: bool) -> str:
+    """raw with one server's table added at the end, updated where it is, or removed, its sub-tables too. An update changes only
+    asink's fields. Comments always stay."""
+    newline = "\r\n" if "\r\n" in raw else "\n"
+    lines = [f"{key} = {_toml_value(value)}{newline}" for key, value in (entry or {}).items() if key in CODEX_FIELDS]
+    if not there:
+        gap = "" if not raw.strip("\ufeff") else newline if raw.endswith("\n") else newline * 2
+        return f"{raw}{gap}[mcp_servers.{name}]{newline}{''.join(lines)}"
+    kept: list[str] = []
+    path: list[str] = []  # the table the line is in
+    for chunk, parsed in _statements(raw):
+        header = chunk.lstrip("\ufeff \t").startswith("[")
+        if header:
+            path = _table(parsed)
+        if path[:2] != ["mcp_servers", name] or not parsed:  # nothing parsed: a comment, or a blank line
+            kept.append(chunk)
+        elif entry is None:
+            if header and len(path) == 2 and kept and not kept[-1].strip():
+                kept.pop()  # the blank line asink put before it
+        elif (path[2:] or [*parsed])[0] not in CODEX_FIELDS:  # yours or Codex's, or the table's own header
+            kept.append(chunk)
+            if header and len(path) == 2:
+                kept += lines
+    return "".join(kept)
+
+
+def _statements(raw: str) -> list[tuple[str, dict]]:
+    """TOML's text in pieces, each a header, a key with its whole value, or a comment or blank line, with what each says on
+    its own. A value over several lines ends at the first line where it's valid, so a [header] inside one isn't taken for a header."""
+    found, chunk = [], ""
+    for line in re.findall(r"[^\n]*\n|[^\n]+", raw):
+        start, chunk = not chunk, chunk + line
+        if start or re.search(r"""[\]}]|\"""|'''""", line):  # what a value over several lines can end with
+            try:
+                found.append((chunk, tomllib.loads(chunk.removeprefix("\ufeff"))))
+                chunk = ""
+            except tomllib.TOMLDecodeError:
+                pass
+    return [*found, (chunk, {})] if chunk else found
+
+
+def _table(parsed: dict) -> list[str]:
+    """The names in a header, such as mcp_servers and github, from what it says on its own."""
+    path = []
+    while parsed:
+        [(name, parsed)] = parsed.items()
+        path.append(name)
+        parsed = parsed[0] if isinstance(parsed, list) else parsed  # [[name]]
+    return path
+
+
+def _toml_value(value: str | list | dict) -> str:
+    """A value in TOML. A JSON string of printable text is one of TOML's too."""
+    if isinstance(value, dict):
+        return f"{{ {', '.join(f'{json.dumps(key)} = {_toml_value(item)}' for key, item in value.items())} }}"
+    return json.dumps(value, ensure_ascii=False)
+
+
+# Claude Code's own commands change its file, which also holds your sign-in, and which it rewrites as it runs.
+
+
+def _find_claude(root: Path, windows: bool = os.name == "nt") -> str:
+    """The claude program's full path, from the full paths on PATH only, and never the current folder, where a cloned
+    repository could leave one."""
+    program = "claude.exe" if windows else "claude"
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        folder = Path(entry.strip('"') if windows else entry)
+        path = folder / program
+        if folder.is_absolute() and path.is_file() and os.access(path, os.X_OK) and not folder.samefile(Path.cwd()):
+            return str(path)
+    # cmd.exe, which would run a claude.cmd, reads the quotes and symbols in a server's JSON as its own.
+    why = " asink can't use claude.cmd, since cmd.exe would misread what it's given." if windows else ""
+    raise ValueError(
+        f"asink changes Claude Code's MCP servers with its own command, and there's no {program} in the folders on your PATH.{why} "
+        f"Install Claude Code, or add its folder to your PATH, then run {_command(root, 'sync')}."
+    )
+
+
+def _run_claude(root: Path, action: str, name: str, *rest: str) -> None:
+    """Run claude mcp for your user settings. What it prints isn't repeated, since it could hold your settings."""
+    command = [_find_claude(root), "mcp", action, "--scope", "user", name, *rest]
+    # Without CLAUDE_CONFIG_DIR, which would have it change another file than the one asink reads.
+    env = {key: value for key, value in os.environ.items() if key != "CLAUDE_CONFIG_DIR"}
+    again = f"Run {_command(root, 'sync')} again to finish."
+    try:
+        code = subprocess.run(command, cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=CLAUDE_TIMEOUT).returncode
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"claude mcp {action} didn't finish in {CLAUDE_TIMEOUT} seconds, for the MCP server {name}. {again}") from None
+    if code:
+        raise ValueError(f"claude mcp {action} failed with exit code {code}, for the MCP server {name}. {again}")
+
+
+def _change_claude(root: Path, name: str, entry: dict | None, plan: FilePlan, lines: list[str]) -> None:
+    """Change one server, and add to lines what you may have to do after. Removing one also removes your sign-in to it, so an
+    update, which is a removal and an addition, is only ever made when the server's definition changed."""
+    if name not in plan.added:
+        _run_claude(root, "remove", name)
+        if name in plan.remote:
+            again = "If you add it back, you may need to sign in again." if entry is None else "You may need to sign in again, with /mcp."
+            lines.append(f"note: Claude Code drops its sign-in to {name} with the old entry. {again}")
+    if entry is not None:
+        _run_claude(root, "add-json", name, json.dumps(entry))
+    there = _servers_in(_read_file(root, "claude-code"), "claude-code").get(name)
+    done = there is None if entry is None else _same("claude-code", there, entry)
+    if not done:
+        raise ValueError(
+            f"claude mcp didn't leave the MCP server {name} in {SERVER_FILES['claude-code']} as asink asked. Run {_command(root, 'check')} to see how it is."
+        )
+
+
+# Syncing.
+
+
+def _read_record(root: Path) -> dict[str, dict[str, list[dict]]]:
+    """What asink wrote, as each file's servers, and each one's entries. Without it, every server is yours."""
+    path = root / RECORD
+    if not path.exists():
+        return {}
+    record = _settings(_read_settings(path, RECORD), RECORD).get("servers")
+    if not isinstance(record, dict) or not all(
+        isinstance(servers, dict) and all(isinstance(entries, list) and all(isinstance(entry, dict) for entry in entries) for entries in servers.values())
+        for servers in record.values()
+    ):
+        raise ValueError(f"{RECORD} isn't as asink writes it. Restore it, or delete it, and asink takes every MCP server in your tools' settings for yours.")
+    return record
+
+
+def _write_record(root: Path, before: dict, record: dict) -> dict:
+    """Save the record if it changed, or remove it if it's empty. Returns what it now holds."""
+    record = {rel: servers for rel, servers in record.items() if servers}
+    if record != before:
+        _apply(root, {RECORD: _settings_text({"servers": record}, "") if record else None})
+    return record
+
+
+def server_problems(root: Path, tools: list[str]) -> list[str]:
+    """What would stop sync_servers, for init to say before it changes any file."""
+    servers, record = load_servers(root), _read_record(root)
+    return _plan(root, servers, tools, record)[1]
+
+
+def sync_servers(root: Path) -> tuple[list[str], list[str]]:
+    """What sync --global and init --global do last, run by hand, never from a hook: add, update and remove your MCP servers in
+    each tool's settings. What it changed, ready to print, and what's wrong. A problem found first stops it before it changes
+    anything. One while it changes a tool's file doesn't stop the others."""
+    try:
+        servers, record = load_servers(root), _read_record(root)
+        if not servers and not record:
+            return [], []
+        tools = load_config(root)
+        plans, problems = _plan(root, servers, tools, record)
+        if problems:
+            return [], problems
+        wanted = _wanted(servers, tools)
+        # The old and the new first, so if asink stops halfway, the next sync knows both for its own.
+        during = {**record}
+        for tool, plan in plans.items():
+            rel = SERVER_FILES[tool]
+            old = record.get(rel, {})
+            new = {name: [entry] for name, entry in plan.entries.items() if entry} if tool == "claude-code" else plan.record  # whole, to add back
+            during[rel] = {name: old.get(name, []) + [entry for entry in new.get(name, []) if entry not in old.get(name, [])] for name in {**old, **new}}
+        if any(plan.entries for plan in plans.values()):
+            record = _write_record(root, record, during)
+    except (OSError, ValueError) as error:
+        return [], [_message(error)]
+    lines, notes, done = [], [], {**during}
+    for tool, planned in plans.items():
+        rel = SERVER_FILES[tool]
+        try:
+            if planned.entries:
+                # Read again, just before the change, since the tool may have written the file meanwhile.
+                planned = _plan_file(root, tool, wanted.get(rel, {}), record.get(rel, {}))
+                if planned.problems:
+                    raise ValueError(" ".join(planned.problems))
+                if planned.text is not None:
+                    _apply(root, {rel: planned.text})
+                for name, entry in planned.entries.items():
+                    if tool == "claude-code":
+                        _change_claude(root, name, entry, planned, notes)
+                        notes.append("note: a Claude Code session that's open keeps its old MCP servers until you restart it.")
+                    lines.append(_said(root, rel, name, entry, name in planned.added))
+                notes += _env_notes([server for server in servers if tool == "antigravity" and planned.entries.get(server.name)], ["antigravity"])
+            done[rel] = planned.record
+        except (OSError, ValueError) as error:
+            problems.append(_message(error))
+    try:
+        _write_record(root, record, done)
+    except (OSError, ValueError) as error:
+        problems.append(_message(error))
+    return [*lines, *dict.fromkeys(notes)], problems
+
+
+def _env_notes(servers: list[Server], tools: list[str]) -> list[str]:
+    """For each server with env that goes to Antigravity: what it needs there."""
+    return [
+        f"note: Antigravity passes on only the variables it was started with, so {server.name} works there only if {', '.join(server.env)} "
+        f"{'is' if len(server.env) == 1 else 'are'} set where you start it."
+        for server in servers if server.env and "antigravity" in _tools_of(server, tools)
+    ]
+
+
+def _said(root: Path, rel: str, name: str, entry: dict | None, added: bool) -> str:
+    """A line for a change, with what the server runs, as a JSON list, or its address. Only the file's path goes through shown(),
+    which would write ~/ before an argument such as .config too. The rest was checked to be printable as it was read."""
+    file = shown(rel, root)
+    if entry is None:
+        return f"removed MCP server {name} from {file}"
+    runs = json.dumps([entry["command"], *entry.get("args", [])], ensure_ascii=False) if "command" in entry else entry.get("url") or entry["serverUrl"]
+    return f"{'added' if added else 'updated'} MCP server {name} {'to' if added else 'in'} {file}: {runs}"
+
+
+def report_servers(root: Path) -> tuple[list[str], bool]:
+    """What check --global says about your MCP servers, and whether all is well."""
+    try:
+        servers, record, tools = load_servers(root), _read_record(root), load_config(root)
+        if not servers and not record:
+            return [], True
+        plans, problems = _plan(root, servers, tools, record)
+    except (OSError, ValueError) as error:
+        return [f"error  {_message(error)}"], False
+    lines = [f"error  {problem}" for problem in problems]
+    changes = [
+        f"error  {'should be removed' if entry is None else 'missing' if name in plan.added else 'out of date'}: MCP server {name} in {SERVER_FILES[tool]}"
+        for tool, plan in plans.items() for name, entry in plan.entries.items()
+    ]
+    if changes:
+        lines += [*changes, f"       Run {_command(root, 'sync')} to update them."]
+    if not lines:
+        lines.append("ok     The MCP servers in each tool's settings are up to date.")
+    ok = not problems and not changes
+    lines += [note.replace("note:", "note  ", 1) for note in _env_notes(servers, tools)]
+    for server in servers:
+        if "grok-build" in tools and "claude-code" in (goes := _tools_of(server, tools)) and "grok-build" not in goes:
+            lines.append(f"note   Grok Build's Terminal UI reads Claude Code's MCP servers too, so {server.name} reaches it, though its tools leave Grok Build out.")
+    return lines, ok
+
+
+def server_notice(root: Path) -> str | None:
+    """A line for you, from a global hook as a session starts, when your MCP servers aren't in the tools' settings as
+    ~/.asink/agents.toml has them. A hook never changes them, since in a session, asink may be a project's own."""
+    try:
+        servers, record = load_servers(root), _read_record(root)
+        if not servers and not record:
+            return None
+        tools = load_config(root)
+        if record == {rel: {name: [entry] for name, entry in entries.items()} for rel, entries in _wanted(servers, tools).items()}:
+            return None  # without reading the tools' files, since Claude Code's can be large
+        plans, problems = _plan(root, servers, tools, record)
+    except (OSError, ValueError):
+        problems = [""]
+    if problems:
+        return "asink: asink can't update your MCP servers. Run asink check --global in a terminal to see why."
+    if any(plan.entries for plan in plans.values()):
+        return "asink: your MCP servers are out of date. Run asink sync --global in a terminal to update them."
+    return None

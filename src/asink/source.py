@@ -70,13 +70,16 @@ def parse_sections(text: str, filename: str) -> dict:
         raise ValueError(f"{filename}: {_reason(error)}") from None
 
 
-def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list[Agent]:
+def parse_agents(text: str, filename: str = SOURCE, local: bool = False, home: bool = False) -> list[Agent]:
+    """The agents in an agents file. Only the one in your home folder can have [mcp.<name>] sections too, which mcp.py reads."""
     data = parse_sections(text, filename)
     for key in data:
+        if key == "mcp" and home:
+            continue
         if key == "mcp":
             raise ValueError(
-                f"{filename}: unknown section 'mcp'. asink doesn't set up MCP servers: "
-                "add them in each tool's own settings, and list their names in an agent's mcp."
+                f"{filename}: MCP servers can't be defined in a project, since a definition starts a program, and a cloned repository could "
+                "bring one. Define them in [mcp.<name>] sections in ~/.asink/agents.toml, then run asink sync --global."
             )
         if key != "agents":
             raise ValueError(f"{filename}: unknown section {_named(key, "'")}. Agents go in [agents.<name>] sections.")
@@ -136,8 +139,8 @@ def _check_can(can: object, where: str) -> None:
 def _check_mcp(mcp: object, where: str) -> None:
     if isinstance(mcp, dict) or isinstance(mcp, list) and any(isinstance(server, dict) for server in mcp):
         raise ValueError(
-            f"{where}: mcp has a server definition. asink doesn't set up MCP servers: "
-            "add the server in each tool's own settings, then list its name here."
+            f"{where}: mcp has a server definition. Define the server in an [mcp.<name>] section in ~/.asink/agents.toml, "
+            "or in each tool's own settings, then list its name here."
         )
     if not isinstance(mcp, list) or not all(isinstance(server, str) for server in mcp):
         raise ValueError(f'{where}: mcp must be a list of MCP server names, such as ["github"]')
@@ -173,7 +176,7 @@ def read_agents(root: Path, local: bool = False, missing_ok: bool = False) -> li
         return []
     if text is None:
         raise FileNotFoundError(f"no {SOURCE} in {_from_home(root)}. Run {_command(root, 'init')} first.")
-    return parse_agents(text, rel, local)
+    return parse_agents(text, rel, local, is_home(root))
 
 
 def load_agents(root: Path, missing_ok: bool = False) -> list[Agent]:
