@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from test_asink import BUILDER, QA, home, make_project, set_tools, symlink, write  # noqa: F401, home is a fixture
+from test_asink import BUILDER, QA, asink_in, home, make_project, set_tools, symlink, write  # noqa: F401, home is a fixture
 
 from asink import cli, paths, skills
 from asink.cli import check, init, sync, watch
@@ -219,6 +219,40 @@ def test_placeholders_nested_without_end_are_an_error(tmp_path):
     root = with_skills(tmp_path)
     put(root, text=REVIEW + "!" + "$ARG" * 5000 + "$1" + "UMENTS" * 5000)
     refused(root, "has too many names such as \\$1 or \\$ARGUMENTS inside one another")
+
+
+SIZE = 2 * 1024 * 1024  # of a skill, where a check that isn't close to linear takes many minutes
+
+
+def full(text):
+    return (text * (SIZE // len(text) + 1))[:SIZE]
+
+
+@pytest.mark.parametrize("body", [
+    full("`") + "a!", full("``` ") + "a!", full("~") + "a!", full("` `\0") + "a!", full("$1") + "!@", "@" + full(".") + "a", full("@a/b "), full(" ") + "a", full("!"), full("@"),
+], ids=lambda text: ascii(text[:12]))
+def test_a_skill_that_is_slow_to_check_is_copied_quickly(tmp_path, body):
+    root = with_skills(tmp_path)
+    (root / ".git").mkdir()
+    put(root, text=REVIEW + body, **{f"d{n}__x": b"" for n in range(400)})
+    assert f"wrote {COPY}/SKILL.md" in asink_in(root, "sync")
+
+
+def test_a_long_run_of_spaces_in_a_field_is_read_quickly(tmp_path):
+    root = with_skills(tmp_path)
+    (root / ".git").mkdir()
+    put(root, text=REVIEW.replace("description: ", f"license:   MIT{' ' * SIZE}2   \ndescription: "))
+    assert f"wrote {COPY}/SKILL.md" in asink_in(root, "sync")
+
+
+@pytest.mark.parametrize("start, end", [("$ARGUMENTS[", "]"), ("${CLAUDE_", "}")])
+def test_too_many_names_left_open_on_a_line_are_an_error(tmp_path, start, end):
+    root = with_skills(tmp_path)
+    (root / ".git").mkdir()
+    put(root, text=REVIEW + f"!{start * 20}\n" * 3 + f"{start * 50}x{end}\n")  # fewer on each line, or one that ends
+    sync(root)
+    put(root, text=REVIEW + "!" + full(start))
+    refused(root, f"has too many of {re.escape(start)} on one line with no {end} after them for asink to check")
 
 
 def test_the_shared_fields_are_copied(tmp_path):

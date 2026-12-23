@@ -13,7 +13,6 @@ import subprocess
 import sys
 import sysconfig
 import threading
-import time
 import tomllib
 import warnings
 from multiprocessing.connection import Client, Listener
@@ -99,10 +98,17 @@ PARTS = MOST_PARTS + 1
     ("x = {y = 1, " + ".".join("a" * PARTS) + " = 1}", 1),
     ("x = [1,\n{" + ".".join("a" * PARTS) + " = 1}]", 2),
     ('x = "\\\\"\n' + ".".join("a" * PARTS) + " = 1", 2),
+    ('x = """a""""\n' + ".".join("a" * PARTS) + " = 1", 2),  # the string ends with a quote of its own
+    ("x = '''a''''\n" + ".".join("a" * PARTS) + " = 1", 2),
 ])
 def test_a_key_of_too_many_parts_is_an_error_that_gives_its_line(text, line):
     with pytest.raises(ValueError, match=rf"^a key or \[header\] has more than {MOST_PARTS} parts with dots between them \(at line {line}\)$"):
         load_toml(text)
+
+
+def test_a_number_too_long_to_read_is_an_error_in_plain_words():
+    with pytest.raises(ValueError, match="^a number is too long$"):
+        load_toml("a = " + "9" * 5000)
 
 
 def filled(text):
@@ -110,30 +116,71 @@ def filled(text):
     return (text * (MOST_SOURCE // len(text) + 1))[:MOST_SOURCE]
 
 
-# Python's own reader would take many minutes over the first few. The rest are hard on the check itself. The limit is far over the second or
+LONG = MOST_SOURCE - 200
+
+
+# Python's own reader would take many minutes over the first few. The rest are hard on asink's own checks. The limit is far over the second or
 # so each takes, so a slow machine doesn't fail.
 @pytest.mark.parametrize("text", [
     filled("a."), "[" + filled("a.")[:-1], f"[{'a.' * 250_000}a]\n" + "b." * 250_000 + "b=1", filled("' '."), "x={" + filled("a.")[:-3],
-    filled('"'), filled('"""\\'), filled("'"), filled("), filled('\\), filled(\\'), filled('"), filled("#")[:-2] + "\n=", filled("."), filled(".\n"),
+    filled('"'), filled('"""\\'), filled("'"), filled("'''"), filled("\\"), filled('"\\'), filled("#")[:-2] + "\n=", filled("."), filled(".\n"),
     filled('"a'), filled("\n")[:-1] + "=", "a=" + filled("[")[2:], "a=" + filled("9")[2:], filled(f"{'.' * (MOST_PARTS - 1)}="),
+    # A long name where one that isn't known, is there twice, or could be a key, is checked for one.
+    f"[{'a' * LONG}]", f"[agents.x]\n{'a' * LONG} = 1", f'[agents.x]\ncan = ["{"a" * LONG}"]', f'tools = ["{"a" * LONG}"]',
+    f"x = {{{'a' * (LONG // 2)} = 1, {'a' * (LONG // 2)} = 1}}",
+    f'[agents.x]\ndescription = "d"\ninstructions = "i"\nreadonly = true\nmcp = ["sk-{"a" * LONG}"]',
 ], ids=lambda text: ascii(text[:12]))
 @pytest.mark.parametrize("rel", [".asink/agents.toml", ".asink/config.toml"])
-def test_a_hostile_file_is_refused_quickly_at_full_size(tmp_path, monkeypatch, capsys, rel, text):
+def test_a_hostile_file_is_refused_quickly_at_full_size(tmp_path, rel, text):
     root = make_project(tmp_path, QA)
     (root / ".git").mkdir()
     (root / rel).write_bytes(text.encode())
-    monkeypatch.chdir(root)
-    start = time.monotonic()
-    code = cli.main(["check"]), cli.main(["sync", "--hook", "SessionStart"])
-    assert time.monotonic() - start < 30
-    assert code == (1, 0)
-    said = capsys.readouterr().out
-    assert f"error  {rel}: " in said and f"{rel}: " in json.loads(said.splitlines()[-1])["systemMessage"]
+    # Each on its own, so one that hangs is stopped, and fails the test.
+    checked, hooked = (subprocess.run([sys.executable, "-m", "asink", *command], cwd=root, capture_output=True, text=True, timeout=30)
+                       for command in (["check"], ["sync", "--hook", "SessionStart"]))
+    assert (checked.returncode, hooked.returncode) == (1, 0)
+    assert f"error  {rel}: " in checked.stdout and f"{rel}: " in json.loads(hooked.stdout)["systemMessage"]
+
+
+def asink_in(root, *command):
+    """What a command prints, on its own, so one that hangs is stopped, and fails the test."""
+    return subprocess.run([sys.executable, "-m", "asink", *command], cwd=root, capture_output=True, text=True, timeout=30, check=True).stdout
+
+
+def test_a_long_run_of_spaces_in_instructions_is_copied_quickly(tmp_path):
+    root = make_project(tmp_path)
+    (root / ".git").mkdir()
+    write(root / ".asink/agents.toml", f'[agents.x]\ndescription = "d"\ninstructions = "a{" " * LONG}b  \\nc \\t"\n')
+    asink_in(root, "sync")
+    assert (root / ".claude/agents/x.md").read_text().endswith(f"\n\na{' ' * LONG}b\nc\n")
+
+
+def test_a_tool_listed_many_times_is_copied_to_once(tmp_path):
+    root = make_project(tmp_path)
+    (root / ".git").mkdir()
+    write(root / ".asink/agents.toml", "".join(f'[agents.a{n}]\ndescription = "d"\ninstructions = "i"\n' for n in range(300)))
+    write(root / ".asink/config.toml", f"tools = [{', '.join(['\"codex\"'] * 100_000)}]\n")
+    assert cli.load_config(root) == ["codex"]
+    assert asink_in(root, "sync").count("wrote ") == 300
+
+
+@pytest.mark.parametrize("hooks", [
+    {"e" * 500_000: [{"command": "x"}] * 25_000},  # an event with a long name, and many hooks
+    {f"e{n}": [{"hooks": [{"command": "x"}]}] for n in range(20_000)},
+    {"PostToolUse": [{"hooks": [{"timeout": n} for n in range(80_000)]}]},
+], ids=["long event", "many events", "many hooks"])
+def test_init_reads_a_large_settings_file_quickly(tmp_path, hooks):
+    root = make_project(tmp_path, QA)
+    (root / ".git").mkdir()
+    write(root / ".claude/settings.json", json.dumps({"hooks": hooks}))
+    asink_in(root, "init", "--tools", "claude-code")
+    after = json.loads((root / ".claude/settings.json").read_text())["hooks"]
+    assert {event: entries[:len(hooks[event])] for event, entries in after.items() if event in hooks} == hooks
 
 
 def test_only_load_toml_reads_toml():
     source = {path.name: path.read_text(encoding="utf-8") for path in Path(cli.__file__).parent.glob("*.py")}
-    assert {name: text.count("tomllib.") for name, text in source.items() if "tomllib" in text} == {"source.py": 1}
+    assert {name: text.count("tomllib.") for name, text in source.items() if "tomllib" in text} == {"source.py": 2}  # its loads, and its error
 
 
 # Writing each tool's format.

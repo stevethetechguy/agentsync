@@ -67,7 +67,7 @@ asink is a command-line program that one person runs on their own computer, with
 | A forged "unfinished" mark in a skill's copy makes asink delete a file of yours | The mark lists sums of path and contents, so it can only name a file whose exact contents the attacker already knows | Partly |
 | A folder is swapped for a link while asink reads a skill | Each file is opened once, without following a link in its place. A folder swapped and put back in that moment isn't seen. | Partly |
 | Another account leaves a `.git` or `.asink/` in a shared folder above you | On macOS and Linux, one that another account owns doesn't count | Mitigated |
-| A huge project makes every session slow | Skills are limited to 1,000 files and folders, and 16 MiB. The search for stray copies stops at 10,000. asink's own TOML files stop at 1 MiB, and a key or `[header]` in one at 50 parts, since Python's TOML reader takes far longer over a long one. A full-size file of shorter keys can still take a few seconds. | Partly |
+| A huge project makes every session slow | Skills are limited to 1,000 files and folders, and 16 MiB. The search for stray copies stops at 10,000. asink's own TOML files stop at 1 MiB, and a key or `[header]` in one at 50 parts, since Python's TOML reader takes far longer over a long one. The time asink takes grows about in step with a file's size: a few seconds for a full-size TOML file made to be slow, and up to about 15 for 16 MiB of such skills. Your agents' old copies, `.gitignore` and the tools' settings have no size limit. | Partly |
 
 ### Limits and messages (B2, B3)
 

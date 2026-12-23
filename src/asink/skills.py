@@ -20,15 +20,20 @@ SKILL_FILE = "SKILL.md"
 SKILL_FIELDS = ("name", "description", "license", "compatibility", "metadata")
 POWERS = {"allowed-tools": "lets a skill use tools without asking", "hooks": "lets a skill run commands on its own"}
 # A field, with its value on the same line. The metadata field has lines of its own below it, each indented.
-FIELD = re.compile(r"( *)([A-Za-z0-9_-]+):(?: +(.*?))? *")
+FIELD = re.compile(r"( *)([A-Za-z0-9_-]+):(?: +(.*))?")  # for a line without the spaces at its end
 # A value every YAML reader takes for one piece of text: in quotes, or plain, with nothing in it that means something to YAML.
 VALUE = re.compile(r""""(?:[^"\\]|\\["\\/bfnrt]|\\u[0-9A-Fa-f]{4})*"|'(?:[^']|'')*'|(?![-?:,\[\]{}#&*!|>@`%"'])(?:(?!: | #).)*(?<!:)""")
 # What Claude Code can put something in place of as it loads a skill, or take out. Another $NAME stays as it is, since it fills in only those that
 # a skill's arguments field declares, which asink refuses.
-FILLED = re.compile(r"\$ARGUMENTS(?:\[[^\]\n]*\])?|\$\d+|\$\{CLAUDE_[^}\n]*\}")
+FILLED = re.compile(r"\$ARGUMENTS(?:\[[^\]\n]*+\])?|\$\d+|\$\{CLAUDE_[^}\n]*+\}")
+MOST_OPEN = 20  # of them on one line with no ] or } to end them, since each is read to the line's end
 # Commands Claude Code runs as it loads a skill: !`command`, where the ! starts a line or follows a space, and a block that starts ```!.
 # \0 stands for each FILLED, which could be a space or nothing.
-RUNS = re.compile(r"(?:^|(?<=[\s\ufeff\x00]))!\x00*`|(?:`\x00*){3}[`\x00 \t]*!|(?:~\x00*){3}[~\x00 \t]*!", re.MULTILINE)
+# A run of backquotes and spaces is looked at once, from where it starts, since from each of its characters a long one would take minutes.
+RUNS = re.compile(
+    r"(?:^|(?<=[\s\ufeff\x00]))!\x00*`|" + "|".join(rf"(?<![{mark}\x00 \t])(?=[{mark}\x00 \t]*+!)[{mark}\x00 \t]*?(?:{mark}\x00*+){{3}}" for mark in "`~"),
+    re.MULTILINE,
+)
 # @path, which makes Claude Code put a file into the skill's text.
 MENTION = re.compile(r"""(?<![A-Za-z0-9_@])@(?:"([^"\n]*)|((?:\\.|[^\s"'`()<>\[\]{},;@\\])+|\\\S*))""")
 # What can't be anywhere in a skill, and why.
@@ -155,6 +160,9 @@ def _check_skill(name: str, where: str, files: Files) -> None:
 def _check_loads(where: str, text: str, files: Files) -> None:
     """An error if Claude Code would run a command, or read a file from outside the skill, as it loads the skill. It fills in $1
     and the like first, so both are looked for with those taken out too."""
+    if "!" in text:
+        _check_open(where, text)
+    inside = {*files} | {rel[:index] for rel in files for index, char in enumerate(rel) if char == "/"}
     for version in (FILLED.sub("\0", text), *_filled_in(where, text)) if "!" in text else ():
         if found := RUNS.search(version):
             raise ValueError(
@@ -165,7 +173,7 @@ def _check_loads(where: str, text: str, files: Files) -> None:
     for version in _filled_in(where, plain) if "@" in text else ():
         for found in MENTION.finditer(version):
             path = found[1] if found[1] is not None else found[2]
-            if _outside(path, version[found.start() - 1:found.start()], files):
+            if _outside(path, version[found.start() - 1:found.start()], inside):
                 raise ValueError(
                     f"{where}: line {version.count(chr(10), 0, found.start()) + 1} has {_named('@' + path, chr(34))}, which can make Claude Code read a file from outside "
                     "the skill as it loads it. Name the file without the @, or put it in the skill."
@@ -176,16 +184,25 @@ def _filled_in(where: str, text: str) -> list[str]:
     """text, and text with each FILLED taken out, until none is left, as taking one out can leave another. A \\0 stays where one was
     before a !, since it could have been a space."""
     versions = [text]
+    _check_open(where, text)
     while (version := FILLED.sub(lambda found: "\0" if found.string.startswith("!", found.end()) else "", versions[-1])) != versions[-1]:
+        _check_open(where, version)
         versions.append(version)
-        if len(versions) > 20:
+        if len(versions) > 5:  # each is as long as the skill
             raise ValueError(f"{where}: has too many names such as $1 or $ARGUMENTS inside one another for asink to check. Take some out.")
     return versions
 
 
-def _outside(path: str, before: str, files: Files) -> bool:
-    """Whether the path after an @ could be a file outside the skill. Not a name with no folder, such as @pytest.fixture, or one like
-    @types/node, which aren't files. After a quote or a closing bracket, only one that plainly leads out is, since JavaScript imports
+def _check_open(where: str, text: str) -> None:
+    """An error if a line has more than MOST_OPEN of $ARGUMENTS[ or ${CLAUDE_ with nothing to end them."""
+    for start, end in (("$ARGUMENTS[", "]"), ("${CLAUDE_", "}")):
+        if text.count(start) > MOST_OPEN and any(line.count(start, line.rfind(end) + 1) > MOST_OPEN for line in text.split("\n")):
+            raise ValueError(f"{where}: has too many of {start} on one line with no {end} after them for asink to check. Take some out.")
+
+
+def _outside(path: str, before: str, inside: set[str]) -> bool:
+    """Whether the path after an @ could be a file outside the skill, by the files and folders inside it. Not a name with no folder,
+    such as @pytest.fixture, or one like @types/node, which aren't files. After a quote or a closing bracket, only one that plainly leads out is, since JavaScript imports
     "@/lib/x.js" and a shell copies to ${USER}@host:/srv/x.tgz."""
     parts = re.split(r"[\\/]", path)
     if path.startswith(("~", "\\")) or ".." in parts or re.match(r"[A-Za-z]:[\\/]", path):
@@ -195,8 +212,8 @@ def _outside(path: str, before: str, files: Files) -> bool:
         return False
     if path.startswith("/"):
         return True
-    name = re.sub(r"#.*|[.:!?*]+$", "", path).replace("\\ ", " ").removeprefix("./").rstrip("/")
-    if name in files or any(rel.startswith(f"{name}/") for rel in files):
+    name = re.sub(r"#.*|(?<![.:!?*])[.:!?*]+$", "", path).replace("\\ ", " ").removeprefix("./").rstrip("/")
+    if name in inside:
         return False
     return bool(re.match(r"\.\w", name)) or "/" in name and "." in name.rpartition("/")[2]
 
@@ -212,7 +229,7 @@ def _fields(where: str, lines: list[str]) -> dict[str, str]:
             what = {"\t": "a tab", "\r": "a carriage return"}.get(odd, f"the invisible character U+{ord(odd):04X}{f' ({unicodedata.name(odd)})' if unicodedata.name(odd, '') else ''}")
             joined = " Emoji such as families are joined by it." if odd == "\u200d" else ""
             raise ValueError(f"{where}: line {number} has {what}, which tools can read differently.{joined} Take it out, or use a plain space.")
-        found = FIELD.fullmatch(line)
+        found = FIELD.fullmatch(line.rstrip(" "))
         if found and found[1] and key == "metadata" and found[1] == (indent or found[1]) and found[3] and VALUE.fullmatch(found[3]):
             indent = found[1]
             continue

@@ -35,6 +35,7 @@ GATE_COMMAND = "asink hook"
 # The start of a command that runs asink's Python by its full path. A word is in or out of quotes, and only of one command.
 _WORD = r"""(?:'[^']*'|"[^"]*"|[^\s'";&|])+"""
 PYTHON_COMMAND = rf"(?:{_WORD} /d /c )?{_WORD} (?:-I|-E -P) -m "  # on Windows, Codex's may start with cmd.exe (_shell_word). -E -P came before -I
+SYNC_HOOK = re.compile(rf"(?:{HOOK_COMMAND}|(?:{PYTHON_COMMAND})?{HOOK_COMMAND} --global) --hook (.*)", re.DOTALL)  # and the event
 # The gate you said you had reviewed in Codex, and where it was in the file, since Codex's trust goes by both. Only asink approve writes it.
 PLACE = ".local/state/asink/codex-place.json"
 # The shells that may run each settings file's hooks on Windows. Codex uses PowerShell, or cmd.exe without it,
@@ -239,8 +240,12 @@ def _without_asink(entry: object, event: str, taken: list[tuple[str, str]], ours
     if not isinstance(entry, dict) or not isinstance(entry.get("hooks", []), list):
         return entry  # a shape asink never writes, so not asink's
     hooks = entry["hooks"] if "hooks" in entry else [entry]  # the Agents Window's format has one command, and no "hooks" list
-    kept = [hook for hook in hooks if not isinstance(hook, dict) or not ours(hook.get("command"), event)]
-    taken += [(hook["command"], event) for hook in hooks if hook not in kept]
+    kept = []
+    for hook in hooks:
+        if isinstance(hook, dict) and ours(hook.get("command"), event):
+            taken.append((hook["command"], event))
+        else:
+            kept.append(hook)
     if len(kept) == len(hooks):
         return entry
     return {**entry, "hooks": kept} if kept and "hooks" in entry else None
@@ -275,8 +280,8 @@ def _ours(command: object, event: str) -> bool:
     """Whether a hook's command is one asink adds for the event: in a project, asink sync by name, and in
     your home folder, a Python by its full path, quoted for a shell or not, which may be one asink has
     since moved from, or asink by name, as before 0.15.1. Not a list, which a command may be too."""
-    found = isinstance(command, str) and re.fullmatch(rf"{HOOK_COMMAND} --hook {re.escape(event)}|(?:{PYTHON_COMMAND})?{HOOK_COMMAND} --global --hook {re.escape(event)}", command)
-    return bool(found)
+    found = isinstance(command, str) and SYNC_HOOK.fullmatch(command)
+    return bool(found) and found[1] == event
 
 
 def _is_gate(command: object, event: str) -> bool:

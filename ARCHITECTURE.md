@@ -1354,7 +1354,7 @@ copy = true
 - **Why you turn it on.** A project may already have skills there, from elsewhere. One that asink refuses would otherwise stop every sync after an upgrade.
 - **The copy** is the whole folder, so relative paths still work. `SKILL.md` gets asink's header inside its `---` block, as an agent's copy does. The fingerprint covers every file in the folder. You commit the copies.
 - **Yours stay yours.** A skill in `.claude/skills/` with the same name and no header is an error, as for an agent. asink removes only its own copies.
-- **Limits:** 1,000 files and folders and 16 MiB, for all of `.agents/skills/` together.
+- **Limits:** 1,000 files and folders and 16 MiB, for all of `.agents/skills/` together. So that a skill can't stall the check for what Claude Code would run or read, `SKILL.md` can have at most 20 of `$ARGUMENTS[` or `${CLAUDE_` left open on one line, and names such as `$1` at most 4 deep inside one another.
 - **Links are refused:** inside a skill, a skill that is itself a link, and a link where its copy goes, even one to its own source.
 - **Folders refused inside a skill:** `.claude-plugin`, which makes Claude Code load the skill as a plugin, with hooks and MCP servers (D), `.claude` and `.git`.
 - **No `tools` list.** The other tools read the source itself, so asink can't keep a skill from them.
