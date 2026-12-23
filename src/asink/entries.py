@@ -1,5 +1,5 @@
-"""asink's entries in each tool's settings, the hooks that run asink sync: finding, writing and updating them, and
-the command they run in your home folder."""
+"""asink's entries in each tool's settings, the hooks that run asink sync and those that run your own hooks: finding, writing and
+updating them, and the command they run in your home folder."""
 
 from __future__ import annotations
 
@@ -11,18 +11,31 @@ import shlex
 import site
 import subprocess
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import __version__
+from .hooks import (
+    APPROVE, ENTRY_TIMEOUT, EVENT, GATE_NOTES, GATES, LIMITS, SCRIPTS, SHELL_TOOLS, Files, Hook, _described, _sum, account_home, approval_problem, by_hand, check_hooks,
+    check_scripts, find_program, load_hooks, read_scripts,
+)
 from .paths import (
     FLAT_HOOK_FILE, GROUPED_HOOK_FILE, HOOK_FILES, HOOK_GROUP, TOOLS, _apply, _at, _command, _from_home,
-    _is_project, _message, _named, _read, _reason, find_root, is_home,
+    _is_project, _message, _named, _read, _reason, escaped, find_root, is_home, shown,
 )
 from .source import CONFIG, load_config
 
 # In a project, each hook runs "asink sync --hook <event>": plain words, so it runs the same in sh, bash,
 # cmd and PowerShell. In your home folder, it runs asink's Python by its full path (_hook_command).
 HOOK_COMMAND = "asink sync"
+# The hooks you write, in your home folder, run through an entry of their own in each tool's settings, a gate.
+GATE_COMMAND = "asink hook"
+# The start of a command that runs asink's Python by its full path. A word is in or out of quotes, and only of one command.
+_WORD = r"""(?:'[^']*'|"[^"]*"|[^\s'";&|])+"""
+PYTHON_COMMAND = rf"(?:{_WORD} /d /c )?{_WORD} (?:-I|-E -P) -m "  # on Windows, Codex's may start with cmd.exe (_shell_word). -E -P came before -I
+# The gate you said you had reviewed in Codex, and where it was in the file, since Codex's trust goes by both. Only asink approve writes it.
+PLACE = ".local/state/asink/codex-place.json"
 # The shells that may run each settings file's hooks on Windows. Codex uses PowerShell, or cmd.exe without it,
 # and Antigravity uses cmd.exe. Both hand cmd.exe the command as it is. Gemini CLI and Grok Build's Agents
 # Window use PowerShell, and Claude Code uses Git Bash, or PowerShell without it. Neither looks in the current
@@ -217,25 +230,28 @@ def _number(text: str) -> float:
     return number
 
 
-def _without_asink(entry: object, event: str, taken: list[tuple[str, str]]) -> object:
+def _without_asink(entry: object, event: str, taken: list[tuple[str, str]], ours: Callable[[object, str], bool] | None = None) -> object:
     """The hook entry without asink's commands for the event, which go in taken, with the event, or None
     if nothing else is left. Only the commands asink adds count, so a hook of yours that runs asink sync stays."""
+    ours = ours or _ours
     if not isinstance(entry, dict) or not isinstance(entry.get("hooks", []), list):
         return entry  # a shape asink never writes, so not asink's
     hooks = entry["hooks"] if "hooks" in entry else [entry]  # the Agents Window's format has one command, and no "hooks" list
-    kept = [hook for hook in hooks if not isinstance(hook, dict) or not _ours(hook.get("command"), event)]
+    kept = [hook for hook in hooks if not isinstance(hook, dict) or not ours(hook.get("command"), event)]
     taken += [(hook["command"], event) for hook in hooks if hook not in kept]
     if len(kept) == len(hooks):
         return entry
     return {**entry, "hooks": kept} if kept and "hooks" in entry else None
 
 
-def _asinks_hooks(entries: object, event: str) -> list[tuple[dict, dict]]:
-    """asink's hooks for the event among its entries in a settings file, each with the entry it's in."""
+def _asinks_hooks(entries: object, event: str, ours: Callable[[object, str], bool] | None = None) -> list[tuple[dict, dict]]:
+    """asink's hooks for the event among its entries in a settings file, each with the entry it's in. Those that run asink sync, or
+    the kind ours says."""
+    ours = ours or _ours
     found = []
     for entry in entries if isinstance(entries, list) else []:
         hooks = entry.get("hooks", [entry]) if isinstance(entry, dict) else []  # the Agents Window's has no "hooks" list
-        found += [(entry, hook) for hook in (hooks if isinstance(hooks, list) else []) if isinstance(hook, dict) and _ours(hook.get("command"), event)]
+        found += [(entry, hook) for hook in (hooks if isinstance(hooks, list) else []) if isinstance(hook, dict) and ours(hook.get("command"), event)]
     return found
 
 
@@ -257,10 +273,13 @@ def _ours(command: object, event: str) -> bool:
     """Whether a hook's command is one asink adds for the event: in a project, asink sync by name, and in
     your home folder, a Python by its full path, quoted for a shell or not, which may be one asink has
     since moved from, or asink by name, as before 0.15.1. Not a list, which a command may be too."""
-    word = r"""(?:'[^']*'|"[^"]*"|[^\s'";&|])+"""  # in or out of quotes, and only one command
-    python = rf"(?:{word} /d /c )?{word} (?:-I|-E -P) -m "  # on Windows, Codex's may start with cmd.exe (_shell_word). -E -P came before -I
-    found = isinstance(command, str) and re.fullmatch(rf"{HOOK_COMMAND} --hook {re.escape(event)}|(?:{python})?{HOOK_COMMAND} --global --hook {re.escape(event)}", command)
+    found = isinstance(command, str) and re.fullmatch(rf"{HOOK_COMMAND} --hook {re.escape(event)}|(?:{PYTHON_COMMAND})?{HOOK_COMMAND} --global --hook {re.escape(event)}", command)
     return bool(found)
+
+
+def _is_gate(command: object, event: str) -> bool:
+    """Whether a hook's command is one of asink's gates, for any tool, since each file is only one tool's."""
+    return isinstance(command, str) and bool(re.fullmatch(rf"(?:{PYTHON_COMMAND})?{GATE_COMMAND} --global [a-z-]+ {EVENT}", command))
 
 
 class HookCommandError(ValueError):
@@ -403,3 +422,240 @@ def _hook_shells(setting: str) -> set[str]:
     it the command with each quote in it escaped as \\", which cmd.exe doesn't read as an escape."""
     grok = ("cmd-escaped",) if os.environ.get("GROK_SHELL", "").strip().lower() in ("cmd", "cmd.exe") else ("powershell", "git-bash")
     return {shell for name in HOOK_SHELLS[setting] for shell in (grok if name == "grok" else (name,))}
+
+
+# The gates: the entries that run your hooks, each before a tool's shell commands.
+
+
+@dataclass
+class Gate:
+    """What to change in one tool's settings file."""
+    rel: str
+    change: str  # added, updated or removed
+    text: str | None = None  # the file's new text, or None to remove it
+    place: dict | None = None  # the gate, as a hash, and where it then is in the event's list
+
+
+def _gate(root: Path, setting: str, wanted: bool) -> Gate | None:
+    """A settings file's gate, as it should be. change is empty if it is already. None if there's none, and shouldn't be. The entry is
+    all asink's, with no field of yours kept, since one such as async would open it. A new one goes last, and one that's there stays
+    where it is, since Codex trusts a hook by its place, yours too."""
+    tool, event, closed = GATES[setting]
+    rel, grouped, flat = _at(root, setting), setting == GROUPED_HOOK_FILE, setting == FLAT_HOOK_FILE
+    if not wanted and (not (root / rel).exists() or GATE_COMMAND.encode() not in (root / rel).read_bytes()):
+        return None  # before it's read as text, so a file that's broken, but not asink's to change, isn't an error here
+    raw = _read_settings(root / rel, rel) if (root / rel).exists() else "{}"
+    settings, before = _settings(raw, rel), _settings(raw, rel)
+    key = _gate_group(settings, event) if grouped else "hooks"
+    events = settings.setdefault(key, {})
+    entries = events.setdefault(event, []) if isinstance(events, dict) else None
+    if not isinstance(entries, list):
+        raise ValueError(f'{rel}: "{key}" must be an object with a list of hooks for each event, such as {{"Stop": [...]}}.')
+    if grouped:  # and no other field
+        events = settings[key] = {name: there for name, there in events.items() if isinstance(there, list)}
+    hook = {"type": "command", "command": f"{_hook_python(setting)} -I -m {GATE_COMMAND} --global {tool} {EVENT}" if wanted else "", "timeout": ENTRY_TIMEOUT, **closed}
+    matcher = f"^({'|'.join(SHELL_TOOLS[tool])})$"  # whole, or Bash would match a tool such as BashOutput
+    entry = {"matcher": matcher, **hook} if flat else {"matcher": matcher, "hooks": [hook]}
+    found = _asinks_hooks(entries, event, _is_gate)
+    alone = len(found) == 1 and len(found[0][0].get("hooks", [None])) == 1  # with no hook of yours in the same entry
+    if wanted and alone:
+        events[event] = [entry if there is found[0][0] else there for there in entries]
+    else:
+        events[event] = [kept for there in entries if (kept := _without_asink(there, event, [], _is_gate))] + ([entry] if wanted else [])
+    index = next(index for index, there in enumerate(entries) if there is found[0][0]) if alone else len(events[event]) - 1
+    place = {"place": [index, 0], "entry": _sum(entry)} if wanted else None
+    if not events[event]:
+        del events[event]
+    if not events:
+        del settings[key]
+    if flat and wanted:
+        settings = {"version": 1, **settings}
+    if not found and not wanted or settings == before:
+        return Gate(rel, "", place=place) if wanted else None
+    empty = not settings or flat and set(settings) == {"version"}
+    return Gate(rel, "removed" if not wanted else "updated" if found else "added", None if empty else _settings_text(settings, raw), place)
+
+
+def _gate_group(settings: dict, event: str) -> str:
+    """The name of the gate's group in Antigravity's file, which is the one it has, or a new one. It's kept only in that file, so
+    never print it: say "asink's hook group"."""
+    for name, group in settings.items():
+        if name != HOOK_GROUP and isinstance(group, dict) and _asinks_hooks(group.get(event), event, _is_gate):
+            return name
+    return f"{HOOK_GROUP}-{os.urandom(16).hex()}"
+
+
+def _hook_python(setting: str) -> str:
+    return _shell_word(_python(), setting) or ""  # always one, but on Windows, where hooks don't run
+
+
+def _gates(root: Path, hooks: list[Hook], tools: list[str]) -> tuple[dict[str, Gate], list[str]]:
+    """The gate in each settings file that has one or should, and what's wrong with each file that can't be read."""
+    gates, problems = {}, []
+    for setting, (tool, _, _) in GATES.items():
+        try:
+            if gate := _gate(root, setting, tool in tools and any(not hook.tools or tool in hook.tools for hook in hooks)):
+                gates[setting] = gate
+        except OSError as error:
+            if hooks:  # without any, what reads the file for asink's other hooks says so
+                problems.append(_message(error))
+        except ValueError as error:
+            problems.append(_message(error))
+    return gates, problems
+
+
+def _checked(root: Path) -> tuple[list[Hook], Files, list[str], list[str]]:
+    """Your hooks, their scripts, the tools in config.toml, and notes on the scripts. An error if anything about them is wrong."""
+    hooks, tools = load_hooks(root), load_config(root)
+    if not hooks:  # so nothing about the scripts stops the gates being taken out
+        return [], {}, tools, []
+    check_hooks(hooks, tools)
+    account_home()
+    files = read_scripts(root)
+    return hooks, files, tools, check_scripts(root, hooks, files)
+
+
+def _reviewed(root: Path) -> dict | None:
+    """The gate you said you had reviewed in Codex, or None if there's none, or asink can't tell."""
+    try:
+        return _settings(_read_settings(root / PLACE, PLACE), PLACE)
+    except (OSError, ValueError):
+        return None
+
+
+UNREVIEWED = (
+    "Codex may be skipping asink's entry in {rel}, and any of yours after it, without a word: you haven't told asink that you reviewed it as it is now. "
+    "It may be new, or have changed, or have moved, since Codex goes by an entry's place too. Open /hooks in Codex and review it"
+)
+
+
+def _review_note(root: Path, codex: Gate) -> list[str]:
+    """What sync and check go on saying, until you tell asink approve that you reviewed the gate in Codex."""
+    return [] if _reviewed(root) == codex.place else [f"{UNREVIEWED.format(rel=codex.rel)}, then run {APPROVE} in a terminal, which asks you about it."]
+
+
+def review_codex(root: Path) -> None:
+    """The rest of asink approve: ask whether you reviewed the gate in Codex, if it's not as it was when you last did. asink can't tell, since
+    only Codex knows, so nothing else may put an end to the note above."""
+    try:
+        hooks, _, tools, _ = _checked(root)
+    except (OSError, ValueError):  # which sync and check report
+        return
+    codex = _gates(root, hooks, tools)[0].get(".codex/hooks.json")
+    if not codex or not codex.place or codex.change or _reviewed(root) == codex.place:  # one that sync has yet to change can't have been reviewed
+        return
+    print(shown(f"{UNREVIEWED.format(rel=codex.rel)}.", root))
+    try:
+        answer = input("Have you reviewed it in Codex? [y/N] ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() in ("y", "yes"):
+        _apply(root, {PLACE: json.dumps(codex.place) + "\n"}, {PLACE: 0o600})
+    else:
+        print(f"asink sync and asink check will go on saying so. Run {APPROVE} again once you have.")
+
+
+# The first version of each tool that blocks a command if asink can't run, with onFailure, and the program that gives its version.
+FIRST_CLOSED = {"claude-code": ("claude", (2, 1, 295), ""), "codex": ("codex", (0, 173, 0), ", then open /hooks there")}
+
+
+def _old_tools(root: Path, gates: dict[str, Gate]) -> list[str]:
+    """A warning for each tool with a gate whose program on your PATH is too old to block when asink can't run. Nothing if asink can't tell.
+    By hand only, since it runs them."""
+    warnings = []
+    for tool in dict.fromkeys(GATES[setting][0] for setting, gate in gates.items() if gate.place):
+        if tool not in FIRST_CLOSED:
+            continue
+        program, first, then = FIRST_CLOSED[tool]
+        try:
+            ran = subprocess.run([find_program(root, program), "--version"], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        found = re.search(rb"\b(\d+)\.(\d+)\.(\d+)", ran.stdout)
+        if found and tuple(map(int, found.groups())) < first:
+            name = TOOLS[tool][0]
+            warnings.append(f"your {name} is {found[0].decode()}. Before {'.'.join(map(str, first))}, it may let a command through if asink can't run. Update {name}{then}.")
+    return warnings
+
+
+def sync_gates(root: Path) -> tuple[list[str], list[str]]:
+    """What sync --global and init --global do for your hooks, run by hand, never from a hook: add, update and remove the gates. What
+    changed, and what's wrong. It never approves a hook, and takes a gate out only with you there, in a terminal."""
+    try:
+        hooks, files, tools, _ = _checked(root)
+    except (OSError, ValueError) as error:
+        return [], [_message(error)]
+    gates, problems = _gates(root, hooks, tools)
+    lines, changes = [], {setting: gate for setting, gate in gates.items() if gate.change}
+    if removed := [gate.rel for gate in changes.values() if gate.change == "removed"]:
+        if not by_hand():
+            problems.append(f"asink's hooks in {', '.join(map(_named, removed))} should go, but asink takes them out only in a terminal. Run {_command(root, 'sync')} in one.")
+            changes = {setting: gate for setting, gate in changes.items() if gate.change != "removed"}
+    if any(gate.change != "removed" for gate in changes.values()):
+        try:
+            _check_python()
+        except ValueError as error:
+            problems.append(f"didn't add or update asink's hooks in {', '.join(_named(gate.rel) for gate in changes.values() if gate.change != 'removed')}: {error}")
+            changes = {setting: gate for setting, gate in changes.items() if gate.change == "removed"}
+    done = set()
+    for setting, gate in changes.items():
+        try:
+            lines += _apply(root, {gate.rel: gate.text})
+            done.add(gate.change)
+            if GATES[setting][0] == "codex" and gate.change == "removed":
+                lines.append("note: if you have hooks of your own after asink's in Codex, open /hooks there to review them, since they moved.")
+        except (OSError, ValueError) as error:
+            problems.append(_message(error))
+            gates.pop(setting)
+    if "removed" in done:
+        lines.append("note: a session that's open may keep asink's hook until you restart it, and would then block every shell command.")
+    codex = gates.get(".codex/hooks.json")
+    if codex and codex.place and (not codex.change or ".codex/hooks.json" in changes):
+        lines += [f"note: {note}" for note in _review_note(root, codex)]
+    lines += [f"note: {warning}" for warning in _old_tools(root, gates)]
+    if hooks and (problem := approval_problem(root, hooks, files)):
+        problems.append(problem)
+    return lines, problems
+
+
+def report_gates(root: Path) -> tuple[list[str], bool]:
+    """What check --global says about your hooks, ready to print, and whether all is well."""
+    try:
+        hooks, files, tools, notes = _checked(root)
+    except (OSError, ValueError) as error:
+        return [f"error  {shown(_message(error), root)}"], False
+    gates, problems = _gates(root, hooks, tools)
+    problems += [
+        f"{'should be removed' if gate.change == 'removed' else 'missing' if gate.change == 'added' else 'out of date'}: asink's hook in {_named(gate.rel)}. "
+        f"Run {_command(root, 'sync')} in a terminal." for gate in gates.values() if gate.change
+    ]
+    if hooks and (problem := approval_problem(root, hooks, files)):
+        problems.append(problem)
+    lines = [escaped(f"ok     hook {hook.name}: {_described(hook)}") for hook in hooks]  # shown() would write ~/ before a path in what it runs
+    goes = {GATES[setting][0] for setting in gates if gates[setting].change != "removed"}
+    notes = [*([LIMITS] if hooks else []), *notes, *(GATE_NOTES[tool] for tool in GATE_NOTES if tool in goes)]
+    codex = gates.get(".codex/hooks.json")
+    if codex and codex.place and not codex.change:
+        notes += _review_note(root, codex)
+    notes += _old_tools(root, gates)
+    lines += [f"note   {shown(note, root)}" for note in notes] + [f"error  {shown(problem, root)}" for problem in problems]
+    if hooks and not problems:
+        one, count = len(hooks) == 1, len(files)
+        lines.append(shown(f"ok     The {len(hooks)} hook{'' if one else 's'} and {count} file{'' if count == 1 else 's'} in {SCRIPTS}/ are the ones you approved.", root))
+    return lines, not problems
+
+
+def gate_notice(root: Path) -> str | None:
+    """A line for you, from a global hook as a session starts, when your hooks aren't approved, or their entries are out of date."""
+    try:
+        hooks, files, tools, _ = _checked(root)
+        gates, problems = _gates(root, hooks, tools)
+        if hooks and approval_problem(root, hooks, files):
+            return "asink: your hooks changed, or aren't approved, so asink blocks every shell command they'd check. Run asink approve --global in a terminal."
+    except (OSError, ValueError):
+        problems = [""]
+    if problems:
+        return "asink: something's wrong with your hooks. Run asink check --global in a terminal to see what."
+    if any(gate.change for gate in gates.values()):
+        return "asink: your hooks aren't in every tool as ~/.asink/agents.toml has them. Run asink sync --global in a terminal to update them."
+    return None

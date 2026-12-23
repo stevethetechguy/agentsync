@@ -144,7 +144,7 @@ note bottom of Agent
 end note
 
 note bottom of HookEntry
-  Blue: hooks, approved 2026-12-21, not built.
+  Blue: hooks, approved 2026-12-21. Step 1 is built.
   The two Grok Build files carry the same command,
   so the Terminal UI, which reads both, runs it once.
   The sync hook and watch only update and remove entries;

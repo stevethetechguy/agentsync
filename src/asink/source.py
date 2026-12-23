@@ -7,7 +7,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .paths import TOOLS, _command, _from_home, _inside, _named, _reason, _short, is_home
+from .paths import TOOLS, _command, _from_home, _inside, _named, _reason, _short, _start, is_home
 
 SOURCE = ".asink/agents.toml"
 # Agents in .asink/agents.local.toml are synced like the others, with .local in each
@@ -15,6 +15,7 @@ SOURCE = ".asink/agents.toml"
 LOCAL_SOURCE = ".asink/agents.local.toml"
 LOCAL = ".local"
 CONFIG = ".asink/config.toml"
+MOST_SOURCE = 1024 * 1024  # bytes in any of them, since asink hook reads agents.toml before every shell command
 # The fields an [agents.<name>] section can have, and their types.
 FIELDS = {  # in the order an agent lists them
     "description": str, "readonly": bool, "can": list, "mcp": list, "model": dict, "tools": list, "instructions": str,
@@ -114,23 +115,29 @@ def parse_sections(text: str, filename: str) -> dict:
 
 
 def parse_agents(text: str, filename: str = SOURCE, local: bool = False, home: bool = False) -> list[Agent]:
-    """The agents in an agents file. Only the one in your home folder can have [mcp.<name>] sections too, which mcp.py reads."""
+    """The agents in an agents file. Only the one in your home folder can have [mcp.<name>] and
+    [hooks.<name>] sections too, which mcp.py and hooks.py read."""
     data = parse_sections(text, filename)
     for key in data:
         if key == "skills":
             _check_skills(data[key], filename, local)
             continue
-        if key == "mcp" and home:
+        if key in ("mcp", "hooks") and home:
             continue
         if key == "mcp":
             raise ValueError(
                 f"{filename}: MCP servers can't be defined in a project, since a definition starts a program, and a cloned repository could "
                 "bring one. Define them in [mcp.<name>] sections in ~/.asink/agents.toml, then run asink sync --global."
             )
+        if key == "hooks":
+            raise ValueError(
+                f"{filename}: hooks can't be defined in a project yet. Define them in [hooks.<name>] sections in ~/.asink/agents.toml, "
+                "then run asink sync --global."
+            )
         if key != "agents":
             raise ValueError(
                 f"{filename}: unknown section {_safe(key, "'")}. Agents go in [agents.<name>] sections, [skills] turns on copying skills, "
-                "and MCP servers go in [mcp.<name>] sections in ~/.asink/agents.toml."
+                "and MCP servers and hooks go in [mcp.<name>] and [hooks.<name>] sections in ~/.asink/agents.toml."
             )
     sections = data.get("agents", {})
     if not isinstance(sections, dict):
@@ -287,7 +294,10 @@ def _read_source(root: Path, rel: str) -> str | None:
     path = _inside(root, rel)
     if not path.is_file():
         return None
+    data = _start(path, MOST_SOURCE + 1)
+    if len(data) > MOST_SOURCE:
+        raise ValueError(f"{rel} is over 1 MiB, more than asink reads.")
     try:
-        return path.read_bytes().decode("utf-8-sig")
+        return data.decode("utf-8-sig")
     except UnicodeDecodeError as error:
         raise ValueError(f"{rel} isn't UTF-8 text, at byte {error.start}. Save it as UTF-8.") from None

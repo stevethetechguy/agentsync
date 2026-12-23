@@ -36,15 +36,21 @@ JSON_FIELDS = ("type", "command", "args", "env", "url", "httpUrl", "serverUrl", 
 # Those other settings that fit a program on your machine and a remote server alike, so they stay when one becomes the other.
 # Any other goes: Codex doesn't start if a server has one that only fits the other kind, such as env or http_headers. Codex's
 # were tried in 0.180.0, which takes a setting it doesn't know without a word, so one that isn't here isn't known to fit.
+# Approvals, as in Codex's tools and Gemini CLI's trust, go too, since it's really a new server, and the tool should ask again.
 EITHER_KIND = {
     "claude-code": ("timeout", "alwaysLoad"),
     "codex": (
         "enabled", "required", "startup_timeout_sec", "startup_timeout_ms", "tool_timeout_sec", "enabled_tools", "disabled_tools", "scopes",
-        "supports_parallel_tool_calls", "default_tools_approval_mode", "tools",
+        "supports_parallel_tool_calls", "startup_readiness", "omit_tools_from", "tool_input_schema_max_bytes",
     ),
     "gemini-cli": ("timeout", "includeTools", "excludeTools", "description"),
     "grok-build": ("disabled",),
     "antigravity": ("disabled", "disabledTools"),
+}
+# What Codex 0.180.0 refuses on a server with command, and on one with url, besides the fields asink writes. It then doesn't start.
+CODEX_REFUSES = {
+    "command": ("http_headers", "http_headers_helper", "bearer_token", "oauth_resource", "oauth", "auth"),
+    "url": ("env", "cwd", "bearer_token"),
 }
 # Names Claude Code keeps for its own servers, and refuses.
 CLAUDE_RESERVED = ("workspace", "claude-in-chrome", "computer-use")
@@ -65,6 +71,11 @@ SECRET_NAME = re.compile(
 )
 # Names whose value is a secret in an address or a setting, but often a plain word or a path as an argument: --auth oauth.
 SECRET_OR_WORD = re.compile(r"credentials?$|^(?:key|auth)$")
+# Name: value, as a header is, after --header= or -H or not. Not an address, a://b. With no space, as in auth-token:latest,
+# it's only a header by its name, or after --header or -H.
+HEADER = re.compile(r"""(--?[\w-]+=|-H)?["']?([\w-]+)\s*:(?!//)(\s*)\S""")
+REAL_HEADER = re.compile(r"(?:proxy-)?authorization|x-.+", re.IGNORECASE)
+HEADER_FLAGS = ("--header", "-H")
 ASSIGNED = re.compile(r"""([\w.-]+)(?=\s*=\s*["']?[^\s"'=])""")  # NAME=value, as in a query
 
 
@@ -142,7 +153,9 @@ def _check_command(command: object, args: object, where: str) -> None:
         after_flag = any(  # --api-key, then the key
             re.fullmatch(r"--?[\w.-]+", flag) and _secret_name(flag, argument=True) and value and not value.startswith("-") for flag, value in zip(values, values[1:])
         )
-        if after_flag or any(_has_secret(value, argument=True) for value in values):
+        if after_flag or any(
+            _has_secret(value, argument=True) or _secret_header(value, argument=True, before=before) for before, value in zip(["", *values], values)
+        ):
             raise ValueError(f"{where}: {key} has what looks like a secret. Keep it in a variable the program reads, and list that variable's name in env. {NOT_SHOWN}")
 
 
@@ -186,6 +199,16 @@ def _check_variables(fields: dict, where: str) -> None:
 def _secret_name(name: str, argument: bool = False) -> bool:
     letters = re.sub(r"[^a-z]", "", name.lower())
     return bool(SECRET_NAME.search(letters) or not argument and SECRET_OR_WORD.search(letters))
+
+
+def _secret_header(value: str, argument: bool = False, before: str = "") -> bool:
+    """Whether text is a header with a secret in it. In an argument, ordinary text can look like one, so there it has to have a
+    space, a header's name, or a flag for one. before is the argument before it."""
+    if not (found := HEADER.match(value)):
+        return False
+    flag, name, space = found.groups()
+    header = not argument or space or REAL_HEADER.fullmatch(name) or before in HEADER_FLAGS or (flag or "").rstrip("=") in HEADER_FLAGS
+    return bool(header) and _secret_name(name, argument)
 
 
 def _has_secret(value: str, argument: bool = False) -> bool:
@@ -265,7 +288,7 @@ class FilePlan:
     remote: set[str]  # those that were there with an address, which Claude Code may hold a sign-in for
     record: dict[str, list[dict]]  # what the record holds for the file once they're made
     problems: list[str]
-    notes: list[str]  # for you, once they're made
+    taken: dict[str, list[str]]  # the names of the settings asink takes out of each server, since they don't fit it
     text: str | None = None  # the file's new text, or None for Claude Code's, which its own commands change
 
 
@@ -288,13 +311,17 @@ def _same(tool: str, there: object, entry: dict) -> bool:
 
 
 def _extra(tool: str, entry: dict, new: dict | None) -> tuple[dict, list[str]]:
-    """The settings on a server that you or the tool added, such as Claude Code's oauth, which stay on an update. Then the
-    names of those that don't, since the server is now of the other kind, local or remote, and they may not fit it."""
+    """The settings on a server that you or the tool added, such as Claude Code's oauth, which stay on an update. Then the names
+    of those that don't: all but EITHER_KIND if it's now of the other kind, local or remote, or else any Codex refuses."""
     extra = {key: value for key, value in entry.items() if key not in _fields(tool)}
-    if not new or bool(entry.get("command")) == bool(new.get("command")):
+    if not new:
         return extra, []
-    fits = {key: value for key, value in extra.items() if key in EITHER_KIND[tool]}
-    return fits, [key for key in extra if key not in fits]
+    kind = "command" if new.get("command") else "url"
+    if bool(entry.get("command")) != (kind == "command"):
+        taken = [key for key in extra if key not in EITHER_KIND[tool]]
+    else:
+        taken = [key for key in extra if tool == "codex" and key in CODEX_REFUSES[kind]]
+    return {key: value for key, value in extra.items() if key not in taken}, taken
 
 
 def _secret_in(value: object, name: str = "") -> bool:
@@ -305,8 +332,7 @@ def _secret_in(value: object, name: str = "") -> bool:
         return any(_secret_in(item, name) for item in value)
     if not isinstance(value, str) or not value:
         return False
-    header = re.match(r"([\w-]+)\s*:\s*\S", value)  # Name: value
-    return _secret_name(name) or _has_secret(value) or bool(re.search(r"\bbearer\s+\S", value, re.IGNORECASE)) or bool(header and _secret_name(header[1]))
+    return _secret_name(name) or _has_secret(value) or _secret_header(value) or bool(re.search(r"\bbearer\s+\S", value, re.IGNORECASE))
 
 
 def _fields(tool: str) -> tuple[str, ...]:
@@ -318,16 +344,16 @@ def _plan_file(root: Path, tool: str, wanted: dict[str, dict], recorded: dict[st
     rel, again = SERVER_FILES[tool], f"then run {_command(root, 'sync')}"
     raw = _read_file(root, tool)
     servers = _servers_in(raw, tool)
-    plan = FilePlan({}, set(), set(), {}, [], [])
+    plan = FilePlan({}, set(), set(), {}, [], {})
     for name in dict.fromkeys([*wanted, *recorded]):
         new, there, ours = wanted.get(name), servers.get(name), recorded.get(name, [])
         if name not in servers:
             if new:  # or else asink's own, already gone
                 # With the settings Claude Code's had, if a sync stopped after taking it out and before adding it back.
-                extra = _extra(tool, ours[-1], new)[0] if ours else {}
+                extra, plan.taken[name] = _extra(tool, ours[-1] if ours else new, new)
                 plan.entries[name], plan.record[name] = {**extra, **new}, [new]
                 plan.added.add(name)
-        elif new and _same(tool, there, new):
+        elif new and _same(tool, there, new) and not (ours and _extra(tool, there, new)[1]):
             if ours:  # or else yours, and it stays yours
                 plan.record[name] = [new]
         elif not ours:
@@ -335,18 +361,13 @@ def _plan_file(root: Path, tool: str, wanted: dict[str, dict], recorded: dict[st
                 f"{rel} already has an MCP server named {name} that asink didn't add, so asink won't overwrite it. "
                 f"Rename [mcp.{name}] in {SOURCE}, or remove yours, {again}."
             )
-        elif not any(_same(tool, there, entry) for entry in ours):
+        elif not any(_same(tool, there, entry) for entry in [*ours, *([new] if new else [])]):
             plan.problems.append(
                 f"the MCP server {name} in {rel} was changed by hand, so asink won't {'overwrite' if new else 'remove'} it. "
                 + (f"Make the change in {SOURCE}, then remove {name} from {rel} and run {_command(root, 'sync')}." if new else f"Remove it yourself, {again}.")
             )
         else:
-            extra, misfits = _extra(tool, there, new)
-            if misfits:
-                plan.notes.append(
-                    f"note: {name} is now a {'local' if new.get('command') else 'remote'} server, so asink took out settings in {shown(rel, root)} "
-                    f"that may not fit it: {', '.join(map(_safe, misfits))}. Add back any you still need."
-                )
+            extra, plan.taken[name] = _extra(tool, there, new)
             if there.get("url"):
                 plan.remote.add(name)
             if new and tool == "claude-code" and _secret_in(extra):  # it would be on claude's command line, which other programs can see
@@ -561,6 +582,7 @@ def _change_claude(root: Path, name: str, entry: dict | None, plan: FilePlan, li
         if name in plan.remote:
             again = "If you add it back, you may need to sign in again." if entry is None else "You may need to sign in again, with /mcp."
             lines.append(f"note: Claude Code drops its sign-in to {name} with the old entry. {again}")
+    lines += _taken_note(root, "claude-code", name, plan)  # gone, whether or not the server can be added back
     if entry is not None:
         try:
             _run_claude(root, "add-json", name, json.dumps(entry))
@@ -642,7 +664,8 @@ def sync_servers(root: Path) -> tuple[list[str], list[str]]:
         try:
             if planned.entries:
                 # Read again, just before the change, since the tool may have written the file meanwhile.
-                planned = _plan_file(root, tool, wanted.get(rel, {}), record.get(rel, {}))
+                first, planned = planned, _plan_file(root, tool, wanted.get(rel, {}), record.get(rel, {}))
+                planned.taken |= {name: names for name, names in first.taken.items() if names}  # the record no longer has them
                 if planned.problems:
                     raise ValueError(" ".join(planned.problems))
                 if planned.text is not None:
@@ -656,8 +679,9 @@ def sync_servers(root: Path) -> tuple[list[str], list[str]]:
                             problems.append(_message(error))
                             continue
                         notes.append("note: a Claude Code session that's open keeps its old MCP servers until you restart it.")
+                    else:
+                        notes += _taken_note(root, tool, name, planned)
                     lines.append(_said(root, rel, name, entry, name in planned.added))
-                notes += planned.notes
                 notes += _env_notes([server for server in servers if tool == "antigravity" and planned.entries.get(server.name)], ["antigravity"])
                 if len(problems) > failed:
                     continue  # the record keeps the old and the new, for the next sync
@@ -669,6 +693,17 @@ def sync_servers(root: Path) -> tuple[list[str], list[str]]:
     except (OSError, ValueError) as error:
         problems.append(_message(error))
     return [*lines, *dict.fromkeys(notes)], problems
+
+
+def _taken_note(root: Path, tool: str, name: str, plan: FilePlan) -> list[str]:
+    said = _taken_out(name, plan)
+    return [f"note: {name} in {shown(SERVER_FILES[tool], root)} is a {said}. Add back any it still needs."] if said else []
+
+
+def _taken_out(name: str, plan: FilePlan) -> str:
+    """What asink takes out of a server, if anything, by name, since a value could be a secret."""
+    entry, taken = plan.entries[name], plan.taken.get(name)
+    return f"{'local' if entry.get('command') else 'remote'} server now, so asink takes out {', '.join(map(_safe, taken))}" if entry and taken else ""
 
 
 def _env_notes(servers: list[Server], tools: list[str]) -> list[str]:
@@ -702,6 +737,7 @@ def report_servers(root: Path) -> tuple[list[str], bool]:
     lines = [f"error  {problem}" for problem in problems]
     changes = [
         f"error  {'should be removed' if entry is None else 'missing' if name in plan.added else 'out of date'}: MCP server {name} in {SERVER_FILES[tool]}"
+        + (f". It's a {said}, which it can't start with or shouldn't keep." if (said := _taken_out(name, plan)) else "")
         for tool, plan in plans.items() for name, entry in plan.entries.items()
     ]
     if changes:
