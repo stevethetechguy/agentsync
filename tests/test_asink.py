@@ -3100,15 +3100,14 @@ def limited_project(tmp_path):
 
 
 def link_away(root, place, shape, away):
-    """A link at place that leads away: itself, through another link, or as Windows reads its text. It's of the kind Windows makes
-    for a folder where place is one, since from Python 3.14, is_dir() doesn't open what a link of the other kind leads to."""
-    folder = not Path(place).suffix and place != ".gitignore"
+    """A link at place that leads away: itself, through another link, or as Windows reads its text. It's of the kind Windows
+    makes for a file, even where place is a folder, unless it's a folder's link: opens_of doesn't see a pipe opened through one of those."""
     if (root / place).is_dir():
         shutil.rmtree(root / place)
     (root / place).unlink(missing_ok=True)
     up = "../" * place.count("/")
-    if shape == "itself":
-        plain_link(root / place, away, folder)
+    if shape in ("itself", "a folder's link"):
+        plain_link(root / place, away, shape == "a folder's link")
         return
     if shape == "through a link":
         text = f"{up}one"
@@ -3120,8 +3119,8 @@ def link_away(root, place, shape, away):
         write(root / "sub/one", "")
         plain_link(root / "d", os.path.join("sub", "deep"), folder=True)
         text = f"{up}d/../one"
-    plain_link(root / place, text.replace("/", os.sep), folder)
-    plain_link(root / "one", away, folder)
+    plain_link(root / place, text.replace("/", os.sep))
+    plain_link(root / "one", away)
 
 
 def commands_opening_nothing(root, away, monkeypatch, capsys):
@@ -3161,10 +3160,20 @@ def test_links_are_checked_before_they_are_opened(tmp_path, monkeypatch, capsys,
         assert found and found.group(1) == place, (command, said)
 
 
+@pytest.mark.parametrize("place", [place for place in LINKED_PLACES if not Path(place).suffix and place != ".gitignore"])
+def test_a_folders_link_is_refused_too(tmp_path, monkeypatch, capsys, away, place):
+    root = limited_project(tmp_path)
+    link_away(root, place, "a folder's link", away)
+    for command, said in commands_opening_nothing(root, away, monkeypatch, capsys).items():
+        found = re.search(LEADS_AWAY, said)
+        assert found and found.group(1) == place, (command, said)
+
+
 @pytest.mark.parametrize("shape", ["itself", "through a link"])
-@pytest.mark.parametrize("place", [".asink", ".asink/agents.toml", ".claude/agents/x.md", ".claude/skills", "asink.cmd"])
+@pytest.mark.parametrize("place", [".git", ".asink/agents.toml", ".claude/agents/x.md", ".claude/skills", "asink.cmd"])
 def test_the_check_is_what_keeps_a_link_from_being_opened(tmp_path, monkeypatch, away, place, shape):
-    # The same link, with the check and without it. These places are among those asink opens by their own name, which a pipe sees.
+    # The same link, with the check and without it. These places are among those asink opens by their own name, which a pipe
+    # sees. .asink isn't: from Python 3.14, is_dir() doesn't open what a file's link leads to on Windows.
     root = limited_project(tmp_path)
     link_away(root, place, shape, away)
 
