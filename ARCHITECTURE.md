@@ -614,7 +614,7 @@ Waiting for the owner.
 
 | # | Decision | Options | Recommended |
 |---|---|---|---|
-| H1 | How does asink notice that a hook changed? | (a) A steady command. asink keeps the version you approved in `~/.asink/`, and blocks a changed one until you approve it. (b) As approved in D6: the fingerprint in each command. | **(a).** With (b), every edit to a hook switches it off in Codex until you review it. Cost: you approve each change once on each machine. |
+| H1 | How does asink notice that a hook changed? | (a) A steady command. asink keeps the version you approved in `~/.asink/`, and blocks a changed one until you approve it. (b) As approved in D6: the fingerprint in each command. | **(a).** With (b), every edit to a hook switches it off in Codex until you review it. Cost: you approve each change once on each machine. It also replaces F4's way of finding a project, which reads the fingerprint in the command, with the table of folders above. |
 | H2 | Do we use Codex's `onFailure` now? | (a) Yes. (b) Wait until its docs describe it, as D3 said. | **(a).** It worked in every test. In its source, it's there from 0.174.0 at the latest, and older versions ignore it. Cost: Codex could change it without notice. |
 | H3 | Where do hooks start? | (a) Your home folder first, projects later. (b) Projects first. (c) Both at once. | **(a).** It's smaller and safer, and most guards belong there. Cost: a team can't share a hook yet. |
 | H4 | What about tools we couldn't test? | (a) Gemini CLI is an error until a real run. Grok Build goes ahead, with a `note` for the Agents Window until it's tested. (b) Write them all, with a `note`. | **(a).** A guard that may not work is worse than none. Cost: a hook needs a `tools` list if you use Gemini CLI. |
