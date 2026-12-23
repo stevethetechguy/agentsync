@@ -334,36 +334,40 @@ A hook catches mistakes, such as an AI running `git push --force`. It isn't a se
 
 If a project switches hooks off, run `asink sync --global` yourself after a change.
 
-Define it in `~/.asink/agents.toml`:
+Hooks need `asink init --global` first, as in [Agents for every project](#agents-for-every-project). Then define one in `~/.asink/agents.toml`:
 
 ```toml
 [hooks.no-force-push]
 event = "before-tool"
 actions = ["shell"]
-run = ["python3", "-B", ".asink/hooks/no_force_push.py"]
+run = ["python3", "-I", "-B", ".asink/hooks/no_force_push.py"]
 timeout = 5
 ```
 
 Put the script in `~/.asink/hooks/no_force_push.py`:
 
 ```python
-import json, sys
+import json, re, sys
 
 call = json.load(sys.stdin)
-if "push" in call["command"] and "--force" in call["command"]:
+if re.search(r"\bpush\b[^;&|]*\s(-f|--force)(?![\w-])", call["command"]):
     print(json.dumps({"block": "Don't force-push. Ask the user first."}))
 else:
     print("{}")
 ```
 
+It blocks `git push -f` and `git push --force`, and lets `git push --force-with-lease` through, since that refuses to overwrite commits you haven't fetched.
+
+**Always give Python `-I`.** Without it, Python also loads code from the folders in `PYTHONPATH`, which a project can set, so a file there named `json.py` could switch your hook off. With `-I`, a script can't import the files beside it, so keep each hook in one file.
+
 Then run these in a terminal:
 
 ```sh
-asink sync --global      # adds an entry to each tool's settings
 asink approve --global   # shows what will run, and asks you
+asink sync --global      # adds an entry to each tool's settings
 ```
 
-In Codex, open `/hooks` and review the new entry: until you do, Codex skips it without a word.
+**If you use Codex,** open `/hooks` there and review the new entry, then run `asink approve --global` again, which asks whether you have. Until you review it, Codex skips it without a word. `sync` and `check` say so until you tell `approve` that you have.
 
 | Field | | |
 |---|---|---|
@@ -390,12 +394,13 @@ It gets one JSON object on stdin, the same in every tool:
 
 ### Approving
 
-asink runs only what you approved. If a hook changes, or a file in `~/.asink/hooks/`, or either one is added or deleted, asink blocks every shell command in the tools that have its entry until you run `asink approve --global` again. That includes deleting `~/.asink/` or a hook's section, so a missing hook never reads as "nothing to say".
+asink runs only what you approved. If a hook changes, or a file in `~/.asink/hooks/`, or either one is added or deleted, asink blocks every shell command in the tools that have its entry until you run `asink approve --global` again, after `asink sync --global` if you took a hook out. That includes deleting `~/.asink/` or a hook's section, so a missing hook never reads as "nothing to say".
 
 - **It asks you, not the AI.** It needs a terminal, and refuses if it finds a variable that an AI tool sets, such as `CLAUDECODE`. `asink sync` never approves.
-- **It's for one machine.** The approval is in `~/.local/state/asink/`, which holds only hashes and the path of each hook's program. Don't sync that folder with your dotfiles: asink refuses it if it's a link.
+- **It's for one machine.** The approval is in `~/.local/state/asink/`, which holds only hashes, the path of each hook's program, and where asink's entry is in Codex's file. Don't sync that folder with your dotfiles: asink refuses it if it's a link.
 - **A program's path is settled as you approve,** from the full paths on your PATH. If the program goes, asink blocks until you approve again.
-- **Keep all of a hook's code in `~/.asink/hooks/`,** and import only the standard library or files there. asink can't tell when anything else changes, such as a package or the program itself. A script or other file that `run` names elsewhere in your home folder is an error, and one outside it gets a note.
+- **Keep a Python hook in one file in `~/.asink/hooks/`,** and import only the standard library. asink can't tell when anything else changes, such as a package or the program itself. It doesn't recognize code named with `-m` or `--option=path` either, so `approve` prints a note about those. A script or other file that `run` names elsewhere in your home folder is an error, and one outside it gets a note.
+- **Start a script with `python3` in `run`,** not by its own path. A script that starts with `#!/usr/bin/env python3` finds Python on the PATH of the tool's session, not the one you approved.
 - **That folder can have up to 1,000 files and folders, and 16 MiB,** with no symlinks and no compiled Python. `-B` keeps Python from leaving any.
 - **`HOME` must be your account's own home folder,** or asink blocks.
 
@@ -403,16 +408,21 @@ asink runs only what you approved. If a hook changes, or a file in `~/.asink/hoo
 
 | Tool | Entry in | If asink can't run |
 |---|---|---|
-| Claude Code | `~/.claude/settings.json` | The command is blocked |
+| Claude Code | `~/.claude/settings.json` | The command is blocked from 2.1.295, by its docs. Before that, it goes ahead |
 | Codex | `~/.codex/hooks.json` | The command is blocked from 0.173.0. Before that, it may go ahead |
 | Grok Build | `~/.grok/hooks/asink.json` and `~/.cursor/hooks.json` | The command is blocked |
 | Antigravity | `~/.gemini/config/hooks.json`, in a group of its own | The command goes ahead, and nothing says so |
 
 - **Codex relies on a setting its docs don't describe,** `onFailure`. It was last tested in Codex 0.180.0.
-- **In Codex, no hook sees text sent to a shell that's already running.**
-- **Codex trusts a hook by its place in the file.** If you add one before asink's, or remove one, `sync` and `check` say so. Then open `/hooks`.
-- **After you update Codex, open `/hooks`.** It can skip a hook you reviewed before, without telling you. `sync` and `check` warn you if your Codex is older than 0.173.0.
+- **Codex trusts a hook by its place in the file.** If you add one before asink's, or remove one, `sync` and `check` say so until you open `/hooks`, review asink's, and run `asink approve --global`.
+- **After you update Codex, open `/hooks`.** It can skip a hook you reviewed before, without telling you. `sync` and `check` warn you if your Codex is older than 0.173.0, or your Claude Code older than 2.1.295.
 - **Grok Build's Agents Window hasn't been tested.** Its Terminal UI has. Without `grok-build` in `~/.asink/config.toml`, asink's hooks don't run in Grok Build, though it reads Claude Code's settings.
+
+### What a hook doesn't see
+
+- **Text sent to a shell that's already running,** in Codex, and in Antigravity by its docs (`manage_task` with `send_input`).
+- **A skill's `!` commands in Claude Code,** by its docs.
+- **Commands of Claude Code's Monitor tool before 2.1.314,** by its docs.
 
 ### Removing a hook
 

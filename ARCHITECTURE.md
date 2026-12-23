@@ -290,12 +290,12 @@ Approved on 2026-12-21, with D1 to D7 decided as recommended. **Only [step 1](#a
 [hooks.no-force-push]
 event = "before-tool"
 actions = ["shell"]
-run = ["python3", "-B", ".asink/hooks/no_force_push.py"]
+run = ["python3", "-I", "-B", ".asink/hooks/no_force_push.py"]
 timeout = 5
 
 [hooks.tests-pass]
 event = "turn-end"
-run = ["python3", "-B", ".asink/hooks/tests_pass.py"]
+run = ["python3", "-I", "-B", ".asink/hooks/tests_pass.py"]
 timeout = 300
 tools = ["claude-code", "codex"]
 ```
@@ -362,7 +362,7 @@ Approved by the owner on 2026-12-23, and built for step 1's four tools. It chang
   - A bare name is looked up when you approve the hook, not at run time (H1), in PATH's **absolute** entries only, with `PATHEXT` on Windows. Empty entries, `.`, relative entries such as `node_modules/.bin`, and the current folder are never searched (F1). That's not `shutil.which`, which searches the current folder first on Windows.
   - The absolute path found is recorded, and is what's started. If it's gone, that's a failure.
 - **Its environment** is the tool's, plus `PYTHONDONTWRITEBYTECODE=1`.
-- **In its own process group,** with stdin, stdout and stderr through temporary files. At its timeout, or asink's deadline, asink stops the whole group, or the whole process tree on Windows.
+- **In its own process group,** with stdin, stdout and stderr through temporary files. At its timeout, or asink's deadline, asink stops the whole group, or the whole process tree on Windows. It does the same, and blocks, if the tool stops asink with SIGTERM or SIGHUP, since the group isn't the tool's.
 
 **How your script answers:**
 - **Nothing to say:** exit 0, with nothing on stdout, or `{}`. The README says a guard should print `{}` only as its last step.
@@ -426,7 +426,7 @@ What each tool does with a gate when asink can't run (D3), as the security revie
 | Settings file | `session-start` | `before-tool` | `after-tool` | `turn-end` | A `before-tool` entry also has |
 |---|---|---|---|---|---|
 | `.claude/settings.json` | `SessionStart` | `PreToolUse` | `PostToolUse` | `Stop` | `"onFailure": "block"` |
-| `.codex/hooks.json` | `SessionStart` | `PreToolUse` | `PostToolUse` | `Stop` | `"onFailure": "block"` (H2). Its docs don't describe it yet. A `statusMessage` naming what each hook runs, if T12 shows `/hooks` displays it. |
+| `.codex/hooks.json` | `SessionStart` | `PreToolUse` | `PostToolUse` | `Stop` | `"onFailure": "block"` (H2). Its docs don't describe it yet. `"statusMessage": "asink: your hooks"`, which `/hooks` shows. It never changes, or Codex would skip every user's entry until a new review. |
 | `.gemini/settings.json` | `SessionStart` | `BeforeTool` | `AfterTool` | `AfterAgent` | nothing: Gemini CLI has no such setting |
 | `.grok/hooks/asink.json` | `sessionStart` | `preToolUse` | `postToolUse` | `stop` | `"failClosed": true` |
 | `.cursor/hooks.json` | `sessionStart` | `preToolUse` | `postToolUse` | `stop` | `"failClosed": true` |
@@ -532,9 +532,9 @@ The README says to keep a hook's code in `.asink/hooks/`, importing only the sta
 $ asink check
 ok     .asink/agents.toml: 2 agents, 2 hooks
 ok     .asink/config.toml: claude-code, codex, grok-build
-ok     hook no-force-push: before-tool (shell) runs ["python3", "-B", ".asink/hooks/no_force_push.py"]
+ok     hook no-force-push: before-tool (shell) runs ["python3", "-I", "-B", ".asink/hooks/no_force_push.py"]
 note   Codex before 0.173.0 may let a command through if asink can't run. The last version tested is 0.180.0. ...
-ok     hook tests-pass: turn-end runs ["python3", "-B", ".asink/hooks/tests_pass.py"], in claude-code and codex
+ok     hook tests-pass: turn-end runs ["python3", "-I", "-B", ".asink/hooks/tests_pass.py"], in claude-code and codex
 ok     The 2 hooks and 3 files in .asink/hooks/ are the ones you approved
 ok     The copies, and asink's entries in each tool's settings, are up to date.
 ```
@@ -549,7 +549,7 @@ ok     The copies, and asink's entries in each tool's settings, are up to date.
 - `event must be session-start, before-tool, after-tool or turn-end`
 - `before-tool needs actions, such as actions = ["shell"]`, and `session-start has no actions`
 - `actions has "read". A hook can watch shell, edit and mcp.`
-- `run must be a list: the program, then its arguments, such as ["python3", "-B", ".asink/hooks/check.py"]`
+- `run must be a list: the program, then its arguments, such as ["python3", "-I", "-B", ".asink/hooks/check.py"]`
 - `timeout must be a whole number of seconds, from 1 to 590`. 590 leaves asink's 10 seconds within a tool's 600.
 - In `.asink/agents.local.toml`: `hooks can't be local, since the settings their entries go in are committed. Put a hook for your machine only in ~/.asink/agents.toml.`
 - The unknown-section message becomes `Agents go in [agents.<name>] sections, and hooks in [hooks.<name>].`
@@ -654,7 +654,7 @@ ok     The copies, and asink's entries in each tool's settings, are up to date.
 - asink adds entries at the end and keeps their order. `sync` and `check` warn when an entry's position changed.
 - Each action has an entry of its own, so watching `edit` later leaves the `shell` entry alone.
 - The timeout in an entry is always 600 seconds, and asink keeps its own shorter deadline.
-- Codex still reviews each entry once, when it's new, and skips it until then. `sync` says to open `/hooks` in Codex whenever it adds or changes one.
+- Codex still reviews each entry once, when it's new, and skips it until then. `sync` and `check` say to open `/hooks` in Codex until you tell `asink approve` that you reviewed it.
 
 **8. Before hooks in a project (step 4),** three things must be settled:
 - **The gap between checking a script and running it.** Either asink runs a private copy it has checked, or it's shown that the AI's sandbox can't write there.
@@ -693,12 +693,12 @@ Decided by the owner on 2026-12-23, each as recommended. H1 was approved subject
 **Settled while building step 1:**
 - **`hooks.py` reads the `[hooks.<name>]` sections,** as `mcp.py` does its own.
 - **A problem with a hook stops the entries but not the agents' copies,** as for MCP servers. `sync --global` exits 1 for as long as the hooks aren't approved.
-- **The record** is `~/.local/state/asink/home-hooks.json`. asink refuses it if any folder on the way there is a link, since a dotfiles tool can link a whole folder. `sync` keeps Codex's last place in a file of its own beside it, so that only `approve` writes the record.
+- **The record** is `~/.local/state/asink/home-hooks.json`. asink refuses it if any folder on the way there is a link, since a dotfiles tool can link a whole folder. A file beside it, `codex-place.json`, has the entry you said you reviewed in Codex, as a hash, and its place. Only `approve` writes either one. `approve` asks, once the entry is there and isn't the one in that file, and `sync` and `check` print a `note` until you say yes. Nothing else ends it, since only Codex knows what you reviewed.
 - **An entry is all asink's.** `sync` takes out a field you added, since one such as `async` would open the gate.
 - **`run`'s files.** An argument that names a file in your home folder outside `.asink/hooks/` is refused, whether or not it's a script. So is a first item that's a script given by its path. One found by name on PATH gets a `note`.
 - **Grok Build's `toolInputTruncated`** blocks when it's true, since a script would see only part of the command. So do its two forms of input when they disagree.
 - **In Antigravity's file, the entry has a group of its own,** apart from the sync hooks' group `asink`. Its name is `asink-` and 128 random bits, kept only in that file. `sync` finds the group by the entry's command, and keeps the name it has. asink never prints it: say "asink's hook group".
-- **Codex's version.** `sync --global` and `check --global`, run by hand, run `codex --version` if a hook goes to Codex, and warn below 0.173.0. They don't refuse, and say nothing if they can't tell. An entry's own `sync` never does this.
+- **Versions.** `sync --global` and `check --global`, run by hand, run `codex --version` and `claude --version` if a hook goes there, and warn below 0.173.0 and 2.1.295. They don't refuse, and say nothing if they can't tell. An entry's own `sync` never does this.
 - **Not on Windows.** A `[hooks]` section there is an error, until T17.
 - **`__version__` is looked up only when asked for,** since that takes longer than the rest of asink's start.
 - **Time:** asink adds about 29 ms to a script's own, of which Python's start is 14 (medians of 30 runs, on one Mac).
@@ -723,7 +723,7 @@ Every error is a `ValueError` or an `OSError`, printed as one line: `asink: <whe
 | Stand-in (0.15.1) | `asink.cmd is in the project. On Windows, cmd.exe, which Antigravity runs hooks through, and Codex may, runs a program named asink from the current folder before the asink on your PATH, so it could run in asink's place. Rename or delete it, then run asink sync.` |
 | Global Python (0.15.1) | `your global hooks would run <python> -I -m asink, and that gave <what it printed>, not asink 0.15.1. <how to install asink>` |
 | Limits and links (0.16.0) | See below. |
-| Hooks | See [Hooks](#hooks). A blocked call's reason: `<the script's reason> (asink hook no-force-push)`. asink's deadline: `asink ran out of time before the tool's limit (asink hook no-force-push)`. Hooks that aren't approved: `asink's hooks changed, or aren't approved on this machine. Ask the user to run asink approve in a terminal. Don't run it yourself.` For a global hook, it says `asink approve --global`. |
+| Hooks | See [Hooks](#hooks). A blocked call's reason: `<the script's reason> (asink hook no-force-push)`. asink's deadline: `asink ran out of time before the tool's limit (asink hook no-force-push)`. Hooks that aren't approved: `asink's hooks changed since you approved them on this machine. Ask the user to run asink sync --global, then asink approve --global, in a terminal. Don't run them yourself.` A script that's gone says to put it back, or to take the hook out. |
 | Upgrade | `couldn't reach PyPI for asink's versions: <reason>` |
 
 ### 0.16.0: the new fields

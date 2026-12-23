@@ -40,7 +40,8 @@ ENTRY_TIMEOUT, MOST_TIMEOUT, OWN_TIME, TIMEOUT = 600, 590, 3, 30
 # asink can't run. Never another value for Codex's onFailure: it then drops every hook in the file. Antigravity has no such setting.
 GATES = {
     ".claude/settings.json": ("claude-code", "PreToolUse", {"onFailure": "block"}),
-    ".codex/hooks.json": ("codex", "PreToolUse", {"onFailure": "block"}),
+    # /hooks in Codex shows the statusMessage. Never change it: Codex would skip every user's entry until they reviewed it again.
+    ".codex/hooks.json": ("codex", "PreToolUse", {"onFailure": "block", "statusMessage": "asink: your hooks"}),
     ".grok/hooks/asink.json": ("grok-build", "preToolUse", {"failClosed": True}),
     ".cursor/hooks.json": ("grok-build", "preToolUse", {"failClosed": True}),
     ".agents/hooks.json": ("antigravity", "PreToolUse", {}),
@@ -56,7 +57,7 @@ SHELL_TOOLS = {
 GATE_NOTES = {
     "codex": "Codex before 0.173.0 may let a command through if asink can't run. The last version tested is 0.180.0. In any version, no hook sees text sent to a shell that's already running. After you update Codex, open /hooks. It can skip a hook you reviewed before, without telling you.",
     "grok-build": "hooks haven't been tested in Grok Build's Agents Window, only in its Terminal UI.",
-    "antigravity": "Antigravity lets a command through, and says nothing, if asink can't run.",
+    "antigravity": "Antigravity lets a command through, and says nothing, if asink can't run. By its docs, no hook sees text sent to a shell that's already running.",
 }
 
 # What asink approve and check say about every hook, as the README does.
@@ -71,7 +72,8 @@ APPROVED = "These hooks catch mistakes. A project's settings can switch them off
 # approval is for one machine. Only asink approve writes it.
 RECORD = ".local/state/asink/home-hooks.json"
 RECORD_VERSION = 1
-APPROVE = "asink approve --global"
+APPROVE, SYNC = "asink approve --global", "asink sync --global"
+PUT_BACK = f"Put the file back, or take the hook's section out and run {SYNC}, then {APPROVE}, in a terminal."
 # Variables that AI tools set for the commands they run. One only ever makes asink approve refuse.
 AI_MARKS = (
     "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_MANAGED_BY_NPM", "CODEX_SANDBOX", "CODEX_THREAD_ID", "GROK_AGENT", "GROK_SESSION_ID",
@@ -126,7 +128,7 @@ def parse_hooks(text: str) -> list[Hook]:
             if action != ACTION:
                 raise ValueError(f"{where}: actions has {_safe(action, '"')}. A hook can watch only {ACTION} for now. {' and '.join(LATER_ACTIONS)} aren't built yet.")
         if not isinstance(run, list) or not run or not all(isinstance(item, str) and "\0" not in item for item in run) or not run[0].strip():
-            raise ValueError(f'{where}: run must be a list: the program, then its arguments, such as ["python3", "-B", "{SCRIPTS}/check.py"]')
+            raise ValueError(f'{where}: run must be a list: the program, then its arguments, such as ["python3", "-I", "-B", "{SCRIPTS}/check.py"]')
         if type(timeout) is not int or not 1 <= timeout <= MOST_TIMEOUT:  # True is an int too
             raise ValueError(f"{where}: timeout must be a whole number of seconds, from 1 to {MOST_TIMEOUT}")
         if "tools" in fields:
@@ -209,7 +211,10 @@ def check_scripts(root: Path, hooks: list[Hook], files: Files) -> list[str]:
                 continue
             if (script := _script(root, item)) is not None:
                 if script not in files and not any(rel.startswith(f"{script}/") for rel in files):
-                    raise ValueError(f"{SOURCE}: [hooks.{hook.name}]: run names {_named(item)}, which isn't there")
+                    raise ValueError(f"{SOURCE}: [hooks.{hook.name}]: run names {_named(item)}, which isn't there. {PUT_BACK}")
+                continue
+            if index and (item == "-m" or item.startswith("-") and "=" in item and _outside(root, item.partition("=")[2], files)):
+                notes.append(f"hook {hook.name} runs with {_named(item)}, and asink can't tell when what that loads changes")
                 continue
             if index == 0 and not os.path.isabs(item):
                 raise ValueError(f"{SOURCE}: [hooks.{hook.name}]: run starts with {_named(item)}. Give a program's name or its full path, or a script in {SCRIPTS}/.")
@@ -223,6 +228,12 @@ def check_scripts(root: Path, hooks: list[Hook], files: Files) -> list[str]:
                 )
             notes.append(f"hook {hook.name} runs {_named(item)}, which isn't in {SCRIPTS}/, so asink can't tell when it changes")
     return notes
+
+
+def _outside(root: Path, item: str, files: Files) -> bool:
+    """Whether an option's value names something on disk, other than a file in .asink/hooks/."""
+    script = _script(root, item)
+    return bool(item) and (script is None or not any(f"{rel}/".startswith(f"{script}/") for rel in files)) and os.path.exists(os.path.join(root, item))
 
 
 def _script(root: Path, item: str) -> str | None:
@@ -272,7 +283,7 @@ def account_home() -> Path:
     except KeyError:
         raise ValueError("this system has no account for you, so asink can't tell where your home folder is.") from None
     if not home.is_absolute() or os.path.realpath(home) != os.path.realpath(Path.home()):
-        raise ValueError(f"HOME isn't your account's home folder, {_named(home.as_posix())}, so asink can't trust it. Unset HOME, or set it to that.")
+        raise ValueError("HOME isn't your account's home folder, so asink can't trust it. Unset HOME, or set it to that folder.")  # not named: the AI reads this
     return home
 
 
@@ -448,6 +459,11 @@ class Runner:
     def out_of_time(self) -> None:
         self.answer("asink ran out of time before the tool's limit")
 
+    def stopped(self, *_: object) -> None:
+        """The tool is stopping asink. A hook's program is in a session of its own, so it would go on, with nothing to end it."""
+        if not self.once.locked():  # or an answer is being given, maybe by this very thread, and it stops the hook too
+            self.answer("asink was stopped before it had checked this command")
+
     def stop(self) -> None:
         """Stop the hook that's running, and whatever it started."""
         if self.process and self.process.returncode is None:
@@ -491,8 +507,8 @@ class Runner:
         home = account_home()
         hooks, files = load_hooks(home), read_scripts(home)
         # The whole set first, so a hook that's gone, or no longer goes to this tool, never reads as nothing to say.
+        check_scripts(home, hooks, files)  # before it, since this says what to do about a script that's gone
         programs = approved_programs(home, hooks, files)
-        check_scripts(home, hooks, files)
         command, folder = _call(self.tool, given)
         ours = hooks_for(self.tool, hooks)
         self.allow(sum(hook.timeout for hook in ours))
@@ -535,6 +551,8 @@ class Runner:
 def run_hooks(args: list[str]) -> NoReturn:
     """asink hook. Every error, a bug in asink included, blocks the command."""
     runner = Runner(next((arg for arg in args if arg in SHELL_TOOLS), None))
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, runner.stopped)
     try:
         reason = runner.decide(args)
     except BaseException as error:  # KeyboardInterrupt and MemoryError too
@@ -547,10 +565,12 @@ def _why(error: BaseException) -> str:
     try:
         text = _message(error) if isinstance(error, OSError) else text
         if isinstance(error, NotApproved):
-            text += f" Ask the user to run {APPROVE} in a terminal. Don't run it yourself."
+            text += f" Ask the user to run {SYNC}, then {APPROVE}, in a terminal. Don't run them yourself."
+        elif PUT_BACK in text:
+            text += " Ask the user to do that. Don't do it yourself."
         return shown(text, Path.home())
     except Exception:  # as when there's no home folder to show paths from
-        return escaped(text)
+        return escaped(text) if isinstance(error, ValueError) else type(error).__name__  # the system's own errors name whole paths
 
 
 def _read_input() -> dict:

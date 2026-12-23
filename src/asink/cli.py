@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import __version__
-from .entries import _check_hook_commands, _check_python, _hook_files, _hook_notice, _hook_problems, _sync_hooks, gate_notice, report_gates, sync_gates
+from .entries import _check_hook_commands, _check_python, _hook_files, _hook_notice, _hook_problems, _sync_hooks, gate_notice, report_gates, review_codex, sync_gates
 from .hooks import approve, hook_reply, run_hooks
 from .mcp import report_servers, server_notice, sync_servers
 from .paths import (
@@ -684,14 +684,15 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as error:
         return failed(error)
 
-    def add_rest() -> int:
-        """Update the entries that run your hooks, then your MCP servers, in your home folder only, and say what changed. By hand
-        only, never from a hook."""
+    def add_rest(said: list[str]) -> int:
+        """Update the entries that run your hooks, then your MCP servers, in your home folder only, and say what changed, but for a file
+        already said to be updated. By hand only, never from a hook."""
         if not is_home(root):
             return 0
         lines, wrong = sync_gates(root)
         for line in lines:
-            print(shown(line, root))
+            if not line.startswith("updated ") or not {line, line.replace("updated", "wrote", 1)} & set(said):
+                print(shown(line, root))
         for problem in wrong:
             failed(ValueError(shown(problem, root)))
         changes, problems = sync_servers(root)
@@ -711,7 +712,10 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "approve":
             if not is_home(root):
                 raise ValueError("hooks go only in your home folder for now. Run asink approve --global.")
-            return approve()
+            code = approve()
+            if not code:
+                review_codex(root)
+            return code
         elif args.command == "watch":
             print(shown(f"Watching {SOURCE}. Press Ctrl+C to stop.", root), flush=True)
             watch(root)
@@ -724,9 +728,10 @@ def main(argv: list[str] | None = None) -> int:
                 tools = ask_tools(load_config(root, missing_ok=True))
             else:
                 tools = None  # not in a terminal, as in CI: keep config.toml as it is
-            for change in init(root, tools):
+            changes = init(root, tools)
+            for change in changes:
                 print(shown(change, root))
-            return add_rest()
+            return add_rest(changes)
         else:
             changes = sync(root)
             if not args.hook:  # a hook prints only JSON, which some tools insist on
@@ -737,7 +742,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(shown(change, root))
                 for problem in problems:
                     failed(ValueError(shown(problem, root)))
-                return add_rest() or (1 if problems else 0)
+                return add_rest(changes) or (1 if problems else 0)
             elif is_home(root) and args.hook in ("SessionStart", "sessionStart") and (notice := "\n".join(filter(None, [_hook_notice(root), gate_notice(root), server_notice(root)]))):
                 # systemMessage, which these tools show you, not the AI. Antigravity has nothing like it, and the
                 # Agents Window shows nothing at a session's start, so they say nothing.
