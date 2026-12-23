@@ -472,6 +472,8 @@ ask = ["git push"]
 
 Or stop every push with `deny = ["git push"]`. To look for `--force` anywhere in a command, write a [hook](#hooks), which catches mistakes too, and isn't a wall either.
 
+To stop a program, deny the program itself, not a wrapper around it such as `nohup`.
+
 ### Where the rules go
 
 | Tool | File | `allow` | `ask`, `deny` |
