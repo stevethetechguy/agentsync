@@ -26,6 +26,8 @@ How asink is put together, and why, is in [ARCHITECTURE.md](ARCHITECTURE.md), wi
 
 Work on a branch, and open a pull request against `main`. The tests run on every pull request, on macOS with only the oldest Python, and on all three Pythons once it's merged. Once a week, Dependabot opens a pull request that updates the GitHub Actions the workflows use.
 
+A pull request also fails if a package in `uv.lock` has a known vulnerability. One can be found at any time, so it may have nothing to do with your change. The log of the Linux job on Python 3.12 names the package and the version that fixes it. Run `uv lock --upgrade-package <package>`, check it with `uv audit --locked`, and open a separate pull request with the new `uv.lock`. Once that's merged, merge `main` into your branch. If there's no fix yet, say so in your pull request, and the maintainer will decide what to do.
+
 ## Releasing
 
 1. In the pull request, set the new `version` in `pyproject.toml` and update the version in the README. The tests fail if these disagree.

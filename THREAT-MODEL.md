@@ -185,7 +185,7 @@ Your own hooks are in your home folder only. They run before a shell command, an
 | Hooks switched off by a project | The random group name in Antigravity, and the README's wording | A real run in each tool on each release |
 | Copies out of date | `asink check` in CI, or as a pre-commit hook | Your own project's setup |
 
-Not automated: no linter or dependency scan runs in CI. GitHub scans the repository for secrets, its Python and workflows for known kinds of mistakes (CodeQL), and its dependencies for known vulnerabilities (Dependabot alerts). CodeQL and Dependabot only report: neither blocks a merge. Every row that depends on a tool's behaviour can go stale when that tool updates.
+Not automated: no linter runs in CI. On pull requests, `uv audit` checks the packages in `uv.lock` for known vulnerabilities, and blocks a merge if it finds one. GitHub scans the repository for secrets, its Python and workflows for known kinds of mistakes (CodeQL), and its dependencies for known vulnerabilities (Dependabot alerts). CodeQL and Dependabot only report: neither blocks a merge. Every row that depends on a tool's behaviour can go stale when that tool updates.
 
 ## Secrets handling
 
