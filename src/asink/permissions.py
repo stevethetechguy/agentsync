@@ -13,10 +13,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .entries import _read_settings, _settings, _settings_text
+from .hooks import by_hand
 from .mcp import _has_secret
 from .paths import TOOLS, _apply, _command, _inside, _message, _named, _read, _short, escaped, shown, tighten
 from .source import NAME, NOT_SHOWN, SOURCE, WINDOWS_DEVICE, _read_source, _safe, check_tools, has_key, load_config, parse_sections, random_looking
 
+STRICTNESS = {"allow": 0, None: 1, "ask": 2, "deny": 3}  # None: no rule, so the tool decides
 KINDS = ("deny", "ask", "allow")  # the strictest first, which wins in every tool when rules overlap
 FIELDS = ("allow", "ask", "deny", "tools", "partial")
 # Where each tool's rules go, in your home folder. In the first two, among your own settings, so a record says which are asink's.
@@ -274,6 +276,8 @@ class FilePlan:
     text: str | None = None  # the file's new text, or None to remove it, if it changed
     record: dict[str, list[str]] = field(default_factory=dict)  # asink's rules in a settings file once it's changed, by list
     yours: list[tuple[str, str]] = field(default_factory=list)  # rules asink would add, but that were there
+    wanted: dict[str, str] = field(default_factory=dict)  # the kind of each command
+    held: list[str] = field(default_factory=list)  # what it leaves as it is, since a change would loosen it with nobody at a terminal
 
 
 def _wanted(permissions: list[Permissions], tools: list[str]) -> dict[str, dict[str, str]]:
@@ -358,13 +362,35 @@ def _plan_own(root: Path, tool: str, wanted: dict[str, str]) -> FilePlan:
     return plan
 
 
+def _held_back(root: Path, tool: str, wanted: dict[str, str], record: dict[str, dict[str, list[str]]]) -> tuple[dict[str, str], list[str]]:
+    """wanted without anything looser than the rules asink has in the tool's file now, and what that leaves out."""
+    before: dict[str, str] = {}
+    if tool in SETTINGS:
+        lists = _read_json(root, SETTINGS[tool])[1].get("permissions", {})
+        for kind in reversed(KINDS):  # so the strictest counts
+            ours = [rule for rule in record.get(SETTINGS[tool], {}).get(kind, []) if rule in lists.get(kind, [])]
+            commands = dict.fromkeys(_command_in(tool, kind, rule) for rule in ours)
+            before |= {command: kind for command in commands if kind != "allow" or set(settings_rules(tool, kind, command)) <= {*ours}}
+    elif (text := _read(root / OWN_FILES[tool]) or "").startswith(HEADER):
+        before = _own_rules(tool, text)
+    kept, held = {}, []
+    for command in dict.fromkeys([*wanted, *before]):
+        old, new = before.get(command), wanted.get(command)
+        if STRICTNESS[new] < STRICTNESS[old]:
+            held.append(f"didn't add allow {command}" if old is None else f"left {old} {command} as it was")
+            new = old
+        if new:
+            kept[command] = new
+    return kept, held
+
+
 def _plan_file(root: Path, tool: str, wanted: dict[str, str], record: dict[str, dict[str, list[str]]]) -> FilePlan:
     return _plan_settings(root, tool, wanted, record.get(SETTINGS[tool], {})) if tool in SETTINGS else _plan_own(root, tool, wanted)
 
 
-def _plan(root: Path) -> tuple[list[Permissions], list[str], dict[str, dict[str, list[str]]], dict[str, FilePlan], list[str]]:
+def _plan(root: Path, loosen: bool = True) -> tuple[list[Permissions], list[str], dict[str, dict[str, list[str]]], dict[str, FilePlan], list[str]]:
     """Your permissions, the tools in config.toml, the record, what to change in each tool's file, and what's in the way. Nothing is
-    changed if there's a problem. No plans if there are no permissions, and nothing of asink's left to take out."""
+    changed if there's a problem. Without loosen, the plans only make rules stricter. No plans if there are no permissions, and nothing of asink's left to take out."""
     permissions, record = load_permissions(root), _read_record(root)
     if not permissions and not record and not any((_read(root / rel) or "").startswith(HEADER) for rel in OWN_FILES.values()):
         return [], [], {}, {}, []
@@ -376,7 +402,9 @@ def _plan(root: Path) -> tuple[list[Permissions], list[str], dict[str, dict[str,
         if tool in SETTINGS and not wanted and not record.get(rel):
             continue
         try:
+            wanted, held = (wanted, []) if loosen else _held_back(root, tool, wanted, record)
             plan = _plan_file(root, tool, wanted, record)
+            plan.wanted, plan.held = wanted, held
             if (other := places.setdefault(_inside(root, rel), rel)) != rel and (wanted or plan.changed):
                 raise Problem(f"~/{other} and ~/{rel} lead to the same file, but each needs rules of its own. Remove the link, then run {_command(root, 'sync')}.")
             plans[tool] = plan
@@ -431,13 +459,13 @@ def _write_record(root: Path, before: dict, record: dict) -> dict:
 
 def sync_permissions(root: Path) -> tuple[list[str], list[str]]:
     """What sync --global and init --global do last, run by hand, never from a hook: add and take out rules in each tool's own. Each
-    change, and what's wrong, ready to print. A problem found first stops it before it changes anything. One while it changes a tool's
+    change, and what's wrong, ready to print. Without a terminal, it only makes rules stricter, since an AI can edit agents.toml and run
+    asink too. A problem found first stops it before it changes anything. One while it changes a tool's
     file doesn't stop the others."""
     try:
-        permissions, tools, record, plans, problems = _plan(root)
+        _, _, record, plans, problems = _plan(root, by_hand())
         if problems or not plans and not record:
             return [], problems
-        wanted = _wanted(permissions, tools)
         # The old and the new first, so if asink stops halfway, the next sync knows both for its own.
         during = {**record}
         for tool, plan in plans.items():
@@ -448,12 +476,14 @@ def sync_permissions(root: Path) -> tuple[list[str], list[str]]:
     except (OSError, ValueError) as error:
         return [], [_ready(error, root)]
     lines, done = [], {**during}
+    if held := dict.fromkeys(what for plan in plans.values() for what in plan.held):
+        problems.append(escaped(f"asink loosens your permission rules only in a terminal, so it {_listed(list(held))}. Run {_command(root, 'sync')} in one."))
     for tool, plan in plans.items():
         try:
             if plan.changed:
                 # Read again, just before the change, since the tool may have written the file meanwhile. By the old record, so a rule
                 # that has turned up since is yours.
-                plan = _plan_file(root, tool, wanted[tool], record)
+                plan = _plan_file(root, tool, plan.wanted, record)
                 if plan.changed:
                     _apply(root, {plan.rel: plan.text})
                 lines += _said(plan)

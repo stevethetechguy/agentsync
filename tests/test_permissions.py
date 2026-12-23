@@ -34,6 +34,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(permissions, "by_hand", lambda: True)
     for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(tmp_path)
@@ -369,6 +370,66 @@ def test_a_limit_named_as_an_option_of_claude_codes_tool_is_an_error_there(home,
     sync(capsys)
     define(home, section(tools=["claude-code"], **{kind: [f"{word} 60", "command", "time"]}))
     sync(capsys)
+
+
+# Without a terminal, as when an AI runs asink.
+
+
+@pytest.fixture
+def no_terminal(monkeypatch):
+    return lambda: monkeypatch.setattr(permissions, "by_hand", lambda: False)
+
+
+@pytest.mark.parametrize("before", [None, *KINDS])
+@pytest.mark.parametrize("after", [None, *KINDS])
+@pytest.mark.parametrize("command", [["sync"], ["init", "--tools", "claude-code,gemini-cli"]])
+def test_without_a_terminal_rules_only_get_stricter(home, capsys, no_terminal, before, after, command):
+    tools = ["claude-code", "gemini-cli"]
+    define(home, section(**{before: ["x"]}) if before else "", tools=tools)
+    assert run(capsys, "init", "--tools", ",".join(tools))[0] == 0
+    write(home / ".asink/agents.toml", section(**{after: ["x"]}) if after else "")
+    no_terminal()
+    looser = permissions.STRICTNESS[after] < permissions.STRICTNESS[before]
+    old = rules_only(home)
+    code, out, err = run(capsys, *command)
+    assert "config.toml" not in out
+    kind = before if looser else after
+    assert lists(home, CLAUDE) == ({kind: commands("claude-code", kind, "x")} if kind else {})
+    text = (home / GEMINI).read_text(encoding="utf-8") if (home / GEMINI).exists() else ""
+    assert permissions._own_rules("gemini-cli", text) == ({"x": kind} if kind else {})
+    if looser:
+        said = "didn't add allow x" if before is None else f"left {before} x as it was"
+        assert (code, out, err) == (1, "", f"asink: asink loosens your permission rules only in a terminal, so it {said}. Run asink sync --global in one.\n")
+        assert rules_only(home) == old and "your permission rules are out of date" in hook(capsys) and run(capsys, "check")[0] == 1
+    else:
+        assert (code, err) == (0, "") and run(capsys, "check")[0] == 0
+
+
+def test_without_a_terminal_the_stricter_changes_are_still_made(home, monkeypatch, capsys, no_terminal):
+    define(home, EVERYDAY)
+    sync(capsys)
+    define(home, section(allow=["bad idea"], ask=["npm publish"], deny=["git push", "new"], partial=["grok-build", "antigravity"]))
+    no_terminal()
+    code, out, err = run(capsys, "sync")
+    assert code == 1 and "left deny npm publish as it was" in err and "didn't add allow bad idea" in err and err.count("\n") == 1
+    assert "added rule to ~/.claude/settings.json: deny new" in out and "added rule to ~/.codex/rules/asink.rules: deny git push" in out
+    assert lists(home, CLAUDE) == {"deny": [rule for rule in lists(home, CLAUDE)["deny"]]} and set(lists(home, CLAUDE)["deny"]) == {*commands("claude-code", "deny", "npm publish", "git push", "new")}
+    assert run(capsys, "sync")[:2] == (1, "")
+    monkeypatch.setattr(permissions, "by_hand", lambda: True)
+    sync(capsys)
+    assert lists(home, CLAUDE)["allow"] == commands("claude-code", "allow", "bad idea") and lists(home, CLAUDE)["ask"] == commands("claude-code", "ask", "npm publish")
+
+
+def test_without_a_terminal_dropping_a_tool_or_an_allow_deleted_by_hand_changes_nothing(home, capsys, no_terminal):
+    define(home, EVERYDAY)
+    sync(capsys)
+    no_terminal()
+    define(home, EVERYDAY, tools=["claude-code"])
+    code, out, _ = run(capsys, "sync")  # but for Gemini CLI's allow, which is stricter to lose
+    assert code == 1 and out == "removed rule from ~/.gemini/policies/asink.toml: allow git status\n" and (home / CODEX).exists()
+    write(home / CLAUDE, "{}")
+    code, _, err = run(capsys, "sync")
+    assert code == 1 and "didn't add allow git status" in err and set(lists(home, CLAUDE)) == {"ask", "deny"}
 
 
 # Which rules are asink's.

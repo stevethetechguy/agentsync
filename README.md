@@ -495,12 +495,13 @@ Or stop every push with `deny = ["git push"]`. To look for `--force` anywhere in
 
 - **Only in your home folder.** `[permissions.<name>]` in a project is an error, since a cloned repository could allow its own code to run without asking you.
 - **Only by hand.** A hook, or `asink watch`, never changes the rules. If they're out of date as a session starts, a hook tells you, in the tools that can show you a line.
+- **Only you can loosen them.** Without a terminal, as when an AI runs asink, `sync` and `init` never add an `allow`, or take out or weaken an `ask` or `deny`. They make the stricter changes, say what they left as it was, and exit with 1. Run `asink sync --global` in a terminal to finish. Like a deny, this catches mistakes. An AI that sets out to get around it can.
 - **Your own rules stay yours.** asink keeps a list of the rules it added in `~/.asink/permissions.json`, and takes out only those. A rule that was already there isn't on the list, so it stays even if you take it out of `agents.toml`. Don't delete the list: without it, asink takes every rule in Claude Code's and Antigravity's settings for yours, and removes none. `asink check --global` then lists those that look like its own, but only while `agents.toml` has a `[permissions.<name>]` section. So if the list is lost, run it before you delete the sections, then take out by hand the rules you don't want.
 - **A rule you delete by hand comes back** at the next `asink sync --global`. Delete it in `~/.asink/agents.toml`.
 - **asink's own two files are only asink's.** If you edit one, asink stops with an error. Put your own rules in another file in the same folder.
 - **A problem stops the permissions in every tool** before one is changed. Your agents, skills and MCP servers are still synced.
 
-To remove the rules, delete the sections and run `asink sync --global`.
+To remove the rules, delete the sections and run `asink sync --global` in a terminal.
 
 ## What it writes
 
