@@ -87,9 +87,9 @@ The code is in `src/asink/`. Each module imports only from those above it in thi
 |---|---|
 | `paths.py` | Root finder, Path guard, Writer, Message guards |
 | `source.py` | Source reader |
+| `hooks.py` (Hooks, not built) | Hook table, Hook fingerprint, Program resolver, Hook runner, and the Hook reply, which moves. Hook entries go in `entries.py`. |
 | `entries.py` | Global entry command, and the Hook installer's settings code |
 | `cli.py` | The rest: Command line, Planner, Renderers, Ownership check, Hook installer, Hook reply, Reporter, Watcher, Upgrader, Stand-in check, Grant table, Limits table and check, Link check |
-| `hooks.py` (Hooks, not built) | Hook table, Hook fingerprint, Program resolver, Hook runner, and the Hook reply, which moves. Hook entries go in `entries.py`. |
 
 In `02-components.puml`, the 0.15.1 parts are green, the 0.16.0 parts grey, and the hooks parts, which aren't built, blue.
 
@@ -1528,9 +1528,9 @@ So F1 holds for a project's **folder**, not for its environment once a tool appl
 |---|---|---|
 | `paths.py` | The root finder, path guard, message guards and writer (`_apply` and `_copy_folders` too), and the shared tables of tools, their folders and their hook files | 192 |
 | `source.py` | `Agent`, reading and checking `agents.toml` and `config.toml`. Later the `[hooks]` and `[mcp]` sections. | 178 |
+| `hooks.py` (Hooks, not built) | The hook reply, which moves, and the new hook table, fingerprint, program resolver and hook runner | about 200 |
 | `entries.py` | asink's entries in each tool's settings: finding, writing and updating them, and the global entry command with its shells and checks. Later the hook entries. | 343 |
 | `cli.py` | The commands, and the planner with its renderers, limits and link check. `hook_reply` stays here until `hooks.py` exists. | 590 |
-| `hooks.py` (Hooks, not built) | The hook reply, which moves, and the new hook table, fingerprint, program resolver and hook runner | about 200 |
 
 Lines are non-blank and non-comment, at `c454c64`. The size of `hooks.py` is the old estimate, not redone.
 
