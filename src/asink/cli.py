@@ -20,10 +20,10 @@ from .entries import _check_hook_commands, _check_python, _hook_files, _hook_not
 from .hooks import approve, hook_reply, run_hooks
 from .mcp import report_servers, server_notice, sync_servers
 from .paths import (
-    CODEX_FOLDER, HOOK_FILES, MARKDOWN_FOLDERS, TOOLS, _at, _check_way, _command, _copy_folders, _find_program,
+    CODEX_FOLDER, HOOK_FILES, MARKDOWN_FOLDERS, SKILL_COPIES, TOOLS, _at, _check_way, _command, _copy_folders, _find_program,
     _from_home, _inside, _message, _named, _read, _real, _windows_order, check_version, escaped, find_root, is_home, shown,
 )
-from .skills import make_changes, plan_skills, report_skills, watched_skills
+from .skills import SKILLS, make_changes, plan_skills, report_skills, watched_skills
 from .source import CONFIG, LOCAL, LOCAL_SOURCE, SOURCE, Agent, check_tools, load_agents, load_config, read_agents
 
 GITIGNORE_HEADER = "# asink: local agents and their copies"
@@ -109,7 +109,7 @@ STAND_INS = {
     for extension in (".com", ".exe", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msc", ".cpl", ".py", ".pyw", ".ps1")
 }
 # Every file and folder asink may open in a project, but for the files in the copies' folders. _check_ways looks where each leads first.
-PROJECT_PATHS = (SOURCE, LOCAL_SOURCE, CONFIG, ".gitignore", ".agents", *MARKDOWN_FOLDERS.values(), CODEX_FOLDER, *HOOK_FILES)
+PROJECT_PATHS = (SOURCE, LOCAL_SOURCE, CONFIG, ".gitignore", ".agents", *MARKDOWN_FOLDERS.values(), CODEX_FOLDER, SKILLS, SKILL_COPIES, *HOOK_FILES)
 
 
 # Writing each tool's format.

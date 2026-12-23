@@ -21,7 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from asink import cli, entries, paths
+from asink import cli, entries, hooks, mcp, paths
 from asink.cli import ask_tools, check, find_root, init, render_codex, sync, watch
 from asink.source import parse_agents
 
@@ -3020,7 +3020,7 @@ def opens_of(target):
             if not looking and isinstance(path, (str, os.PathLike)):
                 looking.append(path)
                 try:
-                    where = Path(realpath(os.path.dirname(os.path.abspath(path)) if of_the_link else path))
+                    where = Path(realpath(os.path.dirname(os.path.abspath(path)) if of_the_link or not kwargs.get("follow_symlinks", True) else path))
                 finally:
                     looking.pop()
                 if where.is_relative_to(place):
@@ -3083,6 +3083,7 @@ LINKED_PLACES = [
     ".agents", ".agents/agents", ".agents/agents/mine.md", ".agents/agents/x.md", ".agents/asink.exe", ".agents/hooks.json",
     ".asink", ".asink/agents.local.toml", ".asink/agents.toml", ".asink/asink.cmd", ".asink/config.toml",
     ".claude", ".claude/agents", ".claude/agents/mine.md", ".claude/agents/one/two", ".claude/agents/one/x.md", ".claude/agents/x.md", ".claude/settings.json",
+    ".claude/skills", ".agents/skills",
     ".codex", ".codex/agents", ".codex/agents/mine.toml", ".codex/agents/x.toml", ".codex/hooks.json",
     ".cursor", ".cursor/agents", ".cursor/agents/mine.md", ".cursor/agents/x.md", ".cursor/hooks.json",
     ".gemini", ".gemini/agents", ".gemini/agents/mine.md", ".gemini/agents/x.md", ".gemini/settings.json",
@@ -3170,6 +3171,60 @@ def test_a_folder_with_a_link_that_isnt_opened_is_still_the_project(tmp_path, aw
     link_away(root, place, shape, away)
     with opens_of(away) as opened:
         assert find_root(root / "src/deep") == root.resolve()
+    assert opened == []
+
+
+@pytest.mark.parametrize("place", [f"{folder}/review{rel}" for folder in (".agents/skills", ".claude/skills") for rel in ("", "/SKILL.md", "/references")])
+def test_a_link_in_a_skill_or_its_copy_isnt_opened(tmp_path, monkeypatch, capsys, away, place):
+    # These links are an error of their own on every system, wherever they lead.
+    root = make_project(tmp_path / "project", QA, "\n[skills]\ncopy = true\n")
+    set_tools(root, "claude-code")
+    write(root / ".agents/skills/review/SKILL.md", "---\nname: review\ndescription: Reviews.\n---\n\nReview.\n")
+    write(root / ".agents/skills/review/references/style.md", "Short.\n")
+    init(root)
+    (root / "src/deep").mkdir(parents=True)
+    assert (root / ".claude/skills/review/references/style.md").exists()
+    link_away(root, place, "itself", away)
+    for command, said in commands_opening_nothing(root, away, monkeypatch, capsys).items():
+        assert ".claude/skills" in said or ".agents/skills" in said, (command, said)
+
+
+def raise_first(errors):
+    raise errors[0]
+
+
+# What reads each file asink so far uses only in your home folder, where links aren't checked. Given a project, it must check first.
+HOME_READERS = {
+    **{setting: functools.partial(lambda setting, root: entries._gate(root, setting, True), setting) for setting in hooks.GATES},
+    **{f"{setting} rewritten": lambda root: raise_first(entries._hook_rewrites(root)[1]) for setting in paths.HOOK_FILES},
+    **{f"{rel} servers": functools.partial(lambda tool, root: mcp._read_file(root, tool), tool) for tool, rel in mcp.SERVER_FILES.items()},
+    mcp.RECORD: mcp._read_record, hooks.RECORD: hooks._read_record, hooks.SCRIPTS: hooks.read_scripts,
+}
+
+
+@pytest.mark.parametrize("above", [False, True])
+@pytest.mark.parametrize("name", HOME_READERS)
+def test_files_only_your_home_folder_has_so_far_are_checked_too(tmp_path, away, name, above):
+    root = tmp_path / "project"
+    place = Path(name.partition(" ")[0])
+    place = (place.parent if above and place.parent != Path(".") else place).as_posix()
+    link_away(root, place, "itself", away)
+    with opens_of(away) as opened, pytest.raises(ValueError) as error:
+        HOME_READERS[name](root)
+    assert opened == [] and re.search(LEADS_AWAY, str(error.value)).group(1) == place
+
+
+def test_the_place_codex_reviewed_is_checked_too(tmp_path, away):
+    link_away(tmp_path / "project", entries.PLACE, "itself", away)
+    with opens_of(away) as opened:
+        assert entries._reviewed(tmp_path / "project") is None  # as when there's none
+    assert opened == []
+
+
+def test_a_link_among_your_hooks_scripts_isnt_opened(tmp_path, away):
+    link_away(tmp_path / "project", f"{hooks.SCRIPTS}/check.py", "itself", away)
+    with opens_of(away) as opened, pytest.raises(ValueError, match="is a symlink"):
+        hooks.read_scripts(tmp_path / "project")
     assert opened == []
 
 

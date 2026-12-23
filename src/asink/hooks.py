@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import NoReturn
 
-from .paths import FLAT_HOOK_FILE, HOOK_FILES, TOOLS, _apply, _contents, _from_home, _inside, _is_link, _message, _named, _remove, _short, _start, check_version, escaped, shown
+from .paths import FLAT_HOOK_FILE, HOOK_FILES, TOOLS, _apply, _check_way, _contents, _from_home, _inside, _is_link, _message, _named, _remove, _short, _start, check_version, escaped, shown
 from .source import NAME, SOURCE, WINDOWS_DEVICE, _read_source, _safe, check_tools, parse_sections
 
 WINDOWS = os.name == "nt"  # where hooks don't run yet: finding your home folder there without the environment isn't settled
@@ -289,6 +289,7 @@ def account_home() -> Path:
 
 def _record_place(home: Path) -> Path:
     """Where the record is, or an error if a link leads there, as to your dotfiles, where an approval would travel to other machines."""
+    _check_way(home, RECORD)
     path = home / RECORD
     if os.path.realpath(path.parent) != os.path.join(os.path.realpath(home), os.path.dirname(RECORD)):
         raise NotApproved(f"{_from_home(path.parent)} is a link, or is in one, so asink won't keep your approval there. Make it a folder of its own.")
