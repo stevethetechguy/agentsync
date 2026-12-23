@@ -447,6 +447,21 @@ def test_approve_refuses_where_an_ai_tool_runs_it(home, capsys, terminal, monkey
     assert code == 1 and f"{mark} is set here" in err and terminal == [] and not (home / hooks.RECORD).exists()
 
 
+@not_on_windows
+@pytest.mark.parametrize("mark", hooks.AI_MARKS)
+def test_an_entry_isnt_taken_out_where_an_ai_tool_runs_sync(approved, capsys, monkeypatch, mark):
+    run(capsys, "sync")
+    before = gates(approved)
+    define(approved, "")
+    monkeypatch.setenv(mark, "1")
+    code, _, err = run(capsys, "sync")
+    assert code == 1 and before and gates(approved) == before
+    assert f"{mark} is set here" in err and "Run asink sync --global yourself, in a terminal of your own." in err
+    monkeypatch.delenv(mark)
+    run(capsys, "sync")
+    assert gates(approved) == {}
+
+
 def test_approve_is_only_for_your_home_folder(home, tmp_path, monkeypatch, capsys, terminal):
     write(tmp_path / "project/.asink/agents.toml", "")
     monkeypatch.chdir(tmp_path / "project")
@@ -1038,7 +1053,7 @@ def test_code_asink_doesnt_recognize_gets_a_note(home, capsys, terminal, item, n
 
 @not_on_windows
 @pytest.mark.parametrize("tool", ["claude-code", "antigravity"])
-@pytest.mark.parametrize("number", [signal.SIGTERM] + ([signal.SIGHUP] if hasattr(signal, "SIGHUP") else []))
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT] + ([signal.SIGHUP] if hasattr(signal, "SIGHUP") else []))
 def test_a_tool_that_stops_asink_stops_the_script_too(home, capsys, terminal, tmp_path, number, tool):
     pid = tmp_path / "pid"
     define(home, guard=f"import os, time\nopen({str(pid)!r} + '~', 'w').write(str(os.getpid()))\nos.rename({str(pid)!r} + '~', {str(pid)!r})\ntime.sleep(60)\n")
@@ -1052,6 +1067,43 @@ def test_a_tool_that_stops_asink_stops_the_script_too(home, capsys, terminal, tm
         process.send_signal(number)
         out = process.stdout.read()
         assert process.wait(10) == (0 if tool == "antigravity" else 2) and b"asink was stopped before it had checked this command" in out and json.loads(out)
+    until = time.monotonic() + 5
+    while time.monotonic() < until:
+        try:
+            os.kill(int(pid.read_text()), 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.02)
+    os.kill(int(pid.read_text()), signal.SIGKILL)
+    pytest.fail("the script is still running")
+
+
+@not_on_windows
+@pytest.mark.parametrize("starts", [True, False])
+@pytest.mark.parametrize("tool", ["claude-code", "antigravity"])
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
+def test_a_signal_while_the_script_is_starting_stops_it_too(home, capsys, terminal, tmp_path, name, tool, starts):
+    # The signal comes once the script has started, and before asink has its process, or knows that it couldn't start.
+    pid = tmp_path / "pid"
+    define(home, guard="import time\ntime.sleep(60)\n")
+    approve(capsys)
+    patch = f"""
+import os, signal, subprocess
+start = subprocess.Popen
+def popen(*given, **options):
+    process = start(*given, **options) if {starts} else None
+    open({str(pid)!r}, "w").write(str(process.pid if process else 0))
+    os.kill(os.getpid(), signal.{name})
+    for _ in range(1000):  # so that Python has run the handler
+        pass
+    if process is None:
+        raise OSError("couldn't start")
+    return process
+subprocess.Popen = popen"""
+    code, answer, err = hook(home, INPUTS[tool]("ls"), tool, patch=patch)
+    assert _blocks(tool, code, json.dumps(answer), err) and "asink was stopped before it had checked this command" in json.dumps(answer)
+    if not starts:
+        return
     until = time.monotonic() + 5
     while time.monotonic() < until:
         try:

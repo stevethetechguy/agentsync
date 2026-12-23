@@ -358,8 +358,8 @@ def approve() -> int:
     home = account_home()
     if not by_hand():
         raise ValueError("asink approve asks you first, so run it yourself, in a terminal.")
-    if mark := next((name for name in AI_MARKS if os.environ.get(name)), None):
-        raise ValueError(f"{mark} is set here, as an AI tool sets it for the commands it runs. Run {APPROVE} yourself, in a terminal of your own.")
+    if mark := ai_mark():
+        raise ValueError(own_terminal(mark, APPROVE))
     path = _record_place(home)
     hooks, files, programs = load_hooks(home), read_scripts(home), {}
     notes = check_scripts(home, hooks, files)
@@ -418,6 +418,16 @@ def by_hand() -> bool:
     return bool(sys.stdin and sys.stdout and sys.stdin.isatty() and sys.stdout.isatty())
 
 
+def ai_mark() -> str | None:
+    """A variable that an AI tool sets for the commands it runs, if one is set here."""
+    return next((name for name in AI_MARKS if os.environ.get(name)), None)
+
+
+def own_terminal(mark: str | None, command: str) -> str:
+    """What to do about a command that needs you at a terminal: because of the variable found, or with none, since there's no terminal."""
+    return f"{mark} is set here, as an AI tool sets it for the commands it runs. Run {command} yourself, in a terminal of your own." if mark else f"Run {command} in one."
+
+
 def _described(hook: Hook) -> str:
     """What a hook runs, as a JSON list, so ["python3 x.py"] and ["python3", "x.py"] can't look alike."""
     where = f", in {' and '.join(hook.tools)}" if hook.tools else ""
@@ -443,6 +453,8 @@ class Runner:
         self.tool = tool
         self.hook = ""  # the one that's running
         self.process = None
+        self.starting = False  # a hook's program may be running, but asink doesn't have its process yet
+        self.signaled = False  # the tool stopped asink meanwhile
         self.start = time.monotonic()
         self.once = threading.Lock()  # taken to answer, and never given back
         self.timer: threading.Timer | None = None
@@ -459,7 +471,11 @@ class Runner:
         self.answer("asink ran out of time before the tool's limit")
 
     def stopped(self, *_: object) -> None:
-        """The tool is stopping asink. A hook's program is in a session of its own, so it would go on, with nothing to end it."""
+        """The tool is stopping asink. A hook's program is in a session of its own, so it would go on, with nothing to end it.
+        While one is starting, asink can't stop it yet, so run() calls this again once it can."""
+        if self.starting:
+            self.signaled = True
+            return
         if not self.once.locked():  # or an answer is being given, maybe by this very thread, and it stops the hook too
             self.answer("asink was stopped before it had checked this command")
 
@@ -529,7 +545,13 @@ class Runner:
             stdin.write(json.dumps(call).encode())
             stdin.seek(0)
             env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-            self.process = subprocess.Popen([program, *hook.run[1:]], cwd=home, env=env, stdin=stdin, stdout=stdout, stderr=stderr, start_new_session=True)
+            self.starting = True
+            try:
+                self.process = subprocess.Popen([program, *hook.run[1:]], cwd=home, env=env, stdin=stdin, stdout=stdout, stderr=stderr, start_new_session=True)
+            finally:  # even if it couldn't start
+                self.starting = False
+                if self.signaled:
+                    self.stopped()
             late = threading.Event()
             timer = threading.Timer(hook.timeout, lambda: (late.set(), self.stop()))  # wait(timeout) looks only every 50 ms
             timer.daemon = True
@@ -552,7 +574,7 @@ def run_hooks(args: list[str]) -> NoReturn:
     runner = Runner(next((arg for arg in args if arg in SHELL_TOOLS), None))
     try:  # the setup too: an error outside this would end asink with exit code 1, which lets the command through in some tools
         runner.allow(0)
-        for name in ("SIGTERM", "SIGHUP"):
+        for name in ("SIGTERM", "SIGHUP", "SIGINT"):
             if hasattr(signal, name):  # Windows has no SIGHUP
                 signal.signal(getattr(signal, name), runner.stopped)
         reason = runner.decide(args)

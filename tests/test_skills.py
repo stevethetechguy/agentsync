@@ -98,7 +98,7 @@ def test_turning_it_on_or_off_never_changes_agents_copies(tmp_path):
     ("[skills]\ncopy = 'yes'", r"\[skills\]: needs copy = true"),
     ("[skills]\ncopy = true\ntools = ['codex']", r"\[skills\]: unknown field 'tools'\. The only field is copy\."),
     ("skills = true", r"\[skills\]: needs copy = true"),
-    ("[skill]\ncopy = true", r"unknown section 'skill'\. Agents go in \[agents\.<name>\] sections, \[skills\] .+, and MCP servers and hooks go in \[mcp\.<name>\] and \[hooks\.<name>\] sections in ~/"),
+    ("[skill]\ncopy = true", r"unknown section 'skill'\. Agents go in \[agents\.<name>\] sections, \[skills\] .+, and MCP servers, hooks and permissions go in .+ sections in ~/"),
 ])
 def test_a_mistake_in_the_section_is_an_error(tmp_path, section, message):
     refused(make_project(tmp_path, section), message)
