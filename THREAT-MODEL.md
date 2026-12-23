@@ -63,7 +63,7 @@ asink is a command-line program that one person runs on their own computer, with
 | Threat | Mitigation | Status |
 |---|---|---|
 | A project's symlink sends a write or a removal outside the project, or into `.git` | In a project, every path goes through `_inside`, which refuses it. Temporary files never follow a planted link. | Mitigated |
-| On Windows, a project's link leads to a network or device path, and just opening it makes the computer connect there, maybe signing in as you | From 0.17.0, asink reads where each link on the way leads, without following it, and refuses one that leads to such a path. Tests on Windows show that it doesn't open a file's link, and that it refuses a folder's link in every place they try. It doesn't check links in your home folder, which are yours. A link swapped in between the check and the read is followed. | Partly |
+| On Windows, a project's link leads to a network or device path, and just opening it makes the computer connect there, maybe signing in as you | From 0.17.0, asink reads where each link on the way leads, without following it, and refuses one that leads to such a path. In tests on Windows, it refused both kinds of link, a file's and a folder's, in every place they try, and none was seen to be opened first. Those links lead to places on the same computer, not to another one. It doesn't check links in your home folder, which are yours. A link swapped in between the check and the read is followed. | Partly |
 | asink deletes or overwrites your own file | It touches only files with its header and a matching fingerprint. A copy edited by hand is an error. A shared settings file keeps everything that isn't asink's. | Mitigated |
 | A forged "unfinished" mark in a skill's copy makes asink delete a file of yours | The mark lists sums of path and contents, so it can only name a file whose exact contents the attacker already knows | Partly |
 | A folder is swapped for a link while asink reads a skill | Each file is opened once, without following a link in its place. A folder swapped and put back in that moment isn't seen. | Partly |
@@ -174,7 +174,7 @@ Your own hooks are in your home folder only. They run before a shell command, an
 | Class | Control | What keeps it |
 |---|---|---|
 | Writing outside the project | `_inside` in `paths.py` | Tests with planted links |
-| Opening a link that leads to another computer | `_check_way` in `paths.py`, called before a project's file is opened | Tests that plant a link in each place asink opens. On Windows, they check that a file's link isn't opened, and only that a folder's link is refused. |
+| Opening a link that leads to another computer | `_check_way` in `paths.py`, called before a project's file is opened | Tests that plant a link in each place asink opens. On Windows, a named pipe would show a file's link being opened, and a record of Python's own calls a folder's. With the check switched off, both do. |
 | Running a project's program by name | `_find_program` in `paths.py` | Tests with a program of the same name in the current folder |
 | Losing your files | Headers, fingerprints, and the records of MCP servers and permissions | Tests that edit, add and interrupt |
 | Injected fields and text | A closed list of fields, one escaping function per format, `_named` and `escaped` | Tests with hostile values |
