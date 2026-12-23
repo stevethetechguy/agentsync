@@ -2,7 +2,7 @@
 
 What can go wrong when something hostile touches asink, what stops it, and what doesn't. [ARCHITECTURE.md](ARCHITECTURE.md) says how each part works.
 
-It covers agents, MCP servers and skills as they are on `main`, and step 1 of hooks, which isn't released. **Planned** marks what isn't on `main` yet. Update this file in the same pull request as any change to a boundary, a control or an accepted risk.
+It covers agents, MCP servers and skills as they are on `main`, step 1 of hooks, and command rules (permissions) in your home folder. The last two aren't released. **Planned** marks what isn't on `main` yet. Update this file in the same pull request as any change to a boundary, a control or an accepted risk.
 
 ## Scope and assets
 
@@ -12,7 +12,7 @@ asink is a command-line program that one person runs on their own computer, with
 |---|---|
 | Your account on this computer | asink, the tools and every hook run with your permissions |
 | Your files outside the project | asink writes files, so it could be steered into writing or deleting the wrong ones |
-| Your home folder's agents, skills, MCP servers and hooks | They apply in every project you open |
+| Your home folder's agents, skills, MCP servers, hooks and permissions | They apply in every project you open |
 | An agent's limits (`readonly`, `can`, `mcp`) | A copy that drops one gives the agent more power than you wrote |
 | Secrets, such as MCP tokens | asink should never hold, print or write one |
 | asink's releases on PyPI | A bad one runs on every user's computer |
@@ -38,7 +38,8 @@ asink is a command-line program that one person runs on their own computer, with
 | B5: a tool's session to asink's own program | The current folder, `PATH` and environment variables |
 | B6: a tool call to your hook | The command the AI wants to run, from any project |
 | B7: a project's settings to your own hooks | Settings that switch hooks off |
-| B8: this repository to PyPI | Pull requests, Actions, the build |
+| B8: `~/.asink/agents.toml` to each tool's own rules | Commands to allow, ask about or deny |
+| B9: this repository to PyPI | Pull requests, Actions, the build |
 
 ## Attack surface
 
@@ -107,7 +108,22 @@ The sync hooks are built. The rows about your own hooks are **Planned**: step 1 
 | A command reaches the shell without the hook seeing it | None. Codex runs no hook for text sent to a shell that's already open, and by their docs, asink's hook doesn't see that in Antigravity either, nor the commands Claude Code runs as it loads a skill. | Open |
 | A hostile command attacks the hook that checks it | asink passes it only as JSON on stdin. Your script must still treat it as text, never as code. | Partly |
 
-### Releases (B8)
+### Permissions (B8)
+
+**Planned:** `allow`, `ask` and `deny` for shell commands, in your home folder only.
+
+| Threat | Mitigation | Status |
+|---|---|---|
+| A cloned repository adds an `allow`, so its code runs without a question | `[permissions.<name>]` in a project is an error | Mitigated |
+| Something in a session changes your rules through asink | Only `sync --global` and `init --global` change them, and they print each change. A hook only says they're out of date. The AI can run those commands if it can run a shell. | Partly |
+| A command breaks out of its rule and allows more | Commands hold only characters that mean nothing special in any tool's rules | Mitigated |
+| An `allow` covers more than it seems to | Shells and programs that start others are refused when nothing follows them. Options that take a value get past that, as in `sudo -u root`, and no list is complete. | Partly |
+| An `allow` lets a command leave the sandbox | asink writes no `allow` for Codex or Antigravity | Mitigated |
+| asink removes or loosens a rule of yours | A record says which rules are asink's, and without it, every rule is yours. But in Gemini CLI the highest number wins, so asink's `allow` beats a `deny` of yours with a lower one, and applies in plan mode too. | Partly |
+| A tool ignores a rule that asink reports as set | `check` compares files, not what a tool does with them. It names the parts of Grok Build and Antigravity that take no limits. A Gemini CLI project you trust can replace all your rules, and asink doesn't look at `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. | Partly |
+| `check` repeats a secret from a rule of yours | Without a record, it lists your rules that look like asink's, and doesn't look for keys in them | Open |
+
+### Releases (B9)
 
 | Threat | Mitigation | Status |
 |---|---|---|
@@ -117,7 +133,7 @@ The sync hooks are built. The rows about your own hooks are **Planned**: step 1 
 
 ## Accepted risks
 
-**Hooks are a guard against mistakes, not a security boundary.** They catch an AI that's about to run `git push --force`. They don't hold against a hostile project, or an AI set on getting around them. Use the tool's own permissions and sandbox for that.
+**Hooks and permissions are a guard against mistakes, not a security boundary.** They catch an AI that's about to run `git push --force`. A command written another way, such as `git -C . push`, gets past a rule for `git push`. They don't hold against a hostile project, or an AI set on getting around them. Use the tool's sandbox for that.
 
 **Proposed** means the maintainer hasn't accepted it yet.
 
@@ -132,6 +148,9 @@ The sync hooks are built. The rows about your own hooks are **Planned**: step 1 
 | A hook's own code can change unseen if `run` names it in a way asink doesn't recognise, such as `python3 -m name` or `--config=path` | asink can't know what every program does with its arguments. The README says to keep a hook's code in `~/.asink/hooks/`. | **Proposed** | Hooks start in projects |
 | A script swapped between asink's check and its run would run unapproved | It needs a program already running as you, at that moment | **Proposed** | Hooks start in projects |
 | A project's environment can change what your hook's script imports, and so let a command through | As for asink's Python: by then the tool trusts the project. `-I` in `run` closes it for `PYTHONPATH`. | **Proposed** | As for asink's Python |
+| A Gemini CLI project you trust can switch off every rule in your home folder | The switch, `policyPaths`, is the tool's. The README says to look for it before you trust a project. | **Proposed** | Gemini CLI lets your own rules win |
+| After Grok Build's `/import-claude`, an `allow` you remove from asink lives on in Grok Build's own settings | asink doesn't edit that file. The README says to remove it by hand. | **Proposed** | asink writes Grok Build's own rules |
+| An `allow` can cover a program that runs anything, such as `python` or `make` | No list is complete, and you wrote the rule. The README says so. | **Proposed** | Rules come from anywhere but your own file |
 | A skill's `@path` after a quote or closing bracket can pass | Claude Code doesn't seem to read one there, though its docs don't say. A repository can commit `.claude/skills/` itself anyway. | Maintainer, 2026-12-23 | Claude Code documents where an `@path` counts |
 | A skill's folder, swapped for a link and back while asink reads it, can bring in outside text | It needs a program already running as you | Maintainer, 2026-12-23 | Skills are read from anywhere but your own files |
 | A forged mark can delete a file in a skill's copy | Only one whose exact contents the attacker knows | Maintainer, 2026-12-23 | The mark's format changes |
@@ -142,11 +161,11 @@ The sync hooks are built. The rows about your own hooks are **Planned**: step 1 
 | Class | Control | What keeps it |
 |---|---|---|
 | Writing outside the project | `_inside` in `paths.py` | Tests with planted links |
-| Losing your files | Headers, fingerprints, and the record of MCP servers | Tests that edit, add and interrupt |
+| Losing your files | Headers, fingerprints, and the records of MCP servers and permissions (**Planned**) | Tests that edit, add and interrupt |
 | Injected fields and text | A closed list of fields, one escaping function per format, `_named` and `escaped` | Tests with hostile values |
 | Limits a tool can't enforce | The `LIMITS` table in `cli.py` | A test for each row. Checked in the real tools on each release. |
-| Power from a project | MCP servers and hooks (**Planned**) are refused outside your home folder | Tests |
-| Home settings changed behind your back | MCP servers and hook entries change only when you run asink | Tests that a hook changes neither |
+| Power from a project | MCP servers, and hooks and permissions (both **Planned**), are refused outside your home folder | Tests |
+| Home settings changed behind your back | MCP servers, hook entries and permissions change only when you run asink | Tests that a hook changes none of them |
 | Unapproved hooks (**Planned**) | The approval record, checked before any hook runs | A test for each kind of edit and deletion |
 | Hooks switched off by a project (**Planned**) | The random group name in Antigravity, and the README's wording | A real run in each tool on each release |
 | Copies out of date | `asink check` in CI, or as a pre-commit hook | Your own project's setup |
@@ -157,6 +176,7 @@ Not automated: no linter or dependency scan runs in CI. GitHub scans the reposit
 
 - **asink needs none.** For MCP servers, you write a variable's name, and each tool reads its value.
 - **`~/.asink/mcp.json`** holds each `url` and `args` as you wrote them, so only you can read it (mode 0600).
+- **`~/.asink/permissions.json`** (**Planned**) holds the rules asink added, also mode 0600. Commands that look like they hold a key are refused.
 - **The approval record** (**Planned**) is in `~/.local/state/asink/`, also private. It holds hashes and program paths, not scripts. It's outside `~/.asink/` so it doesn't travel with your dotfiles.
 - **Your hook scripts** (**Planned**) get the tool's environment, secrets included, as any hook does.
 - **Releases** use PyPI's trusted publishing, so no token is stored or rotated.
@@ -177,5 +197,5 @@ Not automated: no linter or dependency scan runs in CI. GitHub scans the reposit
 - **Judging the text of agents and skills.** Read them before you use them, as you would a script.
 - **Protecting you from a program already running as you.** It can change asink, the tools and your files directly.
 - **Sandboxing.** An agent with `shell` can do what a shell can. That's for the tool to limit.
-- **Hooks and MCP servers in projects.** Neither is built. Hooks in projects need the open points in [Approving hooks](ARCHITECTURE.md#approving-hooks-h1) settled first.
+- **Hooks, MCP servers and permissions in projects.** None is built, and a project's `allow` never will be. Hooks in projects need the open points in [Approving hooks](ARCHITECTURE.md#approving-hooks-h1) settled first.
 - **Hooks on Windows, in Gemini CLI, and in Grok Build's Agents Window.** asink refuses the first two, and says that the third is untested.
