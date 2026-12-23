@@ -97,14 +97,14 @@ The sync hooks are built. The rows about your own hooks are **Planned**: step 1 
 |---|---|---|
 | A project puts a program named `asink` where a home hook finds it | Home hooks name asink's Python by its full path, with `-I`. On Windows, a path that needs quotes can't be written that way for some tools. | Partly |
 | The same, for a hook in a project, on Windows | `sync`, `check` and `init` report one. `NoDefaultCurrentDirectoryInExePath` stops it, if you set it. | Partly |
-| A project's environment variables make asink's Python run other code | `-I` stops most. The rest work only once the tool treats the project as trusted. | Partly |
+| A project's environment variables make asink's Python, or your script's, run other code | For asink's own, `-I` stops most. Your script gets the environment as it is, so `PYTHONPATH` can replace what it imports, unless its `run` has `-I` too. Both work only once the tool treats the project as trusted. | Partly |
 | A cloned repository adds or changes one of your hooks | Hooks come only from `~/.asink/`, and the command names no project | Mitigated |
 | **A project's settings switch your hooks off** | In Antigravity, asink's hook gets a group of its own, with a random name (tested on 1.6.3). A project that learns the name can still switch it off. Nothing stops it in Claude Code, or in a Codex project you trust. | Partly |
-| A changed, added or missing hook runs, or opens the gate, under an old approval | asink compares every hook and script with what you approved, and blocks on any difference | Mitigated |
+| A changed, added or missing hook runs, or opens the gate, under an old approval | asink compares every hook, and every file in `~/.asink/hooks/`, with what you approved, and blocks on any difference. It doesn't see changes to code kept elsewhere, or to a file swapped between the check and the run. | Partly |
 | A session's environment points asink at another record of approvals | Your home folder comes from the system's account database. If `HOME` disagrees, asink blocks. | Mitigated |
 | The AI approves its own hook | `asink approve` needs a terminal, and refuses where an AI tool's variables are set. An AI that acts as you can get past both. | Partly |
 | The hook fails, and the command runs anyway | asink blocks on any error, and before the tool's time limit. If asink can't start at all, Claude Code, Codex 0.173.0 or later, and Grok Build's Terminal UI block too. Antigravity doesn't. | Partly |
-| A command reaches the shell without the hook seeing it | None. For example, Codex runs no hook for text sent to a shell that's already open. | Open |
+| A command reaches the shell without the hook seeing it | None. Codex runs no hook for text sent to a shell that's already open, and by their docs, asink's hook doesn't see that in Antigravity either, nor the commands Claude Code runs as it loads a skill. | Open |
 | A hostile command attacks the hook that checks it | asink passes it only as JSON on stdin. Your script must still treat it as text, never as code. | Partly |
 
 ### Releases (B8)
@@ -126,13 +126,16 @@ The sync hooks are built. The rows about your own hooks are **Planned**: step 1 
 | A project's environment can take over asink's Python in a home hook | By then the tool trusts the project, which can run its own hooks anyway | Maintainer, 2026-12-23 | A tool applies a project's variables before you trust it, or while its hooks stay off |
 | A project's settings can switch your hooks off, without the tool saying so | The switch is the tool's, and asink's hook can't report that it didn't run | Maintainer, 2026-12-23 | A tool lets your own settings win, or hooks start in projects |
 | Codex before 0.173.0 lets a command through if asink can't start | It ignores the setting that blocks. asink warns, and still adds the hook, which works as long as asink starts. | Maintainer, 2026-12-23 | Few people use those versions |
-| Antigravity lets a command through if asink can't start | It has no setting for it. The README and `check` say so. | **Proposed** | Antigravity adds one |
-| An AI with a shell can act as you: edit `~/.asink/`, or run `asink sync --global` | asink can't tell it from you. The tool's permissions can. | **Proposed** | A tool offers a way to tell them apart |
-| `asink approve` records a program's path, not its contents, nor what a script loads from elsewhere | It would block after every update of Python or Node | **Proposed** | Hooks start in projects |
-| A skill's `@path` after a quote or closing bracket can pass | Claude Code doesn't seem to read one there, though its docs don't say. A repository can commit `.claude/skills/` itself anyway. | **Proposed** | Claude Code documents where an `@path` counts |
-| A skill's folder, swapped for a link and back while asink reads it, can bring in outside text | It needs a program already running as you | **Proposed** | Skills are read from anywhere but your own files |
-| A forged mark can delete a file in a skill's copy | Only one whose exact contents the attacker knows | **Proposed** | The mark's format changes |
-| A secret asink doesn't recognise in `url` or `args` is written, printed and passed to `claude` | No list of patterns is complete. The README says what it misses. | **Proposed** | A new kind of key is common |
+| Antigravity lets a command through if asink can't start | It has no setting for it. The README and `check` say so. | Maintainer, 2026-12-23 | Antigravity adds one |
+| An AI with a shell can act as you: edit `~/.asink/`, or run `asink sync --global` | asink can't tell it from you. The tool's permissions can. | Maintainer, 2026-12-23 | A tool offers a way to tell them apart |
+| `asink approve` records a program's path, not its contents, nor what a script loads from elsewhere | It would block after every update of Python or Node | Maintainer, 2026-12-23 | Hooks start in projects |
+| A hook's own code can change unseen if `run` names it in a way asink doesn't recognise, such as `python3 -m name` or `--config=path` | asink can't know what every program does with its arguments. The README says to keep a hook's code in `~/.asink/hooks/`. | **Proposed** | Hooks start in projects |
+| A script swapped between asink's check and its run would run unapproved | It needs a program already running as you, at that moment | **Proposed** | Hooks start in projects |
+| A project's environment can change what your hook's script imports, and so let a command through | As for asink's Python: by then the tool trusts the project. `-I` in `run` closes it for `PYTHONPATH`. | **Proposed** | As for asink's Python |
+| A skill's `@path` after a quote or closing bracket can pass | Claude Code doesn't seem to read one there, though its docs don't say. A repository can commit `.claude/skills/` itself anyway. | Maintainer, 2026-12-23 | Claude Code documents where an `@path` counts |
+| A skill's folder, swapped for a link and back while asink reads it, can bring in outside text | It needs a program already running as you | Maintainer, 2026-12-23 | Skills are read from anywhere but your own files |
+| A forged mark can delete a file in a skill's copy | Only one whose exact contents the attacker knows | Maintainer, 2026-12-23 | The mark's format changes |
+| A secret asink doesn't recognise in `url` or `args` is written, printed and passed to `claude` | No list of patterns is complete. The README says what it misses. | Maintainer, 2026-12-23 | A new kind of key is common |
 
 ## Controls and enforcement
 
