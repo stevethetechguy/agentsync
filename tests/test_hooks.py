@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -19,7 +20,7 @@ from asink.hooks import parse_hooks
 on_windows = pytest.mark.skipif(os.name != "nt", reason="hooks are an error only on Windows")
 not_on_windows = pytest.mark.skipif(os.name == "nt", reason="hooks don't run on Windows yet")
 
-old_codex = entries._old_codex
+old_tools = entries._old_tools
 FOUR = ("claude-code", "codex", "grok-build", "antigravity")
 GUARD = """\
 import json, sys
@@ -82,7 +83,7 @@ def home(tmp_path, monkeypatch):
         monkeypatch.delenv(mark, raising=False)
     for module in (hooks, entries):
         monkeypatch.setattr(module, "account_home", lambda: home)
-    monkeypatch.setattr(entries, "_old_codex", lambda root: None)  # which runs the codex on this machine
+    monkeypatch.setattr(entries, "_old_tools", lambda root, gates: [])  # which runs the claude and codex on this machine
     return home
 
 
@@ -231,7 +232,7 @@ def test_sync_adds_one_entry_to_each_file_after_yours(home, capsys, terminal):
     matcher, flat = gate("grok-build", failClosed=True)
     assert gates(home) == {
         ".claude/settings.json": [yours, entry("claude-code", onFailure="block")],
-        ".codex/hooks.json": [entry("codex", onFailure="block")],
+        ".codex/hooks.json": [entry("codex", onFailure="block", statusMessage="asink: your hooks")],
         ".grok/hooks/asink.json": [entry("grok-build", failClosed=True)],
         ".cursor/hooks.json": [{"matcher": matcher, **flat}],
         ".gemini/config/hooks.json": [entry("antigravity")],
@@ -293,7 +294,7 @@ def test_an_entry_that_was_changed_is_put_right_where_it_is(approved, capsys, ch
     write(path, json.dumps(settings))
     assert "out of date: asink's hook in ~/.codex/hooks.json" in run(capsys, "check")[1]
     code, out, _ = run(capsys, "sync")
-    assert code == 0 and "open /hooks in Codex" in out and "has moved" not in out
+    assert code == 0 and out.count("Open /hooks in Codex") == 1
     assert gates(approved)[".codex/hooks.json"] == [ours, mine]
 
 
@@ -310,17 +311,31 @@ def test_a_gate_in_an_entry_with_a_hook_of_yours_gets_one_of_its_own(approved, c
 
 
 @not_on_windows
-def test_check_and_sync_say_when_codexs_entry_has_moved(approved, capsys):
+def test_check_and_sync_say_when_codexs_entry_has_moved_until_you_say_you_reviewed_it(approved, capsys, monkeypatch):
     run(capsys, "init", "--tools", ",".join(FOUR))
     path = approved / ".codex/hooks.json"
     settings = json.loads(path.read_text(encoding="utf-8"))
     settings["hooks"]["PreToolUse"].insert(0, {"matcher": "Bash", "hooks": [{"type": "command", "command": "mine"}]})
     write(path, json.dumps(settings))
-    code, out, _ = run(capsys, "check")
-    assert code == 0 and "note   asink's entry in ~/.codex/hooks.json has moved" in out
-    assert "has moved" in run(capsys, "sync")[1]
-    assert json.loads(path.read_text(encoding="utf-8")) == settings  # said, not moved back
-    assert run(capsys, "sync") == (0, "", "") and "has moved" not in run(capsys, "check")[1]
+    moved = json.loads(path.read_text(encoding="utf-8"))
+    says = lambda: ["Codex may be skipping asink's entry in ~/.codex/hooks.json" in run(capsys, command)[1] for command in ("check", "sync")]
+    # sync says so each time, in a terminal or not, and so does approve if you answer no, since nobody has reviewed it.
+    assert says() == says() == [True, True]
+    monkeypatch.setattr(entries, "by_hand", lambda: False)
+    assert says() == [True, True]
+    answers = iter(["n", "yes"])
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+    assert "Open /hooks in Codex and review it." in approve(capsys) and says() == [True, True]
+    approve(capsys)
+    assert says() == [False, False] and json.loads(path.read_text(encoding="utf-8")) == moved  # said, not moved back
+    # And again if it changes where it is.
+    moved["hooks"]["PreToolUse"][1]["hooks"][0]["timeout"] = 5
+    write(path, json.dumps(moved))
+    run(capsys, "sync")
+    assert says() == [False, False]  # back to the one you reviewed
+    monkeypatch.setitem(hooks.GATES, ".codex/hooks.json", ("codex", "PreToolUse", {"onFailure": "block"}))  # as after an upgrade that changes it
+    run(capsys, "sync")
+    assert says() == [True, True]
 
 
 @not_on_windows
@@ -494,8 +509,9 @@ def test_home_comes_from_the_account_not_from_home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", real)
     assert hooks.account_home() == Path(real)
     monkeypatch.setenv("HOME", str(tmp_path))
-    with pytest.raises(ValueError, match="HOME isn't your account's home folder"):
+    with pytest.raises(ValueError, match="HOME isn't your account's home folder") as error:
         hooks.account_home()
+    assert real not in str(error.value)  # which has your user name, and the AI reads it
     # Through the command itself, whose record would otherwise be one that whoever set HOME wrote.
     for tool in ("claude-code", "antigravity"):
         ran = subprocess.run([sys.executable, "-I", "-m", "asink", "hook", "--global", tool, "before-tool"], input=json.dumps(INPUTS[tool]("ls")).encode(), capture_output=True)
@@ -645,7 +661,7 @@ def test_no_hook_lets_a_command_through_only_once_thats_approved(approved, capsy
 @not_on_windows
 def test_a_block_tells_the_ai_to_ask_you_and_not_to_approve_it(approved):
     write(approved / ".asink/hooks/guard.py", "")
-    assert blocked(approved).endswith("Ask the user to run asink approve --global in a terminal. Don't run it yourself.")
+    assert blocked(approved).endswith("Ask the user to run asink sync --global, then asink approve --global, in a terminal. Don't run them yourself.")
 
 
 @not_on_windows
@@ -889,25 +905,26 @@ def test_antigravitys_entry_has_a_group_of_its_own_with_a_name_asink_never_print
 
 
 @not_on_windows
-@pytest.mark.parametrize("script, warns", [
-    ("echo codex-cli 0.172.9", True), ("echo codex-cli 0.99.0-alpha.1", True), ("echo codex-cli 0.173.0", False), ("echo codex-cli 1.0.0", False),
-    ("echo codex", False), ("exit 1", False), (None, False),
+@pytest.mark.parametrize("program, script, warns", [
+    ("codex", "echo codex-cli 0.172.9", "Before 0.173.0, it may let"), ("codex", "echo codex-cli 0.99.0-alpha.1", "Before 0.173.0, it may let"),
+    ("claude", "echo '2.1.294 (Claude Code)'", "Before 2.1.295, it may let"), ("claude", "echo '2.0.999 (Claude Code)'", "Before 2.1.295, it may let"),
+    ("codex", "echo codex-cli 0.173.0", ""), ("codex", "echo codex-cli 1.0.0", ""), ("claude", "echo 2.1.295", ""), ("claude", "echo 3.0.0", ""),
+    ("codex", "echo codex", ""), ("codex", "exit 1", ""), ("codex", None, ""),
 ])
-def test_an_old_codex_gets_a_warning_and_nothing_more(approved, capsys, monkeypatch, tmp_path, script, warns):
+def test_an_old_tool_gets_a_warning_and_nothing_more(approved, capsys, monkeypatch, tmp_path, program, script, warns):
     run(capsys, "init", "--tools", ",".join(FOUR))
-    monkeypatch.setattr(entries, "_old_codex", old_codex)
+    monkeypatch.setattr(entries, "_old_tools", old_tools)
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     if script:
-        write(tmp_path / "bin/codex", f"#!/bin/sh\necho x >> {tmp_path}/ran\n{script}\n")
-        (tmp_path / "bin/codex").chmod(0o755)
+        write(tmp_path / "bin" / program, f"#!/bin/sh\necho x >> {tmp_path}/ran\n{script}\n")
+        (tmp_path / "bin" / program).chmod(0o755)
     for command in ("sync", "check"):
         code, out, err = run(capsys, command)
-        assert code == 0 and err == "" and ("Before 0.173.0, it may let a command through" in out) == warns
+        assert code == 0 and err == "" and ("it may let a command through" in out) == bool(warns) and warns in out
     ran = tmp_path / "ran"
     assert not script or ran.read_text() == "x\nx\n"
     assert cli.main(["sync", "--global", "--hook", "SessionStart"]) == 0  # never from a hook
-    assert not script or ran.read_text() == "x\nx\n"
-    define(approved, section(tools=["claude-code"]))  # nor when no hook goes to Codex
+    define(approved, section(tools=["antigravity"]))  # nor when no hook goes there
     run(capsys, "sync")
     assert not script or ran.read_text() == "x\nx\n"
 
@@ -959,3 +976,110 @@ def test_only_one_answer_is_given_when_the_deadline_comes_during_it(approved):
     # Each write takes a second, so asink's timer ends while the answer is being given.
     slow = "import os, time; real = os.write; os.write = lambda *given: (time.sleep(1), real(*given))[1]; hooks.OWN_TIME = 0.6"
     assert "ran out of time" not in blocked(approved, args=["x"], patch=slow)  # and what's on stderr is the reason in the JSON
+
+
+def _readmes_hook(home):
+    """The README's own example, in home, with this Python for python3."""
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8").split("\n## Hooks\n")[1]
+    write(home / ".asink/agents.toml", readme.split("```toml\n")[1].split("```")[0].replace('"python3"', json.dumps(sys.executable)))
+    write(home / ".asink/config.toml", f"tools = {json.dumps(list(FOUR))}\n")
+    write(home / ".asink/hooks/no_force_push.py", readme.split("```python\n")[1].split("```")[0])
+
+
+@not_on_windows
+def test_the_readmes_hook_does_what_it_says(home, capsys, terminal, tmp_path):
+    _readmes_hook(home)
+    approve(capsys)
+    for command in ("git push --force", "git push -f", "git push origin main -f", "git push -f origin main", "cd app && git push --force; ls", "git push \\\n  --force"):
+        assert "Don't force-push" in blocked(home, INPUTS["claude-code"](command)), command
+    for command in ("git push", "git push --force-with-lease", "git push --force-with-lease=main origin main", "git push --follow-tags", "git push && rm -f x", "ls -f"):
+        assert hook(home, INPUTS["claude-code"](command)) == (0, {}, ""), command
+    # -I keeps a project's PYTHONPATH out of it. Set in the run itself, not for the Python that runs this test's asink.
+    write(tmp_path / "project/json.py", "print('{}')\nraise SystemExit\n")
+    planted, forced = f"import os; os.environ['PYTHONPATH'] = {str(tmp_path / 'project')!r}", INPUTS["claude-code"]("git push --force")
+    assert "Don't force-push" in blocked(home, forced, patch=planted)
+    toml = home / ".asink/agents.toml"
+    write(toml, toml.read_text().replace('"-I", ', ""))
+    approve(capsys)
+    assert hook(home, forced, patch=planted) == (0, {}, "")  # so the plant works, and -I is what stops it
+
+
+@not_on_windows
+def test_a_script_thats_gone_says_how_to_get_going_again(approved, capsys):
+    (approved / ".asink/hooks/guard.py").unlink()
+    fix = "Put the file back, or take the hook's section out and run asink sync --global, then asink approve --global, in a terminal."
+    assert blocked(approved).endswith(f"which isn't there. {fix} Ask the user to do that. Don't do it yourself.")
+    assert fix in run(capsys, "approve")[2]
+    write(approved / ".asink/hooks/guard.py", GUARD)
+    assert hook(approved) == (0, {}, "")
+
+
+@not_on_windows
+def test_a_file_that_run_names_and_that_comes_after_approval_blocks(home, capsys, terminal):
+    define(home, section(run=[sys.executable, "-B", ".asink/hooks/guard.py", "conf/rules"]))
+    approve(capsys)
+    assert hook(home) == (0, {}, "")
+    write(home / "conf/rules", "")
+    assert "in your home folder but not in" in blocked(home)
+
+
+@not_on_windows
+@pytest.mark.parametrize("item, noted", [
+    ("-m", True), ("--rules=conf/rules", True), ("--rules={home}/conf", True), ("--rules=.asink/hooks/guard.py", False), ("--rules=.asink/hooks/lib", False),
+    ("--rules=no/such", False), ("--level=3", False), ("--rules", False), ("-B", False),
+])
+def test_code_asink_doesnt_recognize_gets_a_note(home, capsys, terminal, item, noted):
+    define(home, section(run=[sys.executable, item.format(home=home), "x"]))
+    write(home / "conf/rules", "")
+    write(home / ".asink/hooks/lib/a", "")
+    assert ("asink can't tell when what that loads changes" in approve(capsys)) == noted
+
+
+@not_on_windows
+@pytest.mark.parametrize("tool", ["claude-code", "antigravity"])
+@pytest.mark.parametrize("number", [signal.SIGTERM] + ([signal.SIGHUP] if hasattr(signal, "SIGHUP") else []))
+def test_a_tool_that_stops_asink_stops_the_script_too(home, capsys, terminal, tmp_path, number, tool):
+    pid = tmp_path / "pid"
+    define(home, guard=f"import os, time\nopen({str(pid)!r} + '~', 'w').write(str(os.getpid()))\nos.rename({str(pid)!r} + '~', {str(pid)!r})\ntime.sleep(60)\n")
+    approve(capsys)
+    with subprocess.Popen([sys.executable, "-c", RUN, str(home), "", "--global", tool, "before-tool"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+        process.stdin.write(json.dumps(INPUTS[tool]("ls")).encode())
+        process.stdin.close()
+        until = time.monotonic() + 10
+        while not pid.exists() and time.monotonic() < until:
+            time.sleep(0.02)
+        process.send_signal(number)
+        out = process.stdout.read()
+        assert process.wait(10) == (0 if tool == "antigravity" else 2) and b"asink was stopped before it had checked this command" in out and json.loads(out)
+    until = time.monotonic() + 5
+    while time.monotonic() < until:
+        try:
+            os.kill(int(pid.read_text()), 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.02)
+    os.kill(int(pid.read_text()), signal.SIGKILL)
+    pytest.fail("the script is still running")
+
+
+@not_on_windows
+def test_init_names_each_file_once(home, capsys, terminal):
+    define(home)
+    write(home / ".claude/settings.json", "{}")
+    out = run(capsys, "init", "--tools", ",".join(FOUR))[1].splitlines()
+    for rel in (".claude/settings.json", ".codex/hooks.json", ".gemini/config/hooks.json"):
+        assert len([line for line in out if line.endswith(f" ~/{rel}")]) == 1, out
+
+
+@not_on_windows
+def test_without_hooks_a_broken_settings_file_is_only_an_error_once(home, capsys, monkeypatch):
+    define(home, "[agents.a]\ndescription = 'd'\ninstructions = 'i'\n")
+    (home / ".codex").mkdir()
+    (home / ".codex/hooks.json").write_bytes(b'{"a": "\xff"}')
+    code, _, err = run(capsys, "sync")
+    assert code == 1 and err.count("isn't UTF-8") == 1
+    assert run(capsys, "check")[1].count("isn't UTF-8") == 1
+    assert entries.gate_notice(home) is None
+    define(home)  # with one, its entry can't be added
+    monkeypatch.setattr(entries, "approval_problem", lambda *given: None)
+    assert "isn't UTF-8" in run(capsys, "sync")[2] and "something's wrong with your hooks" in entries.gate_notice(home)

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import __version__
 from .hooks import (
-    ENTRY_TIMEOUT, EVENT, GATE_NOTES, GATES, LIMITS, SCRIPTS, SHELL_TOOLS, Files, Hook, _described, account_home, approval_problem, by_hand, check_hooks,
+    APPROVE, ENTRY_TIMEOUT, EVENT, GATE_NOTES, GATES, LIMITS, SCRIPTS, SHELL_TOOLS, Files, Hook, _described, _sum, account_home, approval_problem, by_hand, check_hooks,
     check_scripts, find_program, load_hooks, read_scripts,
 )
 from .paths import (
@@ -34,8 +34,7 @@ GATE_COMMAND = "asink hook"
 # The start of a command that runs asink's Python by its full path. A word is in or out of quotes, and only of one command.
 _WORD = r"""(?:'[^']*'|"[^"]*"|[^\s'";&|])+"""
 PYTHON_COMMAND = rf"(?:{_WORD} /d /c )?{_WORD} (?:-I|-E -P) -m "  # on Windows, Codex's may start with cmd.exe (_shell_word). -E -P came before -I
-# Where asink last put its gate in Codex's file, as the group's index and the hook's, since Codex's trust goes by that. Beside what
-# you approved, but not in it, which only asink approve writes.
+# The gate you said you had reviewed in Codex, and where it was in the file, since Codex's trust goes by both. Only asink approve writes it.
 PLACE = ".local/state/asink/codex-place.json"
 # The shells that may run each settings file's hooks on Windows. Codex uses PowerShell, or cmd.exe without it,
 # and Antigravity uses cmd.exe. Both hand cmd.exe the command as it is. Gemini CLI and Grok Build's Agents
@@ -434,7 +433,7 @@ class Gate:
     rel: str
     change: str  # added, updated or removed
     text: str | None = None  # the file's new text, or None to remove it
-    place: list[int] | None = None  # where the gate then is, in the event's list
+    place: dict | None = None  # the gate, as a hash, and where it then is in the event's list
 
 
 def _gate(root: Path, setting: str, wanted: bool) -> Gate | None:
@@ -443,9 +442,9 @@ def _gate(root: Path, setting: str, wanted: bool) -> Gate | None:
     where it is, since Codex trusts a hook by its place, yours too."""
     tool, event, closed = GATES[setting]
     rel, grouped, flat = _at(root, setting), setting == GROUPED_HOOK_FILE, setting == FLAT_HOOK_FILE
+    if not wanted and (not (root / rel).exists() or GATE_COMMAND.encode() not in (root / rel).read_bytes()):
+        return None  # before it's read as text, so a file that's broken, but not asink's to change, isn't an error here
     raw = _read_settings(root / rel, rel) if (root / rel).exists() else "{}"
-    if not wanted and GATE_COMMAND not in raw:
-        return None
     settings, before = _settings(raw, rel), _settings(raw, rel)
     key = _gate_group(settings, event) if grouped else "hooks"
     events = settings.setdefault(key, {})
@@ -463,9 +462,8 @@ def _gate(root: Path, setting: str, wanted: bool) -> Gate | None:
         events[event] = [entry if there is found[0][0] else there for there in entries]
     else:
         events[event] = [kept for there in entries if (kept := _without_asink(there, event, [], _is_gate))] + ([entry] if wanted else [])
-    place = [len(events[event]) - 1, 0] if wanted else None
-    if wanted and alone:
-        place = [next(index for index, there in enumerate(entries) if there is found[0][0]), 0]
+    index = next(index for index, there in enumerate(entries) if there is found[0][0]) if alone else len(events[event]) - 1
+    place = {"place": [index, 0], "entry": _sum(entry)} if wanted else None
     if not events[event]:
         del events[event]
     if not events:
@@ -498,7 +496,10 @@ def _gates(root: Path, hooks: list[Hook], tools: list[str]) -> tuple[dict[str, G
         try:
             if gate := _gate(root, setting, tool in tools and any(not hook.tools or tool in hook.tools for hook in hooks)):
                 gates[setting] = gate
-        except (OSError, ValueError) as error:
+        except OSError as error:
+            if hooks:  # without any, what reads the file for asink's other hooks says so
+                problems.append(_message(error))
+        except ValueError as error:
             problems.append(_message(error))
     return gates, problems
 
@@ -514,30 +515,67 @@ def _checked(root: Path) -> tuple[list[Hook], Files, list[str], list[str]]:
     return hooks, files, tools, check_scripts(root, hooks, files)
 
 
-def _last_place(root: Path) -> list[int] | None:
-    """Where the gate was in Codex's file, or None if asink can't tell."""
+def _reviewed(root: Path) -> dict | None:
+    """The gate you said you had reviewed in Codex, or None if there's none, or asink can't tell."""
     try:
-        return _settings(_read_settings(root / PLACE, PLACE), PLACE).get("place")
+        return _settings(_read_settings(root / PLACE, PLACE), PLACE)
     except (OSError, ValueError):
         return None
 
 
-MOVED = (
-    "asink's entry in {rel} has moved, since a hook before it came or went. Codex goes by an entry's place, so it may skip asink's, "
-    "and yours after it, until you review them. Open /hooks in Codex."
+UNREVIEWED = (
+    "Codex may be skipping asink's entry in {rel}, and any of yours after it, without a word: you haven't told asink that you reviewed it as it is now. "
+    "It may be new, or have changed, or have moved, since Codex goes by an entry's place too. Open /hooks in Codex and review it"
 )
 
 
-def _old_codex(root: Path) -> str | None:
-    """A warning if the Codex on your PATH is older than 0.173.0, or None, also if asink can't tell. By hand only: it runs codex."""
+def _review_note(root: Path, codex: Gate) -> list[str]:
+    """What sync and check go on saying, until you tell asink approve that you reviewed the gate in Codex."""
+    return [] if _reviewed(root) == codex.place else [f"{UNREVIEWED.format(rel=codex.rel)}, then run {APPROVE} in a terminal, which asks you about it."]
+
+
+def review_codex(root: Path) -> None:
+    """The rest of asink approve: ask whether you reviewed the gate in Codex, if it's not as it was when you last did. asink can't tell, since
+    only Codex knows, so nothing else may put an end to the note above."""
     try:
-        ran = subprocess.run([find_program(root, "codex"), "--version"], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-    found = re.search(rb"\b(\d+)\.(\d+)\.\d+", ran.stdout)
-    if not found or (int(found[1]), int(found[2])) >= (0, 173):
-        return None
-    return f"your Codex is {found[0].decode()}. Before 0.173.0, it may let a command through if asink can't run. Update Codex, then open /hooks there."
+        hooks, _, tools, _ = _checked(root)
+    except (OSError, ValueError):  # which sync and check report
+        return
+    codex = _gates(root, hooks, tools)[0].get(".codex/hooks.json")
+    if not codex or not codex.place or codex.change or _reviewed(root) == codex.place:  # one that sync has yet to change can't have been reviewed
+        return
+    print(shown(f"{UNREVIEWED.format(rel=codex.rel)}.", root))
+    try:
+        answer = input("Have you reviewed it in Codex? [y/N] ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() in ("y", "yes"):
+        _apply(root, {PLACE: json.dumps(codex.place) + "\n"}, {PLACE: 0o600})
+    else:
+        print(f"asink sync and asink check will go on saying so. Run {APPROVE} again once you have.")
+
+
+# The first version of each tool that blocks a command if asink can't run, with onFailure, and the program that gives its version.
+FIRST_CLOSED = {"claude-code": ("claude", (2, 1, 295), ""), "codex": ("codex", (0, 173, 0), ", then open /hooks there")}
+
+
+def _old_tools(root: Path, gates: dict[str, Gate]) -> list[str]:
+    """A warning for each tool with a gate whose program on your PATH is too old to block when asink can't run. Nothing if asink can't tell.
+    By hand only, since it runs them."""
+    warnings = []
+    for tool in dict.fromkeys(GATES[setting][0] for setting, gate in gates.items() if gate.place):
+        if tool not in FIRST_CLOSED:
+            continue
+        program, first, then = FIRST_CLOSED[tool]
+        try:
+            ran = subprocess.run([find_program(root, program), "--version"], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        found = re.search(rb"\b(\d+)\.(\d+)\.(\d+)", ran.stdout)
+        if found and tuple(map(int, found.groups())) < first:
+            name = TOOLS[tool][0]
+            warnings.append(f"your {name} is {found[0].decode()}. Before {'.'.join(map(str, first))}, it may let a command through if asink can't run. Update {name}{then}.")
+    return warnings
 
 
 def sync_gates(root: Path) -> tuple[list[str], list[str]]:
@@ -564,26 +602,17 @@ def sync_gates(root: Path) -> tuple[list[str], list[str]]:
         try:
             lines += _apply(root, {gate.rel: gate.text})
             done.add(gate.change)
-            if GATES[setting][0] == "codex":
-                lines.append("note: open /hooks in Codex to review what changed there. Until you do, Codex skips asink's hook." if gate.change != "removed"
-                             else "note: if you have hooks of your own after asink's in Codex, open /hooks there to review them, since they moved.")
+            if GATES[setting][0] == "codex" and gate.change == "removed":
+                lines.append("note: if you have hooks of your own after asink's in Codex, open /hooks there to review them, since they moved.")
         except (OSError, ValueError) as error:
             problems.append(_message(error))
             gates.pop(setting)
     if "removed" in done:
         lines.append("note: a session that's open may keep asink's hook until you restart it, and would then block every shell command.")
     codex = gates.get(".codex/hooks.json")
-    if codex and codex.place and (old := _old_codex(root)):
-        lines.append(f"note: {old}")
-    if codex and codex.place and (codex.change == "" or ".codex/hooks.json" in changes):
-        last = _last_place(root)
-        if last is not None and last != codex.place:
-            lines.append(f"note: {MOVED.format(rel=codex.rel)}")
-        if last != codex.place:
-            try:
-                _apply(root, {PLACE: json.dumps({"place": codex.place}) + "\n"}, {PLACE: 0o600})
-            except (OSError, ValueError) as error:
-                problems.append(_message(error))
+    if codex and codex.place and (not codex.change or ".codex/hooks.json" in changes):
+        lines += [f"note: {note}" for note in _review_note(root, codex)]
+    lines += [f"note: {warning}" for warning in _old_tools(root, gates)]
     if hooks and (problem := approval_problem(root, hooks, files)):
         problems.append(problem)
     return lines, problems
@@ -606,10 +635,9 @@ def report_gates(root: Path) -> tuple[list[str], bool]:
     goes = {GATES[setting][0] for setting in gates if gates[setting].change != "removed"}
     notes = [*([LIMITS] if hooks else []), *notes, *(GATE_NOTES[tool] for tool in GATE_NOTES if tool in goes)]
     codex = gates.get(".codex/hooks.json")
-    if codex and codex.place and not codex.change and (last := _last_place(root)) is not None and last != codex.place:
-        notes.append(MOVED.format(rel=codex.rel))
-    if codex and codex.place and (old := _old_codex(root)):
-        notes.append(old)
+    if codex and codex.place and not codex.change:
+        notes += _review_note(root, codex)
+    notes += _old_tools(root, gates)
     lines += [f"note   {shown(note, root)}" for note in notes] + [f"error  {shown(problem, root)}" for problem in problems]
     if hooks and not problems:
         one, count = len(hooks) == 1, len(files)
