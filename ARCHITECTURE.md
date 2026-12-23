@@ -8,8 +8,8 @@ It describes:
   - **0.16.0:** the per-agent fields `can`, `mcp` and `model`, the limits check and the link check ([#35](https://github.com/stevethetechguy/asink-cli/pull/35)).
 - Hooks you write once for every tool, **approved on 2026-12-21 but not built yet**. On 2026-12-23 the owner asked to go ahead with them. The [split of `cli.py`](#splitting-clipy) that prepares for them was merged that day. Their parts are marked **Hooks**. This is the design's third revision, after two security reviews and tests in the real tools. The owner decided all seven of its decisions (hooks D1 to D7), each as recommended, and they're in the [Decision record](#decision-record). On 2026-12-22 the owner amended D2 and D3, and settled the form of global entries. T9 to T14 were partly answered in the real tools on 2026-12-23. What they change was approved that day too, as H1 to H5, and H1 after a security review: [What the tests changed](#what-the-tests-changed).
 - Permission rules for each tool's main AI, **approved on 2026-12-23 but not built yet**. The owner decided P1 to P9, each as recommended. It's all in one section, [Permissions](#permissions). Seven checks in the real tools (PT1 to PT7) are still open.
-- MCP servers you define once for every tool, **approved on 2026-12-23 but not built yet**. The owner decided M1 to M8, each as recommended. It's all in one section, [MCP servers](#mcp-servers). MT1 and MT3 are answered, and MT4 in part. MT2, MT5, MT6 and MT7 are still open.
-- What else the tools share, **approved on 2026-12-23 but not built yet**: skills, slash commands, ignore files, project instructions, and the rules every synced thing must keep. It's all in one section, [Skills and the rest](#skills-and-the-rest). The owner decided S1 to S6, each as recommended. ST1 is answered but for one part, and ST2 to ST4 are still open.
+- MCP servers you define once for every tool, **approved on 2026-12-23, built, and in review** in [#46](https://github.com/stevethetechguy/asink-cli/pull/46). The owner decided M1 to M8, each as recommended. It's all in one section, [MCP servers](#mcp-servers). MT1 and MT3 are answered, and MT4 in part. MT2, MT5, MT6 and MT7 are still open.
+- What else the tools share, **approved on 2026-12-23**. Skills are built, and in review in [#47](https://github.com/stevethetechguy/asink-cli/pull/47). It covers skills, slash commands, ignore files, project instructions, and the rules every synced thing must keep. It's all in one section, [Skills and the rest](#skills-and-the-rest). The owner decided S1 to S6, each as recommended. ST1 is answered, and ST2 to ST4 are still open.
 
 **Release order, decided by the owner:** 0.15.1 first, then 0.16.0, both released, then MCP servers, then skills, then hooks, then packages (sharing agents between projects, with a lock file). MCP servers (M8) and skills (S6) went ahead of hooks on 2026-12-23. Permissions come after hooks (P9), before or after packages. 0.15.1 makes asink's own global sync entries name its Python by an absolute path, as the hooks design worked out, ahead of hooks; the owner chose to release 0.15.0 as it was and fix this there. Hooks use the same form. The hooks design builds on 0.16.0's `can` words and its strict rule, which are in the code now. Packages bring no hooks in their first release.
 
@@ -32,14 +32,14 @@ For whoever picks this up next. As of 2026-12-23, in build order:
 |---|---|---|---|---|
 | 1 | Agents, 0.16.0 | Built and released | [Components](#components), [Contracts](#contracts) | The checks marked "on each asink release" in [Open questions](#open-questions) |
 | 2 | The split of `cli.py` | Built, merged | [Splitting cli.py](#splitting-clipy) | None |
-| 3 | MCP servers at home | Design approved. Code in review ([#46](https://github.com/stevethetechguy/asink-cli/pull/46)). | [MCP servers](#mcp-servers) | MT2, MT5, MT6, MT7, and the rest of MT4 |
-| 4 | Skills | Approved, not started | [Skills](#skills) | ST1's last part, ST2, ST3 |
+| 3 | MCP servers at home | Built, in review ([#46](https://github.com/stevethetechguy/asink-cli/pull/46)) | [MCP servers](#mcp-servers) | MT2, MT5, MT6, MT7, and the rest of MT4 |
+| 4 | Skills | Built, in review ([#47](https://github.com/stevethetechguy/asink-cli/pull/47)) | [Skills](#skills) | ST2, ST3 |
 | 5 | Hooks, step 1: at home, block a shell command | Approved, not started | [A smaller phase 1](#a-smaller-phase-1), [Approving hooks](#approving-hooks-h1), then the rest of [Hooks](#hooks) | T16, an older Codex, and a 600-second timeout in Grok Build and Antigravity |
 | 6 | Hooks, steps 2 to 4 | Approved, not started | The same | For step 4, the three points in [Approving hooks](#approving-hooks-h1) |
 | 7 | Permissions at home, then in projects | Approved, not started | [Permissions](#permissions) | PT1 to PT7 |
 | | Packages | Not designed. After hooks. | "Packages" in [Open questions](#open-questions) | |
 
-- **The designs** are in pull requests that build on each other: #43 (MCP servers), #44 (skills and the rest), then this one, #45 (hooks). Merge them in that order.
+- **The designs:** MCP servers (#43) are merged. #45 holds the rest: skills (#44) and hooks.
 - **Before adding anything new,** read [What every synced thing must keep](#what-every-synced-thing-must-keep).
 - **Decisions are the owner's.** The settled ones are in the [Decision record](#decision-record), and the unsettled ones in [Open questions](#open-questions).
 - **Test with throwaway folders.** Don't run a tool signed out or with an empty home folder: it may open a sign-in page.
@@ -110,6 +110,8 @@ The code is in `src/asink/`. Each module imports only from those above it in thi
 | `hooks.py` (Hooks, not built) | Hook table, Hook fingerprint, Approval, Program resolver, Hook runner, and the Hook reply, which moves. Hook entries go in `entries.py`. |
 | `entries.py` | Global entry command, and the Hook installer's settings code |
 | `cli.py` | The rest: Command line, Planner, Renderers, Ownership check, Hook installer, Hook reply, Reporter, Watcher, Upgrader, Stand-in check, Grant table, Limits table and check, Link check |
+
+Two more are in review: `mcp.py` for [MCP servers](#mcp-servers), below `entries.py`, and `skills.py` for [Skills](#skills), below `source.py`.
 
 In `02-components.puml`, the 0.15.1 parts are green, the 0.16.0 parts grey, and the hooks parts, which aren't built, blue.
 
@@ -1106,7 +1108,7 @@ Each needs the real tool, and most need a session:
 
 ## MCP servers
 
-**Approved on 2026-12-23, with M1 to M8 decided as recommended. Not built.** 0.16.0 only names servers you've set up yourself. The owner reopened that on 2026-12-23 (hooks D1, P8). This design lets you define a server once, and asink writes it to all five tools. The decisions are [M1 to M8](#decisions-m1-to-m8).
+**Approved on 2026-12-23, with M1 to M8 decided as recommended. Built, and in review in [#46](https://github.com/stevethetechguy/asink-cli/pull/46).** 0.16.0 only names servers you've set up yourself. The owner reopened that on 2026-12-23 (hooks D1, P8). This design lets you define a server once, and asink writes it to all five tools. The decisions are [M1 to M8](#decisions-m1-to-m8).
 
 ### The smallest first version
 
@@ -1134,7 +1136,7 @@ env = ["FILES_TOKEN"]
 | name | the section name | The names an agent's `mcp` takes: letters, digits, hyphens and single underscores between them. It must start with a letter (Grok Build). `_` is an error if the server goes to Gemini CLI, as for agents. Claude Code's own names, such as `workspace`, are refused. |
 | `command`, `args` | text, list of text | A program on your machine. One of `command` or `url`, not both. |
 | `env` | list of variable **names** | With `command` only. The variables the program gets, under the same names. |
-| `url` | text | A remote server, over Streamable HTTP. `https`, or `http` to your own machine. The older SSE isn't supported: Codex and Antigravity don't take it. |
+| `url` | text | A remote server, over Streamable HTTP. `https`, or `http` to your own machine. Long random parts are refused, since they look like a key. The older SSE isn't supported: Codex and Antigravity don't take it. |
 | `bearer` | a variable **name** | With `url` only. Sent as `Authorization: Bearer <value>`. |
 | `headers` | table of header name to variable **name** | With `url` only. The variable holds the header's whole value. |
 | `tools` | list of tool names | Optional, as for agents. |
@@ -1195,7 +1197,7 @@ So `[mcp.<name>]` in a project's `.asink/agents.toml`, or from a package, is an 
 
 ### Which servers are asink's
 
-**A record, `~/.asink/mcp.json`,** holds what asink wrote, by file and name, as P5 chose for permissions. It holds no secrets.
+**A record, `~/.asink/mcp.json`,** holds what asink wrote, by file and name, as P5 chose for permissions. Only you can read it (mode 0600), since it can hold a URL or an argument that asink couldn't tell was a secret.
 
 | asink finds | It does |
 |---|---|
@@ -1211,7 +1213,7 @@ The record is written first, with the old and new values, and tidied last. So a 
 
 | File | How | Why |
 |---|---|---|
-| Claude Code's | Its own commands: `claude mcp add-json --scope user` and `claude mcp remove --scope user` | The file also holds sign-in and trust state, and Claude Code rewrites it as it runs. The commands keep `${VAR}` as written and refuse a name already there (T). They need `claude` on PATH. The rules for an update are below. |
+| Claude Code's | Its own commands: `claude mcp add-json --scope user` and `claude mcp remove --scope user` | The file also holds sign-in and trust state, and Claude Code rewrites it as it runs. The commands keep `${VAR}` as written and refuse a name already there (T). They need `claude` on PATH. On Windows that must be `claude.exe`: `claude.cmd` goes through cmd.exe, which misreads JSON. The rules for an update are below. |
 | Codex's | As text: asink adds a whole `[mcp_servers.<name>]` table at the end, and later replaces or removes it | Python reads TOML but can't write it. Every other line, comments included, stays as it was. |
 | The other three | As JSON, through `entries.py`, keeping everything else. An empty file counts as `{}`: Antigravity's was empty. | As the sync hooks do today. A file with comments isn't valid JSON, so it's an error. |
 
@@ -1219,7 +1221,7 @@ asink reads each file just before writing it, and replaces it whole. If a tool w
 
 **Updating a server in Claude Code,** from tests on 2.1.357:
 - **Only on a real change.** `claude mcp remove` deletes the server's OAuth sign-in, and `add-json` doesn't bring it back. A changed URL or header loses it even when the file is edited directly. So asink removes and adds a server only when its definition changed, and then `sync` says to sign in again.
-- **Put back what the tool added.** `remove` drops the whole entry, so asink reads it first, and adds it back with the settings that aren't asink's.
+- **Put back what the tool added.** `remove` drops the whole entry, so asink reads it first, and adds it back with the settings that aren't asink's. One that looks like a secret is an error, since other programs can see a command line. When a server switches between local and remote, settings that don't fit its new kind are dropped.
 - **An open session** isn't harmed, but keeps the old server until it's restarted. `sync` says so.
 
 **Codex's file needs three rules,** from tests on 0.180.0:
@@ -1231,7 +1233,13 @@ asink reads each file just before writing it, and replaces it whole. If a tool w
 
 ### Building it
 
-- **It doesn't need hooks.** Nothing runs while a tool works. It needs `entries.py`, which is there since the split, and a new `mcp.py`, about 250 lines (an estimate).
+**Settled while building it** ([#46](https://github.com/stevethetechguy/asink-cli/pull/46)):
+- **`mcp.py` reads the `[mcp.<name>]` sections,** not `source.py`.
+- **A problem with a server, a bad definition included, stops all the servers but not the agents' copies.** Only a TOML syntax error stops both. `init --global` writes the hooks and the copies, then reports the problem and exits 1.
+- **Hooks never change servers.** When servers are out of date or can't be updated, they tell you, and not the AI.
+- **asink always uses the files in your home folder.** It ignores `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.
+
+- **It doesn't need hooks.** Nothing runs while a tool works.
 - **The record's code is shared** with permissions, whichever comes first.
 - **Two 0.16.0 messages change:** a definition in an agent's `mcp`, and `[mcp]` in a project, now point to `[mcp.<name>]` in `~/.asink/agents.toml`.
 - **An older asink** stops at the unknown section, so nothing is ignored in silence.
@@ -1272,7 +1280,7 @@ Decided by the owner on 2026-12-23, each as recommended.
 
 ## Skills and the rest
 
-**Approved on 2026-12-23, with S1 to S6 decided as recommended. Not built.** What else should asink keep in step? The test: at least four of the five tools have it, and they don't already share one file. The decisions are [S1 to S6](#decisions-s1-to-s6).
+**Approved on 2026-12-23, with S1 to S6 decided as recommended. Skills are built, and in review in [#47](https://github.com/stevethetechguy/asink-cli/pull/47).** What else should asink keep in step? The test: at least four of the five tools have it, and they don't already share one file. The decisions are [S1 to S6](#decisions-s1-to-s6).
 
 | | Who has it | Answer |
 |---|---|---|
@@ -1308,7 +1316,9 @@ copy = true
 - **Why you turn it on.** A project may already have skills there, from elsewhere. One that asink refuses would otherwise stop every sync after an upgrade.
 - **The copy** is the whole folder, so relative paths still work. `SKILL.md` gets asink's header inside its `---` block, as an agent's copy does. The fingerprint covers every file in the folder. You commit the copies.
 - **Yours stay yours.** A skill in `.claude/skills/` with the same name and no header is an error, as for an agent. asink removes only its own copies.
-- **Limits:** no symlinks inside a skill, and the size limits of `.asink/hooks/`.
+- **Limits:** 1,000 files and folders and 16 MiB, for all of `.agents/skills/` together.
+- **Links are refused:** inside a skill, a skill that is itself a link, and a link where its copy goes, even one to its own source.
+- **Folders refused inside a skill:** `.claude-plugin`, which makes Claude Code load the skill as a plugin, with hooks and MCP servers (D), `.claude` and `.git`.
 - **No `tools` list.** The other tools read the source itself, so asink can't keep a skill from them.
 
 **What a `SKILL.md` may say.** Only `name`, `description`, `license`, `compatibility` and `metadata`, each on a plain line. Those come from the shared standard, and none gives a skill any power. Everything else is an error:
@@ -1322,7 +1332,7 @@ copy = true
 
 **Known gap:** Grok Build reads both folders. The Terminal UI keeps one skill per name (D). The Agents Window might list it twice (ST2).
 
-**Size:** about 150 lines (an estimate), most of it shared with the agents' copies.
+**Cost:** with 100 skills, a hook run takes about 115 to 150 ms, against 69 ms without `[skills]` (measured on one Mac).
 
 ### Slash commands and prompts
 
@@ -1378,7 +1388,7 @@ These hold for agents today, and any new kind must keep them:
 |---|---|---|---|
 | I1 | There's one source, and you never edit a copy | yes | yes |
 | I2 | asink changes and removes only what it wrote. Yours stays, even with the same name. | yes, by header | By header where the file is asink's, by its command for a hook, by a record in a shared file |
-| I3 | Check everything first. An error writes nothing. | yes | yes. For MCP, Claude Code's command can still fail halfway, and the next sync finishes. |
+| I3 | Check everything first. An error writes nothing. | yes | yes. A problem with MCP servers stops only the servers. Claude Code's command can still fail halfway, and the next sync finishes. |
 | I4 | It means the same in every tool, or it's an error that names the fix | yes | yes. Permissions can accept a gap by name (P4). |
 | I5 | Nothing looks stricter than it is | yes, with the gaps listed under [Security](#security) | yes |
 | I6 | A project's file never gives power | yes | `allow`, MCP servers and a skill's `allowed-tools` are refused. Hooks are the exception: a project can define one, and it runs only behind the tool's own gate. |
@@ -1408,7 +1418,7 @@ Decided by the owner on 2026-12-23, each as recommended.
 
 | # | Check in the real tool |
 |---|---|
-| ST1 | **Answered** on 2026-12-23: Claude Code 2.1.357 reads `.claude/skills/`, and not `.agents/skills/`. So the copy is needed. **Still open:** that it loads a copy with asink's header in its `---` block. |
+| ST1 | **Answered** on 2026-12-23: Claude Code 2.1.357 reads `.claude/skills/`, and not `.agents/skills/`. It loaded a copy made by [#47](https://github.com/stevethetechguy/asink-cli/pull/47), asink's header included. |
 | ST2 | The Agents Window lists a skill once, not twice, when both folders have it. |
 | ST3 | **Answered for two:** Codex 0.180.0 and Antigravity's CLI read `.agents/skills/`. **Still open:** Gemini CLI, and Grok Build in a trusted folder. The Terminal UI didn't list the skill in the test's folder, perhaps because the folder wasn't trusted. |
 | ST4 | Gemini CLI with the `context.fileName` setting, and Grok Build in a trusted folder, both read `AGENTS.md`. |
@@ -1644,7 +1654,7 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 | MT2, MT4 to MT7 | The [checks in the real tools](#before-mcp-is-built) for MCP servers. MT1 and MT3 were answered on 2026-12-23, and MT4 except for the desktop app. | Before they're released | Which tools take variables, and how each file is changed |
 | PT1 to PT7 | The [checks in the real tools](#before-its-built) for permissions | Before permissions are built | Each tool's row in the rules table |
 | S1 to S6 | Whether and how asink syncs [skills](#skills-and-the-rest) | Answered on 2026-12-23: the owner approved [S1 to S6](#decisions-s1-to-s6). | Nothing more |
-| ST1 to ST4 | The [checks in the real tools](#before-skills-are-built) for skills and `AGENTS.md` | Before skills are built. ST1 was answered on 2026-12-23, but for asink's header, and ST3 for two tools. | Where skills reach, and the README |
+| ST2 to ST4 | The [checks in the real tools](#before-skills-are-built) for skills and `AGENTS.md` | Before skills are released. ST1 was answered on 2026-12-23, and ST3 for two tools. | Where skills reach, and the README |
 | R6 | A `skills` list per agent | Parked | One more list field, like `mcp`. Nothing in the schema blocks it. |
 | | A `THREAT-MODEL.md` | `security-engineer`, before hooks ship | The Security section. Hooks add B5 to B9 and the accepted risks above. |
 | T9 | **Answered in the Terminal UI** (2.0.25): each hook ran once per event, and Claude Code's entry gets a top-level camelCase `hookEventName` string there. `.cursor` entries are off by default there, and each is reported as a load error. **Still open:** the Agents Window, and a broken pipe on stdin. | Before `grok-build` hooks drop their `note` | How Claude Code's entry stands aside |
@@ -1695,7 +1705,7 @@ So F1 holds for a project's **folder**, not for its environment once a tool appl
 | Module | Holds | Lines |
 |---|---|---|
 | `paths.py` | The root finder, path guard, message guards and writer (`_apply` and `_copy_folders` too), and the shared tables of tools, their folders and their hook files | 192 |
-| `source.py` | `Agent`, reading and checking `agents.toml` and `config.toml`. Later the `[hooks]` and `[mcp]` sections. | 178 |
+| `source.py` | `Agent`, reading and checking `agents.toml` and `config.toml`. Later the `[hooks]` sections. | 178 |
 | `hooks.py` (Hooks, not built) | The hook reply, which moves, and the new hook table, fingerprint, program resolver and hook runner | about 200 |
 | `entries.py` | asink's entries in each tool's settings: finding, writing and updating them, and the global entry command with its shells and checks. Later the hook entries. | 343 |
 | `cli.py` | The commands, and the planner with its renderers, limits and link check. `hook_reply` stays here until `hooks.py` exists. | 590 |
