@@ -213,9 +213,10 @@ def test_on_windows_hooks_are_an_error_and_the_rest_still_works(home, monkeypatc
 
 
 @on_windows
-def test_a_hook_run_on_windows_blocks(home):
-    ran = subprocess.run([sys.executable, "-m", "asink", "hook", "--global", "claude-code", "before-tool"], input=b"{}", capture_output=True)
-    assert ran.returncode == 2 and b"Windows" in ran.stderr
+@pytest.mark.parametrize("tool", FOUR)
+def test_a_hook_run_on_windows_blocks(home, tool):
+    ran = subprocess.run([sys.executable, "-m", "asink", "hook", "--global", tool, "before-tool"], input=json.dumps(INPUTS[tool]("ls")).encode(), capture_output=True)
+    assert _blocks(tool, ran.returncode, ran.stdout, ran.stderr) and b"asink can't run hooks on Windows yet" in ran.stdout + ran.stderr
 
 
 # The entries.
@@ -1098,3 +1099,39 @@ def test_without_hooks_a_broken_settings_file_is_only_an_error_once(home, capsys
     define(home)  # with one, its entry can't be added
     monkeypatch.setattr(entries, "approval_problem", lambda *given: None)
     assert "isn't UTF-8" in run(capsys, "sync")[2] and "something's wrong with your hooks" in entries.gate_notice(home)
+
+
+def _blocks(tool, code, out, err):
+    """Whether this is the tool's own form of a block: a deny on stdout for Antigravity, and exit code 2 with a reason for the rest."""
+    return code == 0 and json.loads(out)["decision"] == "deny" and bool(json.loads(out)["reason"]) if tool == "antigravity" else code == 2 and bool(err)
+
+
+@not_on_windows
+@pytest.mark.parametrize("tool", FOUR)
+def test_a_system_without_sighup_runs_hooks_the_same(approved, tool):
+    # As on Windows, where naming it would be an error.
+    without = "del hooks.signal.SIGHUP"
+    assert hook(approved, INPUTS[tool]("ls"), tool, patch=without) == (0, {}, "")
+    code, answer, err = hook(approved, INPUTS[tool]("git push --force"), tool, patch=without)
+    assert _blocks(tool, code, json.dumps(answer), err) and "Don't force-push" in json.dumps(answer)
+
+
+@not_on_windows
+@pytest.mark.parametrize("tool", FOUR)
+@pytest.mark.parametrize("fails", ["hooks.signal.signal", "hooks.threading.Timer", "hooks.check_version", "hooks._read_input"])
+def test_a_failure_while_asink_sets_up_blocks(approved, tool, fails):
+    code, answer, err = hook(approved, INPUTS[tool]("ls"), tool, patch=f"def fail(*given): raise AttributeError('no such thing')\n{fails} = fail")
+    assert _blocks(tool, code, json.dumps(answer), err) and "AttributeError: no such thing" in json.dumps(answer)
+
+
+@pytest.mark.parametrize("tool", FOUR)
+@pytest.mark.parametrize("broken", [
+    "sys.modules['asink.hooks'] = None",  # it can't be loaded
+    "import signal; del signal.signal; import asink.hooks as hooks; hooks.Runner.answer = None",  # it can't give its answer
+    "import asink.hooks as hooks; hooks.Runner.__init__ = None",
+])
+def test_asink_blocks_even_if_its_own_code_cant_run(tool, broken):
+    # Through python -m asink, on every system.
+    start = f"import runpy, sys\n{broken}\nsys.argv = ['asink', 'hook', '--global', {tool!r}, 'before-tool']\nrunpy.run_module('asink', run_name='__main__')"
+    ran = subprocess.run([sys.executable, "-c", start], input=json.dumps(INPUTS[tool]("ls")).encode(), capture_output=True, timeout=60)
+    assert _blocks(tool, ran.returncode, ran.stdout, ran.stderr) and b"asink blocked this command" in ran.stdout + ran.stderr and b"Traceback" not in ran.stderr

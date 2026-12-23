@@ -456,7 +456,6 @@ class Runner:
         self.start = time.monotonic()
         self.once = threading.Lock()  # taken to answer, and never given back
         self.timer: threading.Timer | None = None
-        self.allow(0)
 
     def allow(self, seconds: int) -> None:
         """Give the run OWN_TIME, and these seconds for its hooks, from when it started."""
@@ -561,9 +560,11 @@ class Runner:
 def run_hooks(args: list[str]) -> NoReturn:
     """asink hook. Every error, a bug in asink included, blocks the command."""
     runner = Runner(next((arg for arg in args if arg in SHELL_TOOLS), None))
-    for number in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(number, runner.stopped)
-    try:
+    try:  # the setup too: an error outside this would end asink with exit code 1, which lets the command through in some tools
+        runner.allow(0)
+        for name in ("SIGTERM", "SIGHUP"):
+            if hasattr(signal, name):  # Windows has no SIGHUP
+                signal.signal(getattr(signal, name), runner.stopped)
         reason = runner.decide(args)
     except BaseException as error:  # KeyboardInterrupt and MemoryError too
         reason = f"asink blocked this command, since it couldn't check it: {_why(error)}"
