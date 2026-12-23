@@ -31,10 +31,10 @@ with open(home / "claude-ran", "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
 action, name = sys.argv[2], sys.argv[5]
 assert sys.argv[1] == "mcp" and sys.argv[3:5] == ["--scope", "user"] and "CLAUDE_CONFIG_DIR" not in os.environ
-if (home / "claude-fails").exists() and (home / "claude-fails").read_text() == action:
+if (home / "claude-fails").exists() and (home / "claude-fails").read_text(encoding="utf-8") == action:
     sys.exit("SECRET-IN-OUTPUT")
 file = home / ".claude.json"
-settings = json.loads(file.read_text()) if file.exists() else {}
+settings = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
 servers = settings.setdefault("mcpServers", {})
 if action == "remove" and name in servers:
     del servers[name]
@@ -107,7 +107,7 @@ def everything(home):
 
 def claude_ran(home):
     log = home / "claude-ran"
-    ran = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    ran = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
     log.unlink(missing_ok=True)
     return ran
 
@@ -334,17 +334,17 @@ def test_changing_a_server_updates_it_and_keeps_settings_you_added(home, capsys)
     define(home, FILES)
     sync(capsys)
     for rel in [".claude.json", *JSON_FILES]:
-        settings = json.loads((home / rel).read_text())
+        settings = json.loads((home / rel).read_text(encoding="utf-8"))
         settings["mcpServers"]["files"]["timeout"] = 5
         write(home / rel, json.dumps({"yours": [1, {"é": None}], **settings}))
     codex = home / ".codex/config.toml"
-    write(codex, codex.read_text() + "enabled = false\n\n[mcp_servers.files.tools.read]\napproval_mode = \"approve\"\n")
+    write(codex, codex.read_text(encoding="utf-8") + "enabled = false\n\n[mcp_servers.files.tools.read]\napproval_mode = \"approve\"\n")
     assert sync(capsys) == ""
     define(home, FILES.replace("/srv/docs", "/srv/new"))
     out = sync(capsys)
     assert out.count("updated MCP server files in ~/") == 5
     for rel in [".claude.json", *JSON_FILES]:
-        assert json.loads((home / rel).read_text())["yours"] == [1, {"é": None}]
+        assert json.loads((home / rel).read_text(encoding="utf-8"))["yours"] == [1, {"é": None}]
         entry = servers_in(home, rel)["files"]
         assert entry["timeout"] == 5 and entry["args"][-1] == "/srv/new"
     entry = servers_in(home, ".codex/config.toml")["files"]
@@ -379,14 +379,14 @@ def test_an_identical_server_of_yours_is_left_alone_and_stays_yours(home, capsys
     assert "The MCP servers in each tool's settings are up to date" in run(capsys, "check")[1]
     assert mcp.server_notice(home) is None
     define(home, tools=["codex"])
-    assert sync(capsys) == "" and (home / ".codex/config.toml").read_text() == text
+    assert sync(capsys) == "" and (home / ".codex/config.toml").read_text(encoding="utf-8") == text
 
 
 @pytest.mark.parametrize("rel", [".claude.json", *JSON_FILES, ".codex/config.toml"])
 def test_a_server_changed_by_hand_is_an_error(home, capsys, rel):
     define(home, PLAIN)
     sync(capsys)
-    write(home / rel, (home / rel).read_text().replace('"plain"', '"mine"').replace('"mine":', '"plain":'))
+    write(home / rel, (home / rel).read_text(encoding="utf-8").replace('"plain"', '"mine"').replace('"mine":', '"plain":'))
     before = everything(home)
     for servers, message in (
         ([PLAIN], f"the MCP server plain in ~/{rel} was changed by hand, so asink won't overwrite it."),
@@ -403,7 +403,7 @@ def test_the_same_change_made_by_hand_is_no_error(home, capsys):
     define(home, PLAIN, tools=["codex"])
     sync(capsys)
     codex = home / ".codex/config.toml"
-    write(codex, codex.read_text().replace('"plain"', '"other"'))
+    write(codex, codex.read_text(encoding="utf-8").replace('"plain"', '"other"'))
     define(home, PLAIN.replace("'plain'", "'other'"), tools=["codex"])
     assert sync(capsys) == ""
     define(home, tools=["codex"])
@@ -423,8 +423,8 @@ def test_a_server_gone_from_the_source_is_removed_and_yours_stay(home, capsys):
     assert all(list(servers_in(home, rel)) == ["mine", "open"] for rel in [".claude.json", *JSON_FILES, ".codex/config.toml"])
     define(home)
     sync(capsys)
-    assert all(json.loads((home / rel).read_text()) == yours for rel in [".claude.json", *JSON_FILES])
-    assert (home / ".codex/config.toml").read_text() == "# top\n[mcp_servers.mine]\ncommand = 'mine'\n"
+    assert all(json.loads((home / rel).read_text(encoding="utf-8")) == yours for rel in [".claude.json", *JSON_FILES])
+    assert (home / ".codex/config.toml").read_text(encoding="utf-8") == "# top\n[mcp_servers.mine]\ncommand = 'mine'\n"
     assert not (home / ".asink/mcp.json").exists()
 
 
@@ -435,7 +435,7 @@ def test_dropping_a_tool_removes_its_servers(home, capsys):
     assert sync(capsys).count("removed MCP server open from") == 4
     assert list(servers_in(home, ".codex/config.toml")) == ["open"]
     assert all(servers_in(home, rel) == {} for rel in [".claude.json", *JSON_FILES])
-    assert list(json.loads((home / ".asink/mcp.json").read_text())["servers"]) == [".codex/config.toml"]
+    assert list(json.loads((home / ".asink/mcp.json").read_text(encoding="utf-8"))["servers"]) == [".codex/config.toml"]
 
 
 def test_a_server_you_removed_by_hand_comes_back_until_its_gone_from_the_source(home, capsys):
@@ -514,7 +514,7 @@ def test_a_private_file_stays_private_and_a_link_stays_a_link(home, tmp_path, ca
     (home / ".codex/config.toml").symlink_to(real)
     define(home, PLAIN, tools=["codex"])
     sync(capsys)
-    assert (home / ".codex/config.toml").is_symlink() and real.stat().st_mode & 0o777 == 0o600 and "mcp_servers.plain" in real.read_text()
+    assert (home / ".codex/config.toml").is_symlink() and real.stat().st_mode & 0o777 == 0o600 and "mcp_servers.plain" in real.read_text(encoding="utf-8")
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows needs a right to make symlinks")
@@ -580,7 +580,7 @@ def test_asinks_codex_table_is_found_wherever_it_is_and_its_sub_tables_go_with_i
     }
     define(home, tools=["codex"])
     sync(capsys)
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     assert tomllib.loads(text) == {"other": {"a": 1}, "mcp_servers": {"search2": {"command": "yours"}}}
     assert all(comment in text for comment in ("# first", "# yours", "# about other"))
 
@@ -622,7 +622,7 @@ def test_a_changed_or_removed_remote_server_may_need_a_new_sign_in(home, capsys)
 
 
 def with_oauth(home, oauth):
-    settings = json.loads((home / ".claude.json").read_text())
+    settings = json.loads((home / ".claude.json").read_text(encoding="utf-8"))
     settings["mcpServers"]["open"]["oauth"] = oauth
     write(home / ".claude.json", json.dumps(settings))
 
