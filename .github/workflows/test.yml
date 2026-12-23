@@ -48,9 +48,9 @@ jobs:
       - if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: uv run pytest -v -k "check_is_what_keeps_a_link or program_in_the_current_folder"
       # Fails if a package in uv.lock, pytest's included, has a known vulnerability, even if a test above failed. Only
-      # on pull requests, so a new one can't stop a release. uv audit is experimental, which the flag accepts.
+      # on pull requests, so a new one can't stop a release. uv audit is experimental.
       - if: ${{ !cancelled() && github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest' && matrix.python == '3.12' }}
-        run: uv audit --locked --preview-features audit-command
+        run: uv audit --locked
 
   # The one check branch protection requires, so the matrix can change freely.
   tests-pass:
