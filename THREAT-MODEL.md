@@ -35,7 +35,7 @@ asink is a command-line program that one person runs on their own computer, with
 | B2: definitions to what an agent may do | Agent fields, a skill's fields and text |
 | B3: project text to messages | Names and paths, shown to you and to the AI |
 | B4: definitions to programs that run | MCP servers and hooks, in your home folder only |
-| B5: a tool's session to asink's own program | The current folder, `PATH` and environment variables |
+| B5: the session asink starts in to asink's own program, and to those it runs | The current folder, `PATH` and environment variables |
 | B6: a tool call to your hook | The command the AI wants to run, from any project |
 | B7: a project's settings to your own hooks | Settings that switch hooks off |
 | B8: `~/.asink/agents.toml` to each tool's own rules | Commands to allow, ask about or deny |
@@ -51,7 +51,7 @@ asink is a command-line program that one person runs on their own computer, with
 | `~/.asink/` | You, and any program running as you | Everything in your home folder that asink writes |
 | `asink sync --hook`, run by a tool | The tool's session | A sync, at session start and after an edit |
 | `asink hook --global` | The tool's session | Your own hook scripts |
-| `asink upgrade` | You | uv or pipx, which install from PyPI |
+| `asink upgrade` | You | uv or pipx, by its full path, which installs from PyPI |
 | Pull requests, tags | Contributors, the maintainer | The tests, a release |
 
 ## Threats
@@ -63,6 +63,7 @@ asink is a command-line program that one person runs on their own computer, with
 | Threat | Mitigation | Status |
 |---|---|---|
 | A project's symlink sends a write or a removal outside the project, or into `.git` | In a project, every path goes through `_inside`, which refuses it. Temporary files never follow a planted link. | Mitigated |
+| On Windows, a project's link leads to a network or device path, and just opening it makes the computer connect there, maybe signing in as you | From 0.17.0, asink reads where each link on the way leads, without following it, and refuses one that leads to such a path. Tests on Windows show that it doesn't open a file's link, and that it refuses a folder's link in every place they try. It doesn't check links in your home folder, which are yours. A link swapped in between the check and the read is followed. | Partly |
 | asink deletes or overwrites your own file | It touches only files with its header and a matching fingerprint. A copy edited by hand is an error. A shared settings file keeps everything that isn't asink's. | Mitigated |
 | A forged "unfinished" mark in a skill's copy makes asink delete a file of yours | The mark lists sums of path and contents, so it can only name a file whose exact contents the attacker already knows | Partly |
 | A folder is swapped for a link while asink reads a skill | Each file is opened once, without following a link in its place. A folder swapped and put back in that moment isn't seen. | Partly |
@@ -110,6 +111,14 @@ Your own hooks are in your home folder only. They run before a shell command, an
 | A command reaches the shell without the hook seeing it | None. Codex runs no hook for text sent to a shell that's already open, and by their docs, asink's hook doesn't see that in Antigravity either, nor the commands Claude Code runs as it loads a skill, or those of its Monitor tool before 2.1.314. | Open |
 | A hostile command attacks the hook that checks it | asink passes it only as JSON on stdin. Your script must still treat it as text, never as code. | Partly |
 
+### Programs asink runs (B5)
+
+`asink upgrade` runs uv or pipx. For MCP servers and hooks in your home folder, asink also runs `claude` and `codex`.
+
+| Threat | Mitigation | Status |
+|---|---|---|
+| A project holds a program with the name of one of these, and asink runs it instead | From 0.17.0, asink looks only in the full paths on your `PATH`, never in the current folder, and on Windows takes only a `.exe`. Another folder of the project still counts if its full path is on your `PATH`. | Partly |
+
 ### Permissions (B8)
 
 `allow`, `ask` and `deny` for shell commands, in your home folder only.
@@ -155,6 +164,8 @@ Your own hooks are in your home folder only. They run before a shell command, an
 | An `allow` can cover a program that runs anything, such as `python` or `make` | No list is complete, and you wrote the rule. The README says so. | Maintainer, 2026-12-23 | Rules come from anywhere but your own file |
 | A skill's `@path` after a quote or closing bracket can pass | Claude Code doesn't seem to read one there, though its docs don't say. A repository can commit `.claude/skills/` itself anyway. | Maintainer, 2026-12-23 | Claude Code documents where an `@path` counts |
 | A skill's folder, swapped for a link and back while asink reads it, can bring in outside text | It needs a program already running as you | Maintainer, 2026-12-23 | Skills are read from anywhere but your own files |
+| A link swapped in between asink's check and its read is followed | It needs a program already running as you, or another account that can write to the project, at that moment | Maintainer, 2026-12-23 | Python can open a path without following any link on Windows |
+| A project's folder whose full path is on your `PATH` can hold a program that asink runs as uv, pipx, `claude` or `codex` | You, or a tool you use, put it there, and your own shell would run that program too | Not yet: proposed 2026-12-23 | asink runs one of these from a hook |
 | A forged mark can delete a file in a skill's copy | Only one whose exact contents the attacker knows | Maintainer, 2026-12-23 | The mark's format changes |
 | A secret asink doesn't recognise in `url` or `args` is written, printed and passed to `claude` | No list of patterns is complete. The README says what it misses. | Maintainer, 2026-12-23 | A new kind of key is common |
 
@@ -163,6 +174,8 @@ Your own hooks are in your home folder only. They run before a shell command, an
 | Class | Control | What keeps it |
 |---|---|---|
 | Writing outside the project | `_inside` in `paths.py` | Tests with planted links |
+| Opening a link that leads to another computer | `_check_way` in `paths.py`, called before a project's file is opened | Tests that plant a link in each place asink opens. On Windows, they check that a file's link isn't opened, and only that a folder's link is refused. |
+| Running a project's program by name | `_find_program` in `paths.py` | Tests with a program of the same name in the current folder |
 | Losing your files | Headers, fingerprints, and the records of MCP servers and permissions | Tests that edit, add and interrupt |
 | Injected fields and text | A closed list of fields, one escaping function per format, `_named` and `escaped` | Tests with hostile values |
 | Limits a tool can't enforce | The `LIMITS` table in `cli.py` | A test for each row. Checked in the real tools on each release. |
