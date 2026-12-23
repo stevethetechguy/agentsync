@@ -170,6 +170,19 @@ def _reason(error: Exception) -> str:
     return "nested too deeply to read" if isinstance(error, RecursionError) else str(error)
 
 
+def _find_program(name: str, windows: bool = os.name == "nt") -> str | None:
+    """The full path of a program such as uv, from the full paths on PATH only, and never the current folder, where a
+    project could hold one of the same name. On Windows, only a .exe. None if there's none."""
+    program = f"{name}.exe" if windows else name
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        folder = Path(entry.strip('"') if windows else entry)
+        if folder.is_absolute() and folder.is_dir() and not folder.samefile(Path.cwd()):  # before anything in it is opened
+            path = folder / program
+            if path.is_file() and os.access(path, os.X_OK):
+                return str(path)
+    return None
+
+
 def _read(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None

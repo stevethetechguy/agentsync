@@ -9,7 +9,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -21,7 +20,7 @@ from . import __version__
 from .entries import _check_hook_commands, _check_python, _hook_files, _hook_notice, _hook_problems, _sync_hooks
 from .paths import (
     CODEX_FOLDER, FLAT_HOOK_FILE, HOOK_FILES, MARKDOWN_FOLDERS, TOOLS, _apply, _at, _check_way, _command, _copy_folders,
-    _from_home, _inside, _message, _named, _read, _real, _windows_order, find_root, is_home, shown,
+    _find_program, _from_home, _inside, _message, _named, _read, _real, _windows_order, find_root, is_home, shown,
 )
 from .source import CONFIG, LOCAL, LOCAL_SOURCE, SOURCE, Agent, check_tools, load_agents, load_config, read_agents
 
@@ -658,7 +657,8 @@ def upgrade(version: str | None = None) -> None:
     else:
         raise ValueError(f"asink upgrades itself only when uv or pipx installed it. Run: pip install asink-cli=={target}")
     print(f"asink {__version__} -> {target}: {' '.join(command)}", flush=True)
-    if not shutil.which(command[0]) or subprocess.run(command).returncode:
+    program = _find_program(command[0])  # by its full path, since Windows looks for a name in the current folder first
+    if program is None or subprocess.run([program, *command[1:]]).returncode:
         raise ValueError(f"the upgrade didn't finish. Run it yourself: {' '.join(command)}")
 
 

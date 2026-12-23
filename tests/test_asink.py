@@ -3662,7 +3662,7 @@ def pypi(tmp_path, monkeypatch):
     monkeypatch.setattr(cli.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(json.dumps(releases).encode()))
     ran = []
     monkeypatch.setattr(cli.subprocess, "run", lambda command: ran.append(command) or subprocess.CompletedProcess(command, 0))
-    monkeypatch.setattr(cli.shutil, "which", lambda name: name)
+    monkeypatch.setattr(cli, "_find_program", lambda name: name)
     monkeypatch.setattr(cli, "__version__", "0.12.0")
     monkeypatch.setattr(cli.sys, "prefix", str(tmp_path))
     (tmp_path / "uv-receipt.toml").write_text("")
@@ -3714,6 +3714,52 @@ def test_upgrade_never_goes_back_from_a_post_release(pypi, monkeypatch, capsys):
     monkeypatch.setattr(cli, "__version__", "0.13.0.post1")  # 0.13.0 with a fix, after it
     assert cli.main(["upgrade"]) == 0
     assert pypi == [] and capsys.readouterr().out == "asink 0.13.0.post1 is already installed.\n"
+
+
+def program_in(folder, name, windows=os.name == "nt"):
+    path = folder / (f"{name}.exe" if windows else name)
+    write(path, "")
+    path.chmod(0o755)
+    return str(path)
+
+
+@pytest.mark.parametrize("name, installed_by", [("uv", "uv-receipt.toml"), ("pipx", "pipx_metadata.json")])
+def test_upgrade_never_runs_a_program_in_the_current_folder(pypi, tmp_path, monkeypatch, capsys, name, installed_by):
+    monkeypatch.setattr(cli, "_find_program", paths._find_program)
+    (tmp_path / "uv-receipt.toml").unlink()
+    (tmp_path / installed_by).write_text("")
+    project = tmp_path / "project"
+    program_in(project, name)
+    program_in(project / "bin", name)
+    monkeypatch.chdir(project)
+    here = ["", ".", "bin", str(project)]
+    monkeypatch.setenv("PATH", os.pathsep.join(here))
+    assert cli.main(["upgrade"]) == 1
+    assert pypi == [] and f"the upgrade didn't finish. Run it yourself: {name} " in capsys.readouterr().err
+    yours = program_in(tmp_path / "tools", name)
+    monkeypatch.setenv("PATH", os.pathsep.join([*here, str(tmp_path / "tools")]))
+    assert cli.main(["upgrade"]) == 0
+    assert [command[0] for command in pypi] == [yours]
+    assert f": {name} " in capsys.readouterr().out  # named as you'd run it
+
+
+def test_on_windows_only_an_exe_is_found(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    write(tmp_path / "scripts/uv.cmd", "")
+    write(tmp_path / "scripts/uv", "")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tmp_path / "gone"), f'"{tmp_path / "scripts"}"', str(tmp_path / "tools")]))
+    assert paths._find_program("uv", windows=True) is None
+    yours = program_in(tmp_path / "tools", "uv", windows=True)
+    assert paths._find_program("uv", windows=True) == yours
+
+
+def test_a_program_in_the_current_folder_isnt_even_opened(tmp_path, monkeypatch, away):
+    plain_link(tmp_path / "project" / ("uv.exe" if os.name == "nt" else "uv"), away)
+    monkeypatch.chdir(tmp_path / "project")
+    monkeypatch.setenv("PATH", str(tmp_path / "project"))
+    with opens_of(away) as opened:
+        assert paths._find_program("uv") is None
+    assert opened == []
 
 
 def test_upgrade_uses_pipx_when_pipx_installed_asink(pypi, tmp_path):
