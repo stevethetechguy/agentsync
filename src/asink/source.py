@@ -96,8 +96,10 @@ def load_toml(text: str, parse_float: Callable[[str], object] = float) -> dict:
             raise ValueError(f"a key or [header] has more than {MOST_PARTS} parts with dots between them (at line {number})")
     try:
         return tomllib.loads(text, parse_float=parse_float)
-    except (ValueError, RecursionError) as error:  # a plain ValueError for a number too long to read
+    except (tomllib.TOMLDecodeError, RecursionError) as error:
         raise ValueError(toml_reason(error)) from None
+    except ValueError:  # Python's own, for a whole number of over 4,300 digits
+        raise ValueError("a number is too long") from None
 
 
 # Reading .asink/agents.toml.
