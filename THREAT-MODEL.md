@@ -99,7 +99,7 @@ The sync hooks are built. The rows about your own hooks are **Planned**: step 1 
 | The same, for a hook in a project, on Windows | `sync`, `check` and `init` report one. `NoDefaultCurrentDirectoryInExePath` stops it, if you set it. | Partly |
 | A project's environment variables make asink's Python run other code | `-I` stops most. The rest work only once the tool treats the project as trusted. | Partly |
 | A cloned repository adds or changes one of your hooks | Hooks come only from `~/.asink/`, and the command names no project | Mitigated |
-| **A project's settings switch your hooks off** | In Antigravity, asink's hook gets a group of its own, with a random name (decided, and waiting for one test in the real tool). Nothing stops it in Claude Code, or in a Codex project you trust. | Partly |
+| **A project's settings switch your hooks off** | In Antigravity, asink's hook gets a group of its own, with a random name (tested on 1.6.3). A project that learns the name can still switch it off. Nothing stops it in Claude Code, or in a Codex project you trust. | Partly |
 | A changed, added or missing hook runs, or opens the gate, under an old approval | asink compares every hook and script with what you approved, and blocks on any difference | Mitigated |
 | A session's environment points asink at another record of approvals | Your home folder comes from the system's account database. If `HOME` disagrees, asink blocks. | Mitigated |
 | The AI approves its own hook | `asink approve` needs a terminal, and refuses where an AI tool's variables are set. An AI that acts as you can get past both. | Partly |
