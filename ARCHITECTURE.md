@@ -3,10 +3,10 @@
 How asink is put together, and why. This document governs the structure: change it when the structure changes, and record any gap between it and the code under [Drift](#drift).
 
 It describes:
-- asink 0.16.0, as built on `main` at `cc92b00` (`src/asink/cli.py`), apart from what [Drift](#drift) lists. Most of it is 0.15.0, released on 2026-12-22 from `df419a8`. Two later versions, both released the same day on PyPI and GitHub, are marked where they add something:
+- asink 0.16.0, as built on `main` at `cc92b00`, apart from what [Drift](#drift) lists. Its code was split into four modules in `src/asink/` afterwards, at `c454c64` ([#42](https://github.com/stevethetechguy/asink-cli/pull/42)), and this document describes them. Most of it is 0.15.0, released on 2026-12-22 from `df419a8`. Two later versions, both released the same day on PyPI and GitHub, are marked where they add something:
   - **0.15.1:** the Windows fix for asink's own global sync entries ([#33](https://github.com/stevethetechguy/asink-cli/pull/33), [#36](https://github.com/stevethetechguy/asink-cli/pull/36), [#37](https://github.com/stevethetechguy/asink-cli/pull/37) and [#39](https://github.com/stevethetechguy/asink-cli/pull/39)). It's tagged `v0.15.1` at `cf87f89`. [#38](https://github.com/stevethetechguy/asink-cli/pull/38), in the same tag, runs one macOS test job on a pull request, and all three on `main` and for a release.
   - **0.16.0:** the per-agent fields `can`, `mcp` and `model`, the limits check and the link check ([#35](https://github.com/stevethetechguy/asink-cli/pull/35)).
-- Hooks you write once for every tool, **approved on 2026-12-21 but not built yet**. On 2026-12-23 the owner asked to go ahead with them. The split of `cli.py` that prepares for them is in review, in a pull request of its own that only moves code ([#42](https://github.com/stevethetechguy/asink-cli/pull/42), [Splitting cli.py](#splitting-clipy)). Their parts are marked **Hooks**. This is the design's second revision, after a security review. The owner decided all seven of its decisions (hooks D1 to D7), each as recommended, and they're in the [Decision record](#decision-record). On 2026-12-22 the owner amended D2 and D3, and settled the form of global entries. Seven tests in the real tools (T9 to T15) are still open: see [Open questions](#open-questions).
+- Hooks you write once for every tool, **approved on 2026-12-21 but not built yet**. On 2026-12-23 the owner asked to go ahead with them. The [split of `cli.py`](#splitting-clipy) that prepares for them was merged that day. Their parts are marked **Hooks**. This is the design's second revision, after a security review. The owner decided all seven of its decisions (hooks D1 to D7), each as recommended, and they're in the [Decision record](#decision-record). On 2026-12-22 the owner amended D2 and D3, and settled the form of global entries. Seven tests in the real tools (T9 to T15) are still open: see [Open questions](#open-questions).
 - Permission rules for each tool's main AI, **approved on 2026-12-23 but not built yet**. The owner decided P1 to P9, each as recommended. It's all in one section, [Permissions](#permissions). Seven checks in the real tools (PT1 to PT7) are still open.
 - MCP servers you define once for every tool, **approved on 2026-12-23 but not built yet**. The owner decided M1 to M8, each as recommended. It's all in one section, [MCP servers](#mcp-servers). Seven checks in the real tools (MT1 to MT7) are still open.
 - What else the tools share, **proposed on 2026-12-23, not approved and not built**: skills, slash commands, ignore files, project instructions, and the rules every synced thing must keep. It's all in one section, [Skills and the rest](#skills-and-the-rest), with the decisions it needs (S1 to S6).
@@ -18,7 +18,7 @@ The diagrams are in [`diagrams/`](diagrams), in PlantUML. Render them with `plan
 | Diagram | Shows |
 |---|---|
 | `01-context.puml` | asink, the people and tools around it, and the hostile repository it must withstand |
-| `02-components.puml` | The parts of `cli.py`, and what calls what |
+| `02-components.puml` | The parts of asink, by module, and what calls what |
 | `03-data-model.puml` | asink's files, the agent and hook models, copies and hook entries |
 | `04-sync-sequence.puml` | A sync from a tool's hook, with every error branch |
 | `04-hook-sequence.puml` | **Hooks:** a hook that can block a tool call, with every error branch |
@@ -28,7 +28,7 @@ The diagrams are in [`diagrams/`](diagrams), in PlantUML. Render them with `plan
 
 asink keeps AI coding agents in one file, `.asink/agents.toml`. It writes a copy of each agent into the folder and format that each coding tool reads: Claude Code, Codex, Gemini CLI, Grok Build (its Terminal UI and its Agents Window) and Antigravity. A hook in each tool runs `asink sync` when a session starts and after the AI edits a file, so the copies follow the source. You commit the copies, so a fresh clone works with no asink installed.
 
-asink is one Python module, run once per command, with no background process. Everything it does follows one shape:
+asink is a small Python program, run once per command, with no background process. Everything it does follows one shape:
 1. Read asink's files.
 2. Work out every change, and check all of them.
 3. Make the changes, or make none and say why.
@@ -60,11 +60,11 @@ It also adds one rule: if a tool can't enforce a limit an agent sets, the sync s
 | Scale | ASSUMED: up to about 50 agents per file, and one project per run. A sync runs at every session start and after every AI edit, in every project with asink's hooks. **Hooks:** ASSUMED up to about 20 hooks per file. A hook before a tool runs on every tool call it matches. |
 | Latency | ASSUMED: a hook sync stays well under 100 ms. questionary is imported only for `init`'s checkboxes. **Hooks:** ASSUMED asink adds at most 100 ms before your script starts. `asink --version` takes 68 ms (median of 15 runs, 0.15.0, Python 3.14, on the owner's Mac), and its imports without `urllib.request` take 48 ms against 23 ms for Python alone. So the budget holds if `asink hook` imports no `urllib` or questionary and reads only `agents.toml` and `.asink/hooks/`. |
 | Durability | The source is `agents.toml`, in git. The copies are derived from it and committed. A failed sync writes nothing. Each file is written whole (a temp file, then a replace). Nothing of yours is ever lost: asink changes only its own copies, its hook entries, its `.gitignore` lines and `config.toml`. **Hooks:** and its `.gitattributes` line. **Hooks:** `asink hook` writes no file in the project or your home folder. |
-| Constraints | Python 3.12.11+, not 3.13.0 to 3.13.3 (see [Drift](#drift)). Standard library plus questionary (CONTRIBUTING.md). One module. macOS, Linux and Windows. No network access except `asink upgrade`. Small: 668 non-blank, non-comment lines in 0.15.0 (`df419a8`), 995 in 0.15.1 (`cf87f89`), and 1,268 with 0.16.0 (`cc92b00`). Hooks phase 1 was estimated to add about 270 more: see [Open questions](#open-questions) on the module's size. The README makes no line-count claim. |
+| Constraints | Python 3.12.11+, not 3.13.0 to 3.13.3 (see [Drift](#drift)). Standard library plus questionary (CONTRIBUTING.md). Four modules, with imports in one direction only. macOS, Linux and Windows. No network access except `asink upgrade`. Small: 668 non-blank, non-comment lines in 0.15.0 (`df419a8`), 995 in 0.15.1 (`cf87f89`), and 1,268 with 0.16.0 (`cc92b00`). Hooks phase 1 was estimated to add about 270 more: see [Open questions](#open-questions) on the module's size. The README makes no line-count claim. |
 
 ## Style
 
-**Chosen: a single-module command-line program, started by the tools' own hooks.** A pure planning step, `plan()`, works out every change and checks all of them before `_apply()` makes any.
+**Chosen: a small command-line program of four modules, started by the tools' own hooks.** A pure planning step, `plan()`, works out every change and checks all of them before `_apply()` makes any.
 
 **Runner-up: a background watcher.** It would be `asink watch`, always on, as a login item or a service. It lost for three reasons:
 - It needs installing and supervising on three operating systems.
@@ -81,19 +81,29 @@ Also considered: a plugin or extension per tool. That's five codebases in five p
 
 ## Components
 
-All in `src/asink/cli.py`. In `02-components.puml`, the 0.15.1 parts are green, the 0.16.0 parts grey, and the hooks parts, which aren't built, blue.
+The code is in `src/asink/`. Each module imports only from those above it in this table:
+
+| Module | Components |
+|---|---|
+| `paths.py` | Root finder, Path guard, Writer, Message guards |
+| `source.py` | Source reader |
+| `entries.py` | Global entry command, and the Hook installer's settings code |
+| `cli.py` | The rest: Command line, Planner, Renderers, Ownership check, Hook installer, Hook reply, Reporter, Watcher, Upgrader, Stand-in check, Grant table, Limits table and check, Link check |
+| `hooks.py` (Hooks, not built) | Hook table, Hook fingerprint, Program resolver, Hook runner, and the Hook reply, which moves. Hook entries go in `entries.py`. |
+
+In `02-components.puml`, the 0.15.1 parts are green, the 0.16.0 parts grey, and the hooks parts, which aren't built, blue.
 
 | Component | Responsibility (one sentence) | Interface | Depends on | Data it owns | Failure mode |
 |---|---|---|---|---|---|
 | Command line | Runs one command and turns any error into a message, or into JSON in hook mode. | `main(argv) -> exit code` | every component below | none | `asink: <message>` on stderr and exit 1. In hook mode, JSON on stdout and exit 0. **Hooks:** `asink hook` turns any error, `KeyboardInterrupt` and the Python version check included (it catches `BaseException`), and its own deadline, into the event's failure answer (see [Hooks](#hooks)). An argument it doesn't know gives exit 2 with the reason on stderr. |
-| Root finder | Decides which folder is the project, and where each tool reads there. | `find_root`, `is_home`, `_at`, `HOME_PATHS` | none | none | None. With no `.git` or `.asink/` above it, below your home folder, the folder you're in is taken as the project. |
-| Source reader | Reads asink's TOML files from inside the project, and rejects anything outside the schema. **Hooks:** it refuses an agents file over 1 MiB. | `read_agents`, `load_agents`, `load_config`, `parse_agents`, `check_tools`, `_read_source` | Path guard, `tomllib` | `FIELDS`, `NAME`, `TOOLS`. **Hooks:** `HOOK_FIELDS`, the event and action words. | A `ValueError` naming the file and section. Nothing is written. **Hooks:** a hook run reads only the `[hooks]` sections, so a mistake in an agent never blocks a tool call. |
+| Root finder | Decides which folder is the project, and where each tool reads there. | `find_root`, `is_home`, `_at`, `HOME_PATHS` | none | The tables of tools, their folders and their hook files: `TOOLS`, `HOOK_FILES` | None. With no `.git` or `.asink/` above it, below your home folder, the folder you're in is taken as the project. |
+| Source reader | Reads asink's TOML files from inside the project, and rejects anything outside the schema. **Hooks:** it refuses an agents file over 1 MiB. | `read_agents`, `load_agents`, `load_config`, `parse_agents`, `check_tools`, `_read_source` | Path guard, `tomllib` | `FIELDS`, `NAME`. **Hooks:** `HOOK_FIELDS`, the event and action words. | A `ValueError` naming the file and section. Nothing is written. **Hooks:** a hook run reads only the `[hooks]` sections, so a mistake in an agent never blocks a tool call. |
 | Renderers | Turn an agent into one format's copy text. | `render_markdown(fmt, agent)`, `render_codex(agent)`, `_string`, `_header`, `_fingerprinted` | 0.16.0: the grant table. | none | None at run time. Values are validated first, then written as JSON strings, which YAML and TOML both read back exactly. |
 | Planner | Works out every change (copies, removals, `.gitignore`, `init`'s files) and checks all of them before any is made. | `plan(root, tools, files) -> {path: text or None}` | Source reader, Renderers, Ownership check, Path guard. 0.15.1: the stand-in check. 0.16.0: the limits check and the link check. **Hooks:** Hook entries. | none | A `ValueError`: not asink's file, edited by hand, or a symlink out of the project. 0.16.0 adds: a tool can't enforce a limit, or a link leads a tool to a copy it shouldn't read. |
 | Ownership check | Tells asink's copies from your files, and a hand edit from asink's own text. | `generated(text)`, `edited_by_hand(text)`, `_header_in` | `hashlib` | `HEADER`, the fingerprint | A copy whose header was removed counts as yours, so asink refuses to overwrite it. That's safe, and the message says so. |
 | Path guard | Resolves where a path really is, and refuses one that a symlink takes out of the project or into `.git`. | `_inside(root, rel) -> Path`, `_real`. 0.15.1: `_link_target`. | `os.path.realpath`. 0.15.1: `os.readlink`, on Windows | none | A `ValueError` before any change. A loop, or a chain of symlinks the system can't follow, is refused rather than guessed at. **0.15.1:** a link to a file that doesn't exist yet is followed too. On Windows, `realpath` can get such a link wrong, so asink follows it one step at a time, each from where it really is, until no link is left, and checks and writes only that place. On macOS and Linux, `realpath` does it. |
 | Writer | Makes the planned changes: removals first, then each file written whole. | `_apply`, `_write`, `_remove` | Path guard | none | An `OSError` partway through (a full disk, a permission). Each file is whole, but not every file may be changed. The next sync converges. |
-| Hook installer | Saves `config.toml`, and adds or removes asink's hook entries in each tool's settings, keeping the rest. | `init(root, tools)`, `ask_tools`, `_without_asink` | Planner, Writer, questionary. 0.15.1: Global entry command. | `HOOK_FILES`, `HOOK_COMMAND` | Invalid JSON in a settings file is a `ValueError` before any file changes. **0.15.1:** `_hook_files` works out the entries, for `init` and `check --global` alike, and `_hook_rewrites` finds the global ones that are out of date, and the files it can't rewrite, which don't stop the others. **Hooks (D2):** the settings code moves into Hook entries, inside `plan()`, so `init` saves `config.toml` and the starter, then plans. `init` also adds the `.gitattributes` line for `.asink/hooks/`, beside its `.gitignore` lines. |
+| Hook installer | Saves `config.toml`, and adds or removes asink's hook entries in each tool's settings, keeping the rest. | `init(root, tools)`, `ask_tools`, `_without_asink` | Planner, Writer, questionary. 0.15.1: Global entry command. | `HOOK_COMMAND` | Invalid JSON in a settings file is a `ValueError` before any file changes. **0.15.1:** `_hook_files` works out the entries, for `init` and `check --global` alike, and `_hook_rewrites` finds the global ones that are out of date, and the files it can't rewrite, which don't stop the others. **Hooks (D2):** the settings code moves into Hook entries, inside `plan()`, so `init` saves `config.toml` and the starter, then plans. `init` also adds the `.gitattributes` line for `.asink/hooks/`, beside its `.gitignore` lines. |
 | Hook reply | Turns a sync error into the JSON each tool's hook protocol shows the AI and you. | `hook_reply(event, error) -> str` | none | each tool's reply shape | Never fails the hook: exit 0. **Hooks:** it also reports a hook that failed where nothing can be blocked, and hooks with no entry yet. |
 | Reporter | Lists each of asink's files and the state of the copies, for `asink check`. | `report(root) -> (lines, ok)`, `check(root)` | Source reader, Planner | none | `ok` is false, so the exit code is 1. **Hooks:** it also lists each hook and what it runs (as JSON), a `note` where a gate fails open, and the fingerprint. It walks the project, except `.git`, for a planted `asink.*`. |
 | Watcher | Syncs whenever the agents files' contents change, until Ctrl+C. | `watch(root)` | Planner, Writer | none | Prints the error, and retries on the next save. **Hooks:** it watches `.asink/hooks/` too, and never adds an entry. |
@@ -891,7 +901,7 @@ Added on 2026-12-23, from its docs. The first version writes no rules for it, an
 - **A hook is the weaker gate.** It fails open in Codex, Antigravity, and Gemini CLI on Windows if asink can't start. And it gets the command as one text, while the tools take it apart as a shell would. So asink uses a tool's own rule first, and a hook only where there's none.
 
 **Build order (P9, changed by M8):**
-1. The split of `cli.py`, in review in [#42](https://github.com/stevethetechguy/asink-cli/pull/42).
+1. The split of `cli.py`: done, in [#42](https://github.com/stevethetechguy/asink-cli/pull/42).
 2. [MCP servers](#mcp-servers) at home.
 3. Hooks phase 1, as the owner asked.
 4. Permissions, first version: command rules at home.
@@ -1067,7 +1077,7 @@ asink reads each file just before writing it, and replaces it whole. If a tool w
 
 ### Building it
 
-- **It doesn't need hooks.** Nothing runs while a tool works. It needs `entries.py` from the split ([#42](https://github.com/stevethetechguy/asink-cli/pull/42)), and a new `mcp.py`, about 250 lines (an estimate).
+- **It doesn't need hooks.** Nothing runs while a tool works. It needs `entries.py`, which is there since the split, and a new `mcp.py`, about 250 lines (an estimate).
 - **The record's code is shared** with permissions, whichever comes first.
 - **Two 0.16.0 messages change:** a definition in an agent's `mcp`, and `[mcp]` in a project, now point to `[mcp.<name>]` in `~/.asink/agents.toml`.
 - **An older asink** stops at the unknown section, so nothing is ignored in silence.
@@ -1256,7 +1266,7 @@ The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by o
 
 | Decision | Chosen | Alternatives | Rationale | Cost accepted |
 |---|---|---|---|---|
-| Program shape | One module, standard library plus questionary | A package of modules; more dependencies | Contributors read one file. Installs are fast. There's less to trust. | A long file, and the habit of keeping it short |
+| Program shape (changed 2026-12-23, with [#42](https://github.com/stevethetechguy/asink-cli/pull/42)) | A few modules that import in one direction, standard library plus questionary | One module, as it was until then; more dependencies | `cli.py` had passed the size set for revisiting it, and hooks and MCP servers would add more. Installs stay fast, and there's still little to trust. | Contributors read several files, and `git blame` needs `-C` across the move |
 | What triggers a sync | The tools' own hooks, plus `asink watch` | A background service | No service to install or supervise. Errors reach the AI, which can fix them. | Each tool's hook protocol to track. Some tools show hook output only to the AI. |
 | Where copies live | Committed to the repository | Generated on install or checkout | A fresh clone works in every tool with no asink installed | Copies show up in diffs and reviews |
 | Telling asink's files from yours | A header line with a fingerprint in each copy | A manifest of generated files | The copy carries its own proof, with no second file to lose or merge | A header in every copy. A copy whose header is removed counts as yours. |
@@ -1481,7 +1491,7 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 | T15 | Does the Agents Window run a project's `.cursor/hooks.json` before the workspace is trusted? Read in the app's code (3.35.11) on 2026-12-23, not tested: only a trusted workspace's file loads, and with workspace trust off, the default, every workspace counts as trusted. | Before phase 1 | The Agents Window's row in the gates table, and the README |
 | Codex `onFailure` | When a Codex release documents `onFailure: "block"` for project hooks, and T12 shows older versions ignore it | On each asink release | Codex gates fail closed even when asink can't start |
 | Packages | Packages bring **no hooks in their first release** (the hooks security review's recommendation). Later, only with: an opt-in by package and hook name in your own `agents.toml`; the lock file pinning each package's hooks and files by hash, inside the fingerprint; no automatic fetch or update; no `--global` hooks from a package; and the README saying a package hook runs as the project's own code. | With the packages design | Whether code from another repository can run through asink |
-| Module size | `cli.py` has 1,268 lines with 0.16.0, past the 990 this document set as the point to revisit one module. Hooks phase 1 would add about 270. A pull request splits it, along the modules [below](#splitting-clipy). | In review, in [#42](https://github.com/stevethetechguy/asink-cli/pull/42) | CONTRIBUTING.md's "All the code is in `src/asink/cli.py`", and the Program shape decision, once it's merged |
+| Module size | Answered on 2026-12-23: `cli.py` had 1,268 lines with 0.16.0, past the 990 set here, and was [split](#splitting-clipy). Next: does the planner need a module of its own? | When `cli.py` passes 990 lines again | The [Components](#components) table |
 | F1's conditions | Does any tool now apply a project's variables before trust, or pass them to global hooks where project hooks stay off? | On each asink release | If one does, F1 is [reopened](#pythons-environment) |
 | Windows | Running `run` lists on Windows: `.cmd` programs, and how each tool starts `asink hook` there. A quoting for an interpreter path with a space that every tool's shell reads the same way: 0.15.1 found none, so some tools' entries run asink by name there. | Before hooks ship, if a Windows machine is available | The README's hook section, and whether those entries can name asink's Python |
 
@@ -1512,24 +1522,21 @@ So F1 holds for a project's **folder**, not for its environment once a tool appl
 
 ### Splitting cli.py
 
-**In review,** in a separate pull request that only moves code ([#42](https://github.com/stevethetechguy/asink-cli/pull/42)). It follows the modules the architect recommended, below. On 2026-12-23 the owner asked to go ahead with hooks, and this prepares for them. Until it's merged, everything is still in `cli.py`, and the [Components](#components) table describes that.
+**Done on 2026-12-23,** in [#42](https://github.com/stevethetechguy/asink-cli/pull/42), merged at `c454c64`. It only moved code. The boundaries follow who calls whom, so no import goes in a circle: each module imports only from those above it.
 
-**Split once, before hooks phase 1.** Hooks then land in a module of their own. The boundaries follow who calls whom, so no import goes in a circle: each module imports only from those above it.
-
-| Module | Holds | About |
+| Module | Holds | Lines |
 |---|---|---|
-| `paths.py` | The root finder, path guard, message guards and writer, and the shared tables of tools, their folders and their hook files | 200 lines |
-| `source.py` | `Agent`, reading and checking `agents.toml` and `config.toml`. Later the `[hooks]` sections. | 160 |
-| `hooks.py` (new, Hooks) | The hook reply, which moves, and the new hook table, fingerprint, program resolver and hook runner | 200 |
-| `entries.py` | asink's entries in each tool's settings: finding, writing and updating them, and the global entry command with its shells and checks. Later the hook entries. | 320, and 70 more with Hooks |
-| `cli.py` | The commands, and the planner with its renderers, limits and link check | 560 |
+| `paths.py` | The root finder, path guard, message guards and writer (`_apply` and `_copy_folders` too), and the shared tables of tools, their folders and their hook files | 192 |
+| `source.py` | `Agent`, reading and checking `agents.toml` and `config.toml`. Later the `[hooks]` and `[mcp]` sections. | 178 |
+| `entries.py` | asink's entries in each tool's settings: finding, writing and updating them, and the global entry command with its shells and checks. Later the hook entries. | 343 |
+| `cli.py` | The commands, and the planner with its renderers, limits and link check. `hook_reply` stays here until `hooks.py` exists. | 590 |
+| `hooks.py` (Hooks, not built) | The hook reply, which moves, and the new hook table, fingerprint, program resolver and hook runner | about 200 |
 
-- **The first cut to make is `entries.py`.** It's the largest part with one job, it changed most in 0.15.1, and hooks change it again.
+Lines are non-blank and non-comment, at `c454c64`. The size of `hooks.py` is the old estimate, not redone.
+
 - **Runner-up: only `hooks.py`, with the rest left in `cli.py`.** It's the smallest change, but the runner needs the source reader and path guard, and `cli.py` needs the runner, so the two would import each other.
 - **Also considered: moving the planner out too.** Nothing in hooks needs it, so it can wait.
-- **Cost:** contributors read five files, not one. `git blame` needs `-C` across the move. Tests that patch names in `asink.cli` have to follow them. CONTRIBUTING.md changes. Each hook run imports a few more files, within the 100 ms budget but to be measured.
-
-The sizes are counted from `cc92b00`, and rounded. The order of imports was checked at `269fd32`, before #35's last changes. Those for hooks are the old estimate, not redone.
+- **Cost:** contributors read four files, not one. `git blame` needs `-C` across the move. Each hook run imports a few more files, within the 100 ms budget but to be measured.
 
 ## Drift
 

@@ -6,7 +6,7 @@ skinparam rectangleBorderColor #444444
 actor "You" as you
 actor "CI" as ci
 actor "A hostile cloned repository" as hostile
-rectangle "asink\none command-line program\n(src/asink/cli.py)" as asink
+rectangle "asink\none command-line program\n(src/asink/)" as asink
 rectangle "Coding tools\nClaude Code, Codex, Gemini CLI,\nGrok Build (Terminal UI, Agents Window),\nAntigravity" as tools
 actor "The AI in a tool" as ai
 database "Project (a git repository)\n.asink/agents.toml, agents.local.toml, config.toml,\nthe copies in each tool's agents folder,\nthe tools' hook settings, .gitignore" as project
