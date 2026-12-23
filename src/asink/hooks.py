@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import NoReturn
 
-from .paths import FLAT_HOOK_FILE, HOOK_FILES, TOOLS, _apply, _contents, _from_home, _inside, _is_link, _message, _named, _remove, _short, _start, check_version, escaped, shown
+from .paths import FLAT_HOOK_FILE, HOOK_FILES, TOOLS, _apply, _contents, _from_home, _inside, _is_link, _message, _named, _remove, _short, _start, check_version, escaped, project_here, shown
 from .source import NAME, SOURCE, WINDOWS_DEVICE, _read_source, _safe, check_tools, parse_sections
 
 WINDOWS = os.name == "nt"  # where hooks don't run yet: finding your home folder there without the environment isn't settled
@@ -340,7 +340,8 @@ def _runs(path: str) -> bool:
 
 
 def find_program(root: Path, name: str) -> str:
-    """A hook's program, by its full path. A name is looked up in the full paths on PATH only, and never in the current folder."""
+    """A hook's program, by its full path. A name is looked up in the full paths on PATH only, and never in the current folder. An error,
+    not the next one on PATH, if it finds one inside the project you're in or an active virtual environment. A path you wrote yourself may be there."""
     if "/" in name:
         found = [os.path.normpath(os.path.join(root, name))]
     else:
@@ -348,8 +349,26 @@ def find_program(root: Path, name: str) -> str:
         found = [os.path.join(folder, name) for folder in folders if os.path.isdir(folder) and not os.path.samefile(folder, os.curdir)]
     for path in found:
         if _runs(path):
+            if "/" not in name and (inside := _project_code(path)):
+                raise ValueError(
+                    f"run starts with {_named(name)}, and the first one on your PATH is {_named(_from_home(Path(path)))}, inside {inside}. It would run before "
+                    f"every shell command in every project, and a project's code can change it. Deactivate the environment, so it's off your PATH, then run "
+                    f"{APPROVE} again, or write the program's full path in run."
+                )
             return path
     raise ValueError(f"run starts with {_named(name)}, which isn't {'a program asink can run' if '/' in name else 'a program in the folders on your PATH'}")
+
+
+def _project_code(path: str) -> str | None:
+    """What a program on PATH is inside, if that's the project you're in, or the virtual environment that's active, wherever you are. None if
+    neither. Not any git repository, which Homebrew and pyenv are."""
+    active = os.environ.get("VIRTUAL_ENV", "")
+    # Its folder's links are followed too, and not only its own: a virtual environment's python3 is a link to a Python outside it.
+    places = (path, os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)))
+    for folder, what in ((project_here(), "this project"), (Path(active) if active else None, "the virtual environment that's active")):
+        if folder and folder.is_dir() and any(_within(place, folder) for place in places):
+            return what
+    return None
 
 
 def approve() -> int:
