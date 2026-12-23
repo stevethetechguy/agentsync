@@ -2,7 +2,7 @@
 
 What can go wrong when something hostile touches asink, what stops it, and what doesn't. [ARCHITECTURE.md](ARCHITECTURE.md) says how each part works.
 
-It covers agents, MCP servers and skills as they are on `main`, step 1 of hooks, and command rules (permissions) in your home folder. The last two aren't released. **Planned** marks what isn't on `main` yet. Update this file in the same pull request as any change to a boundary, a control or an accepted risk.
+It covers agents, MCP servers, skills, hooks and permissions, as they are on `main`. Update this file in the same pull request as any change to a boundary, a control or an accepted risk.
 
 ## Scope and assets
 
@@ -50,7 +50,7 @@ asink is a command-line program that one person runs on their own computer, with
 | The tools' folders and settings in a project | The project | What asink reads, updates or removes there |
 | `~/.asink/` | You, and any program running as you | Everything in your home folder that asink writes |
 | `asink sync --hook`, run by a tool | The tool's session | A sync, at session start and after an edit |
-| `asink hook --global` (**Planned**) | The tool's session | Your own hook scripts |
+| `asink hook --global` | The tool's session | Your own hook scripts |
 | `asink upgrade` | You | uv or pipx, which install from PyPI |
 | Pull requests, tags | Contributors, the maintainer | The tests, a release |
 
@@ -92,30 +92,32 @@ asink is a command-line program that one person runs on their own computer, with
 
 ### Hooks (B5, B6, B7)
 
-The sync hooks are built. The rows about your own hooks are **Planned**: step 1 is in your home folder only, before a shell command, and its one answer is to block. It covers Claude Code, Codex, Grok Build and Antigravity, on macOS and Linux.
+Your own hooks are in your home folder only. They run before a shell command, and their one answer is to block. They work in Claude Code, Codex, Grok Build and Antigravity, on macOS and Linux.
 
 | Threat | Mitigation | Status |
 |---|---|---|
 | A project puts a program named `asink` where a home hook finds it | Home hooks name asink's Python by its full path, with `-I`. On Windows, a path that needs quotes can't be written that way for some tools. | Partly |
 | The same, for a hook in a project, on Windows | `sync`, `check` and `init` report one. `NoDefaultCurrentDirectoryInExePath` stops it, if you set it. | Partly |
-| A project's environment variables make asink's Python, or your script's, run other code | For asink's own, `-I` stops most. Your script gets the environment as it is, so `PYTHONPATH` can replace what it imports, unless its `run` has `-I` too. Both work only once the tool treats the project as trusted. | Partly |
+| A project's environment variables make asink's Python, or your script's, run other code | For asink's own, `-I` stops most. Your script gets the environment as it is, so `PYTHONPATH` can replace what it imports, unless its `run` has `-I` too, as the README says to. A script started by its own path can also get another Python from the session's `PATH`. All of this works only once the tool treats the project as trusted. | Partly |
 | A cloned repository adds or changes one of your hooks | Hooks come only from `~/.asink/`, and the command names no project | Mitigated |
 | **A project's settings switch your hooks off** | In Antigravity, asink's hook gets a group of its own, with a random name (tested on 1.6.3). A project that learns the name can still switch it off. Nothing stops it in Claude Code, or in a Codex project you trust. | Partly |
-| A changed, added or missing hook runs, or opens the gate, under an old approval | asink compares every hook, and every file in `~/.asink/hooks/`, with what you approved, and blocks on any difference. It doesn't see changes to code kept elsewhere, or to a file swapped between the check and the run. | Partly |
+| A changed, added or missing hook runs, or opens the gate, under an old approval | asink compares every hook, and every file in `~/.asink/hooks/`, with what you approved, and blocks on any difference. It doesn't see changes to code kept elsewhere, though `approve` prints a note about `-m` and `--option=path`, or to a file swapped between the check and the run. | Partly |
 | A session's environment points asink at another record of approvals | Your home folder comes from the system's account database. If `HOME` disagrees, asink blocks. | Mitigated |
 | The AI approves its own hook | `asink approve` needs a terminal, and refuses where an AI tool's variables are set. An AI that acts as you can get past both. | Partly |
-| The hook fails, and the command runs anyway | asink blocks on any error, and before the tool's time limit. If asink can't start at all, Claude Code, Codex 0.173.0 or later, and Grok Build's Terminal UI block too. Antigravity doesn't. | Partly |
-| A command reaches the shell without the hook seeing it | None. Codex runs no hook for text sent to a shell that's already open, and by their docs, asink's hook doesn't see that in Antigravity either, nor the commands Claude Code runs as it loads a skill. | Open |
+| An AI takes asink's hooks out through asink | `sync` and `init` take an entry out only in a terminal, and not where an AI tool's variables are set. An AI can get past both, or edit the settings itself. | Partly |
+| The hook fails, and the command runs anyway | asink blocks on any error, before the tool's time limit, and if the tool stops it. If asink can't start at all, Claude Code from 2.1.295 (by its docs), Codex from 0.173.0 and Grok Build's Terminal UI block too. Antigravity doesn't. | Partly |
+| Codex skips the hook, without a word, until you review it there | `sync` and `check` say so until you tell `asink approve` that you have. An update of Codex can undo the review, and asink can't see that. | Partly |
+| A command reaches the shell without the hook seeing it | None. Codex runs no hook for text sent to a shell that's already open, and by their docs, asink's hook doesn't see that in Antigravity either, nor the commands Claude Code runs as it loads a skill, or those of its Monitor tool before 2.1.314. | Open |
 | A hostile command attacks the hook that checks it | asink passes it only as JSON on stdin. Your script must still treat it as text, never as code. | Partly |
 
 ### Permissions (B8)
 
-**Planned:** `allow`, `ask` and `deny` for shell commands, in your home folder only.
+`allow`, `ask` and `deny` for shell commands, in your home folder only.
 
 | Threat | Mitigation | Status |
 |---|---|---|
 | A cloned repository adds an `allow`, so its code runs without a question | `[permissions.<name>]` in a project is an error | Mitigated |
-| Something in a session changes your rules through asink | Only `sync --global` and `init --global` change them, and they print each change. Without a terminal, they never add an `allow`, or remove or weaken an `ask` or `deny` (provisional). An AI that gets a terminal, or edits the tools' files itself, gets past that. | Partly |
+| Something in a session changes your rules through asink | Only `sync --global` and `init --global` change them, and they print each change. Without a terminal, or where an AI tool's variables are set, they never add an `allow`, or remove or weaken an `ask` or `deny` (provisional). An AI can get past both, or edit the tools' files itself. | Partly |
 | A command breaks out of its rule and allows more | Commands hold only characters that mean nothing special in any tool's rules | Mitigated |
 | An `allow` covers more than it seems to | A shell, or a program that starts others, is refused unless what it runs comes right after it. No list is complete. | Partly |
 | An `allow` lets a command leave the sandbox | asink writes no `allow` for Codex or Antigravity | Mitigated |
@@ -142,10 +144,11 @@ The sync hooks are built. The rows about your own hooks are **Planned**: step 1 
 | A project's environment can take over asink's Python in a home hook | By then the tool trusts the project, which can run its own hooks anyway | Maintainer, 2026-12-23 | A tool applies a project's variables before you trust it, or while its hooks stay off |
 | A project's settings can switch your hooks off, without the tool saying so | The switch is the tool's, and asink's hook can't report that it didn't run | Maintainer, 2026-12-23 | A tool lets your own settings win, or hooks start in projects |
 | Codex before 0.173.0 lets a command through if asink can't start | It ignores the setting that blocks. asink warns, and still adds the hook, which works as long as asink starts. | Maintainer, 2026-12-23 | Few people use those versions |
+| Claude Code before 2.1.295 lets a command through if asink can't start | As for Codex: asink warns, and the hook works as long as asink starts | **Proposed** | Few people use those versions |
 | Antigravity lets a command through if asink can't start | It has no setting for it. The README and `check` say so. | Maintainer, 2026-12-23 | Antigravity adds one |
 | An AI with a shell can act as you: edit `~/.asink/`, or run `asink sync --global` | asink can't tell it from you. The tool's permissions can. | Maintainer, 2026-12-23 | A tool offers a way to tell them apart |
 | `asink approve` records a program's path, not its contents, nor what a script loads from elsewhere | It would block after every update of Python or Node | Maintainer, 2026-12-23 | Hooks start in projects |
-| A hook's own code can change unseen if `run` names it in a way asink doesn't recognise, such as `python3 -m name` or `--config=path` | asink can't know what every program does with its arguments. The README says to keep a hook's code in `~/.asink/hooks/`. | **Proposed** | Hooks start in projects |
+| A hook's own code can change unseen if `run` names it in a way asink doesn't recognise, such as `python3 -m name` or `--config=path` | asink can't know what every program does with its arguments. The README says to keep a hook's code in `~/.asink/hooks/`, and `approve` prints a note about these two forms. | **Proposed** | Hooks start in projects |
 | A script swapped between asink's check and its run would run unapproved | It needs a program already running as you, at that moment | **Proposed** | Hooks start in projects |
 | A project's environment can change what your hook's script imports, and so let a command through | As for asink's Python: by then the tool trusts the project. `-I` in `run` closes it for `PYTHONPATH`. | **Proposed** | As for asink's Python |
 | A Gemini CLI project you trust can switch off every rule in your home folder | The switch, `policyPaths`, is the tool's. The README says to look for it before you trust a project. | **Proposed** | Gemini CLI lets your own rules win |
@@ -162,13 +165,13 @@ The sync hooks are built. The rows about your own hooks are **Planned**: step 1 
 | Class | Control | What keeps it |
 |---|---|---|
 | Writing outside the project | `_inside` in `paths.py` | Tests with planted links |
-| Losing your files | Headers, fingerprints, and the records of MCP servers and permissions (**Planned**) | Tests that edit, add and interrupt |
+| Losing your files | Headers, fingerprints, and the records of MCP servers and permissions | Tests that edit, add and interrupt |
 | Injected fields and text | A closed list of fields, one escaping function per format, `_named` and `escaped` | Tests with hostile values |
 | Limits a tool can't enforce | The `LIMITS` table in `cli.py` | A test for each row. Checked in the real tools on each release. |
-| Power from a project | MCP servers, and hooks and permissions (both **Planned**), are refused outside your home folder | Tests |
-| Home settings changed behind your back | MCP servers, hook entries and permissions change only when you run asink, and permissions loosen only in a terminal (provisional) | Tests that a hook changes none of them, and of each way to loosen a rule |
-| Unapproved hooks (**Planned**) | The approval record, checked before any hook runs | A test for each kind of edit and deletion |
-| Hooks switched off by a project (**Planned**) | The random group name in Antigravity, and the README's wording | A real run in each tool on each release |
+| Power from a project | MCP servers, hooks and permissions are refused outside your home folder | Tests |
+| Home settings changed behind your back | MCP servers, hook entries and permissions change only when you run asink, and permissions loosen only in a terminal of your own (provisional) | Tests that a hook changes none of them, and of each way to loosen a rule |
+| Unapproved hooks | The approval record, checked before any hook runs | A test for each kind of edit and deletion |
+| Hooks switched off by a project | The random group name in Antigravity, and the README's wording | A real run in each tool on each release |
 | Copies out of date | `asink check` in CI, or as a pre-commit hook | Your own project's setup |
 
 Not automated: no linter or dependency scan runs in CI. GitHub scans the repository for secrets. Every row that depends on a tool's behaviour can go stale when that tool updates.
@@ -177,9 +180,9 @@ Not automated: no linter or dependency scan runs in CI. GitHub scans the reposit
 
 - **asink needs none.** For MCP servers, you write a variable's name, and each tool reads its value.
 - **`~/.asink/mcp.json`** holds each `url` and `args` as you wrote them, so only you can read it (mode 0600).
-- **`~/.asink/permissions.json`** (**Planned**) holds the rules asink added, also mode 0600. Commands that look like they hold a key are refused.
-- **The approval record** (**Planned**) is in `~/.local/state/asink/`, also private. It holds hashes and program paths, not scripts. It's outside `~/.asink/` so it doesn't travel with your dotfiles.
-- **Your hook scripts** (**Planned**) get the tool's environment, secrets included, as any hook does.
+- **`~/.asink/permissions.json`** holds the rules asink added, also mode 0600. Commands that look like they hold a key are refused.
+- **The approval record** is in `~/.local/state/asink/`, also private. It holds hashes, program paths and where asink's entry is in Codex's file, not scripts. It's outside `~/.asink/` so it doesn't travel with your dotfiles.
+- **Your hook scripts** get the tool's environment, secrets included, as any hook does.
 - **Releases** use PyPI's trusted publishing, so no token is stored or rotated.
 - **This repository** has GitHub's secret scanning and push protection on. They catch known kinds of keys only.
 - **If a secret gets out,** rotate it first. Deleting it from a file doesn't take it back, and it stays in git's history.
