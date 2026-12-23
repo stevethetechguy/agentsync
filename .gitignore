@@ -6,3 +6,12 @@ dist/
 build/
 .DS_Store
 .pytest_cache/
+.env
+.env.*
+.idea/
+.vscode/
+.claude/settings.local.json
+.coverage
+htmlcov/
+.ruff_cache/
+.mypy_cache/
