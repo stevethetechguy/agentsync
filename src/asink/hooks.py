@@ -358,8 +358,8 @@ def approve() -> int:
     home = account_home()
     if not by_hand():
         raise ValueError("asink approve asks you first, so run it yourself, in a terminal.")
-    if mark := next((name for name in AI_MARKS if os.environ.get(name)), None):
-        raise ValueError(f"{mark} is set here, as an AI tool sets it for the commands it runs. Run {APPROVE} yourself, in a terminal of your own.")
+    if mark := ai_mark():
+        raise ValueError(own_terminal(mark, APPROVE))
     path = _record_place(home)
     hooks, files, programs = load_hooks(home), read_scripts(home), {}
     notes = check_scripts(home, hooks, files)
@@ -416,6 +416,16 @@ def approve() -> int:
 def by_hand() -> bool:
     """Whether someone is at a terminal, to read what asink says and to answer."""
     return bool(sys.stdin and sys.stdout and sys.stdin.isatty() and sys.stdout.isatty())
+
+
+def ai_mark() -> str | None:
+    """A variable that an AI tool sets for the commands it runs, if one is set here."""
+    return next((name for name in AI_MARKS if os.environ.get(name)), None)
+
+
+def own_terminal(mark: str | None, command: str) -> str:
+    """What to do about a command that needs you at a terminal: because of the variable found, or with none, since there's no terminal."""
+    return f"{mark} is set here, as an AI tool sets it for the commands it runs. Run {command} yourself, in a terminal of your own." if mark else f"Run {command} in one."
 
 
 def _described(hook: Hook) -> str:

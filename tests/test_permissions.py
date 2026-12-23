@@ -9,7 +9,7 @@ import tomllib
 
 import pytest
 
-from asink import cli, permissions
+from asink import cli, hooks, permissions
 from asink.permissions import parse_permissions, settings_rules
 
 CLAUDE, ANTIGRAVITY = ".claude/settings.json", ".gemini/antigravity-cli/settings.json"
@@ -35,7 +35,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("PATH", "")
     monkeypatch.setattr(permissions, "by_hand", lambda: True)
-    for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+    for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", *hooks.AI_MARKS):  # the tests may be run by an AI tool
         monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(tmp_path)
     return home
@@ -404,6 +404,21 @@ def test_without_a_terminal_rules_only_get_stricter(home, capsys, no_terminal, b
         assert rules_only(home) == old and "your permission rules are out of date" in hook(capsys) and run(capsys, "check")[0] == 1
     else:
         assert (code, err) == (0, "") and run(capsys, "check")[0] == 0
+
+
+@pytest.mark.parametrize("mark", hooks.AI_MARKS)
+def test_where_an_ai_tool_runs_asink_rules_only_get_stricter_even_in_a_terminal(home, monkeypatch, capsys, mark):
+    define(home, section(ask=["x"]), tools=["claude-code"])
+    sync(capsys)
+    define(home, section(allow=["y"], deny=["z"]), tools=["claude-code"])
+    monkeypatch.setenv(mark, "1")
+    code, out, err = run(capsys, "sync")
+    assert (code, out) == (1, "added rule to ~/.claude/settings.json: deny z\n") and set(lists(home, CLAUDE)) == {"ask", "deny"}
+    assert f"so it didn't add allow y and left ask x as it was. {mark} is set here, as an AI tool sets it" in err
+    assert "Run asink sync --global yourself, in a terminal of your own." in err
+    monkeypatch.setenv(mark, "")
+    sync(capsys)
+    assert set(lists(home, CLAUDE)) == {"allow", "deny"}
 
 
 def test_without_a_terminal_the_stricter_changes_are_still_made(home, monkeypatch, capsys, no_terminal):

@@ -17,8 +17,8 @@ from pathlib import Path
 
 from . import __version__
 from .hooks import (
-    APPROVE, ENTRY_TIMEOUT, EVENT, GATE_NOTES, GATES, LIMITS, SCRIPTS, SHELL_TOOLS, Files, Hook, _described, _sum, account_home, approval_problem, by_hand, check_hooks,
-    check_scripts, find_program, load_hooks, read_scripts,
+    APPROVE, ENTRY_TIMEOUT, EVENT, GATE_NOTES, GATES, LIMITS, SCRIPTS, SHELL_TOOLS, Files, Hook, _described, _sum, account_home, ai_mark, approval_problem,
+    by_hand, check_hooks, check_scripts, find_program, load_hooks, own_terminal, read_scripts,
 )
 from .paths import (
     FLAT_HOOK_FILE, GROUPED_HOOK_FILE, HOOK_FILES, HOOK_GROUP, TOOLS, _apply, _at, _command, _from_home,
@@ -588,8 +588,8 @@ def sync_gates(root: Path) -> tuple[list[str], list[str]]:
     gates, problems = _gates(root, hooks, tools)
     lines, changes = [], {setting: gate for setting, gate in gates.items() if gate.change}
     if removed := [gate.rel for gate in changes.values() if gate.change == "removed"]:
-        if not by_hand():
-            problems.append(f"asink's hooks in {', '.join(map(_named, removed))} should go, but asink takes them out only in a terminal. Run {_command(root, 'sync')} in one.")
+        if (mark := ai_mark()) or not by_hand():
+            problems.append(f"asink's hooks in {', '.join(map(_named, removed))} should go, but asink takes them out only in a terminal. {own_terminal(mark, _command(root, 'sync'))}")
             changes = {setting: gate for setting, gate in changes.items() if gate.change != "removed"}
     if any(gate.change != "removed" for gate in changes.values()):
         try:

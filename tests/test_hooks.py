@@ -446,6 +446,21 @@ def test_approve_refuses_where_an_ai_tool_runs_it(home, capsys, terminal, monkey
     assert code == 1 and f"{mark} is set here" in err and terminal == [] and not (home / hooks.RECORD).exists()
 
 
+@not_on_windows
+@pytest.mark.parametrize("mark", hooks.AI_MARKS)
+def test_an_entry_isnt_taken_out_where_an_ai_tool_runs_sync(approved, capsys, monkeypatch, mark):
+    run(capsys, "sync")
+    before = gates(approved)
+    define(approved, "")
+    monkeypatch.setenv(mark, "1")
+    code, _, err = run(capsys, "sync")
+    assert code == 1 and before and gates(approved) == before
+    assert f"{mark} is set here" in err and "Run asink sync --global yourself, in a terminal of your own." in err
+    monkeypatch.delenv(mark)
+    run(capsys, "sync")
+    assert gates(approved) == {}
+
+
 def test_approve_is_only_for_your_home_folder(home, tmp_path, monkeypatch, capsys, terminal):
     write(tmp_path / "project/.asink/agents.toml", "")
     monkeypatch.chdir(tmp_path / "project")

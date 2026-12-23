@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .entries import _read_settings, _settings, _settings_text
-from .hooks import by_hand
+from .hooks import ai_mark, by_hand, own_terminal
 from .mcp import _has_secret, _secret_name
 from .paths import TOOLS, _apply, _command, _inside, _message, _named, _read, _short, escaped, shown, tighten
 from .source import NAME, NOT_SHOWN, SOURCE, WINDOWS_DEVICE, _read_source, _safe, check_tools, has_key, load_config, parse_sections, random_looking
@@ -459,11 +459,11 @@ def _write_record(root: Path, before: dict, record: dict) -> dict:
 
 def sync_permissions(root: Path) -> tuple[list[str], list[str]]:
     """What sync --global and init --global do last, run by hand, never from a hook: add and take out rules in each tool's own. Each
-    change, and what's wrong, ready to print. Without a terminal, it only makes rules stricter, since an AI can edit agents.toml and run
+    change, and what's wrong, ready to print. Without a terminal, or where an AI tool runs it, it only makes rules stricter, since an AI can edit agents.toml and run
     asink too. A problem found first stops it before it changes anything. One while it changes a tool's
     file doesn't stop the others."""
     try:
-        _, _, record, plans, problems = _plan(root, by_hand())
+        _, _, record, plans, problems = _plan(root, by_hand() and not ai_mark())
         if problems or not plans and not record:
             return [], problems
         # The old and the new first, so if asink stops halfway, the next sync knows both for its own.
@@ -477,7 +477,7 @@ def sync_permissions(root: Path) -> tuple[list[str], list[str]]:
         return [], [_ready(error, root)]
     lines, done = [], {**during}
     if held := dict.fromkeys(what for plan in plans.values() for what in plan.held):
-        problems.append(escaped(f"asink loosens your permission rules only in a terminal, so it {_listed(list(held))}. Run {_command(root, 'sync')} in one."))
+        problems.append(escaped(f"asink loosens your permission rules only in a terminal, so it {_listed(list(held))}. {own_terminal(ai_mark(), _command(root, 'sync'))}"))
     for tool, plan in plans.items():
         try:
             if plan.changed:
