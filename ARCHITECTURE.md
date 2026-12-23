@@ -1005,7 +1005,7 @@ Marks as in [Permissions](#what-each-tool-supports): **D** docs, **S** source, *
 | Claude Code | `~/.claude.json`, `mcpServers` (D, T) | `.mcp.json` (D) | `type = "http"`, `url` (D, T) | `${VAR}` in `command`, `args`, `env`, `url`, `headers` (D; T for `env`, `headers`) |
 | Codex | `~/.codex/config.toml`, `[mcp_servers.<name>]` (D, T) | `.codex/config.toml` (D) | `url` (D) | No `${VAR}` in its docs. Names only: `env_vars`, `bearer_token_env_var`, `env_http_headers` (D; T: all three reach the server) |
 | Gemini CLI | `~/.gemini/settings.json`, `mcpServers` (D, T) | `.gemini/settings.json` (D) | `type = "http"`, `url` (S, T). `httpUrl` is deprecated (S). | `${VAR}` in any text (S; T for `args`, `env`, `headers`) |
-| Grok Build, both forms | `~/.cursor/mcp.json`, `mcpServers` (D; T in the Terminal UI) | `.cursor/mcp.json` (D) | `url` (D, T) | `${env:VAR}` (D; T in the Terminal UI for `args`, `env`, `headers`). The Terminal UI takes `${VAR}` too (T). |
+| Grok Build, both forms | `~/.cursor/mcp.json`, `mcpServers` (D; T in the Terminal UI) | `.cursor/mcp.json` (D) | `url` (D, T) | `${env:VAR}` (D; T in a Terminal UI session for `env` and `headers`; for `args`, only under `grok mcp doctor`). The Terminal UI takes `${VAR}` too (T). |
 | Antigravity | `~/.gemini/config/mcp_config.json`, `mcpServers` (D, T) | `.agents/mcp_config.json` (D) | `serverUrl` (D, T) | **Nothing works** in `env` or `headers`: the text arrives as written (T) |
 
 All five take `command` and `args`, and all five support OAuth for remote servers (D).
@@ -1019,7 +1019,7 @@ All five take `command` and `args`, and all five support OAuth for remote server
 | Grok Build, Agents Window | ? | You approve each connection. Its workspace trust is off by default. | asks (D) |
 | Antigravity | ? | You trust the workspace | asks (D) |
 
-**Grok Build reads Claude Code's file too.** The Terminal UI loads `~/.claude.json` by default, and expands `${VAR}` there (T). So a server sent only to Claude Code reaches the Terminal UI as well, and `check --global` prints a `note`. With both files, the Terminal UI uses Claude Code's entry (D), which is the same server.
+**Grok Build reads Claude Code's file too.** The Terminal UI loads `~/.claude.json` by default (D), and expands `${VAR}` there (seen only under `grok mcp doctor`). So a server sent only to Claude Code reaches the Terminal UI as well, and `check --global` prints a `note`. With both files, the Terminal UI uses Claude Code's entry (D), which is the same server.
 
 ### Secrets
 
@@ -1116,7 +1116,7 @@ Decided by the owner on 2026-12-23, each as recommended.
 | MT2 | The Agents Window: `${env:VAR}` in `~/.cursor/mcp.json`, and one server, not two, when Claude Code's file has it as well. |
 | MT3 | **Answered** (Claude Code 2.1.357): `${VAR}` expands in `env` and `headers`. `remove` deletes the OAuth sign-in, and `add-json` doesn't restore it (tested with a made-up token). Both are safe with a session open. |
 | MT4 | **Answered in the CLI** (Codex 0.180.0): `env_vars`, `bearer_token_env_var` and `env_http_headers` all reach the server, and nothing else is passed on. **Still open:** does the desktop app keep asink's table when it saves settings? |
-| Grok Build | Tested in the Terminal UI 2.0.25: `${env:VAR}` and `${VAR}` expand in `env` and `headers`. **Still open:** what else a local server gets. In one test nothing else was passed on, but under `grok mcp doctor` the server did get other variables. |
+| Grok Build | **Answered** (Terminal UI 2.0.25, run headless): `${env:VAR}` and `${VAR}` expand in `env` and `headers`, and a local server gets only the variables named in `env`. `grok mcp doctor` and `list-tools` pass on all of your shell's variables, so they can't prove that one arrives in a session. **Not tested in a session:** variables in `args`, entries read from `~/.claude.json`, and the interactive screen. |
 | MT5 | On macOS, which variables the Agents Window and the Antigravity App see when started from the Dock. |
 | MT6 | OAuth sign-in with only `url`, in all five. |
 | MT7 | Windows: `npx` as a `command` in every tool. Nothing here was run on it. |
