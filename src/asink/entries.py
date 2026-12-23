@@ -18,7 +18,7 @@ from pathlib import Path
 from . import __version__
 from .hooks import (
     ENTRY_TIMEOUT, EVENT, GATE_NOTES, GATES, LIMITS, SCRIPTS, SHELL_TOOLS, Files, Hook, _described, account_home, approval_problem, by_hand, check_hooks,
-    check_scripts, load_hooks, read_scripts,
+    check_scripts, find_program, load_hooks, read_scripts,
 )
 from .paths import (
     FLAT_HOOK_FILE, GROUPED_HOOK_FILE, HOOK_FILES, HOOK_GROUP, TOOLS, _apply, _at, _command, _from_home,
@@ -528,6 +528,18 @@ MOVED = (
 )
 
 
+def _old_codex(root: Path) -> str | None:
+    """A warning if the Codex on your PATH is older than 0.173.0, or None, also if asink can't tell. By hand only: it runs codex."""
+    try:
+        ran = subprocess.run([find_program(root, "codex"), "--version"], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    found = re.search(rb"\b(\d+)\.(\d+)\.\d+", ran.stdout)
+    if not found or (int(found[1]), int(found[2])) >= (0, 173):
+        return None
+    return f"your Codex is {found[0].decode()}. Before 0.173.0, it may let a command through if asink can't run. Update Codex, then open /hooks there."
+
+
 def sync_gates(root: Path) -> tuple[list[str], list[str]]:
     """What sync --global and init --global do for your hooks, run by hand, never from a hook: add, update and remove the gates. What
     changed, and what's wrong. It never approves a hook, and takes a gate out only with you there, in a terminal."""
@@ -561,6 +573,8 @@ def sync_gates(root: Path) -> tuple[list[str], list[str]]:
     if "removed" in done:
         lines.append("note: a session that's open may keep asink's hook until you restart it, and would then block every shell command.")
     codex = gates.get(".codex/hooks.json")
+    if codex and codex.place and (old := _old_codex(root)):
+        lines.append(f"note: {old}")
     if codex and codex.place and (codex.change == "" or ".codex/hooks.json" in changes):
         last = _last_place(root)
         if last is not None and last != codex.place:
@@ -594,6 +608,8 @@ def report_gates(root: Path) -> tuple[list[str], bool]:
     codex = gates.get(".codex/hooks.json")
     if codex and codex.place and not codex.change and (last := _last_place(root)) is not None and last != codex.place:
         notes.append(MOVED.format(rel=codex.rel))
+    if codex and codex.place and (old := _old_codex(root)):
+        notes.append(old)
     lines += [f"note   {shown(note, root)}" for note in notes] + [f"error  {shown(problem, root)}" for problem in problems]
     if hooks and not problems:
         one, count = len(hooks) == 1, len(files)

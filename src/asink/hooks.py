@@ -54,7 +54,7 @@ SHELL_TOOLS = {
 }
 # What asink check says about each tool a hook goes to.
 GATE_NOTES = {
-    "codex": "Codex before 0.173.0 may let a command through if asink can't run. The last version tested is 0.180.0. In any version, no hook sees text sent to a shell that's already running.",
+    "codex": "Codex before 0.173.0 may let a command through if asink can't run. The last version tested is 0.180.0. In any version, no hook sees text sent to a shell that's already running. After you update Codex, open /hooks. It can skip a hook you reviewed before, without telling you.",
     "grok-build": "hooks haven't been tested in Grok Build's Agents Window, only in its Terminal UI.",
     "antigravity": "Antigravity lets a command through, and says nothing, if asink can't run.",
 }

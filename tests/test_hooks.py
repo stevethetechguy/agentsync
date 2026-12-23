@@ -18,6 +18,7 @@ from asink.hooks import parse_hooks
 on_windows = pytest.mark.skipif(os.name != "nt", reason="hooks are an error only on Windows")
 not_on_windows = pytest.mark.skipif(os.name == "nt", reason="hooks don't run on Windows yet")
 
+old_codex = entries._old_codex
 FOUR = ("claude-code", "codex", "grok-build", "antigravity")
 GUARD = """\
 import json, sys
@@ -80,6 +81,7 @@ def home(tmp_path, monkeypatch):
         monkeypatch.delenv(mark, raising=False)
     for module in (hooks, entries):
         monkeypatch.setattr(module, "account_home", lambda: home)
+    monkeypatch.setattr(entries, "_old_codex", lambda root: None)  # which runs the codex on this machine
     return home
 
 
@@ -879,3 +881,27 @@ def test_antigravitys_entry_has_a_group_of_its_own_with_a_name_asink_never_print
     go("sync")
     [again] = [key for key in read() if key.startswith("asink-")]
     assert again != name and not any(secret in text for secret in (name, again) for text in said)
+
+
+@not_on_windows
+@pytest.mark.parametrize("script, warns", [
+    ("echo codex-cli 0.172.9", True), ("echo codex-cli 0.99.0-alpha.1", True), ("echo codex-cli 0.173.0", False), ("echo codex-cli 1.0.0", False),
+    ("echo codex", False), ("exit 1", False), (None, False),
+])
+def test_an_old_codex_gets_a_warning_and_nothing_more(approved, capsys, monkeypatch, tmp_path, script, warns):
+    run(capsys, "init", "--tools", ",".join(FOUR))
+    monkeypatch.setattr(entries, "_old_codex", old_codex)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    if script:
+        write(tmp_path / "bin/codex", f"#!/bin/sh\necho x >> {tmp_path}/ran\n{script}\n")
+        (tmp_path / "bin/codex").chmod(0o755)
+    for command in ("sync", "check"):
+        code, out, err = run(capsys, command)
+        assert code == 0 and err == "" and ("Before 0.173.0, it may let a command through" in out) == warns
+    ran = tmp_path / "ran"
+    assert not script or ran.read_text() == "x\nx\n"
+    assert cli.main(["sync", "--global", "--hook", "SessionStart"]) == 0  # never from a hook
+    assert not script or ran.read_text() == "x\nx\n"
+    define(approved, section(tools=["claude-code"]))  # nor when no hook goes to Codex
+    run(capsys, "sync")
+    assert not script or ran.read_text() == "x\nx\n"

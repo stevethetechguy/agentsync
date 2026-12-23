@@ -409,6 +409,7 @@ asink runs only what you approved. If a hook changes, or a file in `~/.asink/hoo
 - **Codex relies on a setting its docs don't describe,** `onFailure`. It was last tested in Codex 0.180.0.
 - **In Codex, no hook sees text sent to a shell that's already running.**
 - **Codex trusts a hook by its place in the file.** If you add one before asink's, or remove one, `sync` and `check` say so. Then open `/hooks`.
+- **After you update Codex, open `/hooks`.** It can skip a hook you reviewed before, without telling you. `sync` and `check` warn you if your Codex is older than 0.173.0.
 - **Grok Build's Agents Window hasn't been tested.** Its Terminal UI has. Without `grok-build` in `~/.asink/config.toml`, asink's hooks don't run in Grok Build, though it reads Claude Code's settings.
 
 ### Removing a hook
