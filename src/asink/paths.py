@@ -195,9 +195,10 @@ def _find_program(name: str, windows: bool = os.name == "nt") -> str | None:
     program = f"{name}.exe" if windows else name
     for entry in os.environ.get("PATH", "").split(os.pathsep):
         folder = Path(entry.strip('"') if windows else entry)
-        if folder.is_absolute() and folder.is_dir() and not folder.samefile(Path.cwd()):  # before anything in it is opened
+        # os.path's, since Path's raise an error for a folder you can't open on Python 3.12 and 3.13.
+        if folder.is_absolute() and os.path.isdir(folder) and not folder.samefile(Path.cwd()):  # before anything in it is opened
             path = folder / program
-            if path.is_file() and os.access(path, os.X_OK):
+            if os.path.isfile(path) and os.access(path, os.X_OK):
                 return str(path)
     return None
 

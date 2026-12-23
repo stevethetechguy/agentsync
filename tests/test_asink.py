@@ -3803,6 +3803,29 @@ def test_upgrade_never_runs_a_program_in_the_current_folder(pypi, tmp_path, monk
     assert f": {name} " in capsys.readouterr().out  # named as you'd run it
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows files have no such permissions")
+@pytest.mark.parametrize("entry", ["locked", "locked/bin"])
+def test_a_folder_on_your_path_that_you_cant_open_is_passed_over(pypi, tmp_path, monkeypatch, entry):
+    # Path.is_dir() and is_file() raise an error there on Python 3.12 and 3.13.
+    monkeypatch.setattr(cli, "_find_program", paths._find_program)
+    for name in ("uv", "claude"):
+        program_in(tmp_path / entry, name)
+        program_in(tmp_path / "tools", name)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tmp_path / entry), str(tmp_path / "tools")]))
+    (tmp_path / "locked").chmod(0)
+    try:
+        if os.access(tmp_path / "locked", os.X_OK):
+            pytest.skip("this account can open any folder")
+        assert cli.main(["upgrade"]) == 0
+        assert [command[0] for command in pypi] == [str(tmp_path / "tools/uv")]
+        ran = []
+        monkeypatch.setattr(entries.subprocess, "run", lambda command, **options: ran.append(command) or subprocess.CompletedProcess(command, 0, b"2.1.0"))
+        [warning] = entries._old_tools(tmp_path, {".claude/settings.json": entries.Gate(".claude/settings.json", "", place={"place": [0, 0]})})
+        assert ran == [[str(tmp_path / "tools/claude"), "--version"]] and warning.startswith("your Claude Code is 2.1.0.")
+    finally:
+        (tmp_path / "locked").chmod(0o755)
+
+
 def test_on_windows_only_an_exe_is_found(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     write(tmp_path / "scripts/uv.cmd", "")
