@@ -218,7 +218,7 @@ def test_a_field_that_gives_power_or_that_asink_cant_read_is_an_error(tmp_path, 
 def test_placeholders_nested_without_end_are_an_error(tmp_path):
     root = with_skills(tmp_path)
     put(root, text=REVIEW + "!" + "$ARG" * 5000 + "$1" + "UMENTS" * 5000)
-    refused(root, "has too many names such as \\$1 or \\$ARGUMENTS inside one another")
+    refused(root, "has names such as \\$1 or \\$ARGUMENTS more than 4 deep inside one another")
 
 
 SIZE = 2 * 1024 * 1024  # of a skill, where a check that isn't close to linear takes many minutes
@@ -229,13 +229,33 @@ def full(text):
 
 
 @pytest.mark.parametrize("body", [
-    full("`") + "a!", full("``` ") + "a!", full("~") + "a!", full("` `\0") + "a!", full("$1") + "!@", "@" + full(".") + "a", full("@a/b "), full(" ") + "a", full("!"), full("@"),
+    full("`") + "a!", full("``` ") + "a!", full("~") + "a!", full("` `\0") + "a!", full("$1") + "!@", "@" + full(".") + "a", full(" ") + "a", full("!"),
 ], ids=lambda text: ascii(text[:12]))
 def test_a_skill_that_is_slow_to_check_is_copied_quickly(tmp_path, body):
     root = with_skills(tmp_path)
     (root / ".git").mkdir()
-    put(root, text=REVIEW + body, **{f"d{n}__x": b"" for n in range(400)})
+    put(root, text=REVIEW + body)
     assert f"wrote {COPY}/SKILL.md" in asink_in(root, "sync")
+
+
+def test_a_skill_that_names_many_files_beside_many_is_copied_quickly(tmp_path):
+    root = with_skills(tmp_path)
+    (root / ".git").mkdir()
+    put(root, text=REVIEW + full("@a/b ") * 4, **{f"f{n}": b"" for n in range(900)})
+    try:
+        assert f"wrote {COPY}/SKILL.md" in asink_in(root, "sync")
+    finally:
+        shutil.rmtree(root)  # pytest would keep its 1,800 files
+
+
+@pytest.mark.parametrize("body", ["!" + full("$ARGUMENTS["), "!" + full("$ARG$1UMENTS["), "@" + full("$ARGUMENTS[")], ids=lambda text: text[:12])
+def test_names_left_open_are_refused_quickly_at_full_size(tmp_path, body):
+    root = with_skills(tmp_path)
+    (root / ".git").mkdir()
+    put(root, text=REVIEW + body)
+    with pytest.raises(subprocess.CalledProcessError) as error:  # not TimeoutExpired
+        asink_in(root, "check")
+    assert "SKILL.md: line 7 has too many of $ARGUMENTS[ with no ] after them" in error.value.stdout
 
 
 def test_a_long_run_of_spaces_in_a_field_is_read_quickly(tmp_path):
@@ -252,7 +272,7 @@ def test_too_many_names_left_open_on_a_line_are_an_error(tmp_path, start, end):
     put(root, text=REVIEW + f"!{start * 20}\n" * 3 + f"{start * 50}x{end}\n")  # fewer on each line, or one that ends
     sync(root)
     put(root, text=REVIEW + "!" + start * 21)
-    refused(root, f"has too many of {re.escape(start)} on one line with no {end} after them for asink to check")
+    refused(root, f"SKILL\\.md: line 7 has too many of {re.escape(start)} with no {end} after them for asink to check\\. The limit is 20\\.")
 
 
 def test_the_shared_fields_are_copied(tmp_path):

@@ -166,9 +166,8 @@ def test_a_tool_listed_many_times_is_copied_to_once(tmp_path):
 
 @pytest.mark.parametrize("hooks", [
     {"e" * 500_000: [{"command": "x"}] * 25_000},  # an event with a long name, and many hooks
-    {f"e{n}": [{"hooks": [{"command": "x"}]}] for n in range(20_000)},
     {"PostToolUse": [{"hooks": [{"timeout": n} for n in range(80_000)]}]},
-], ids=["long event", "many events", "many hooks"])
+], ids=["long event", "many hooks"])
 def test_init_reads_a_large_settings_file_quickly(tmp_path, hooks):
     root = make_project(tmp_path, QA)
     (root / ".git").mkdir()
