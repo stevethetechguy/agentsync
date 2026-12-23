@@ -34,7 +34,7 @@ For whoever picks this up next. As of 2026-12-23, in build order:
 | 2 | The split of `cli.py` | Built, merged | [Splitting cli.py](#splitting-clipy) | None |
 | 3 | MCP servers at home | Built, not released ([#46](https://github.com/stevethetechguy/asink-cli/pull/46), [#49](https://github.com/stevethetechguy/asink-cli/pull/49)) | [MCP servers](#mcp-servers) | MT2, MT5, MT6, MT7, and the rest of MT4 |
 | 4 | Skills | Built, not released ([#47](https://github.com/stevethetechguy/asink-cli/pull/47)) | [Skills](#skills) | ST2, ST3 |
-| 5 | Hooks, step 1: at home, block a shell command | Built, not released, macOS and Linux only | [A smaller phase 1](#a-smaller-phase-1), [Approving hooks](#approving-hooks-h1), then the rest of [Hooks](#hooks) | The rest of T16, for Antigravity. T17, before Windows. |
+| 5 | Hooks, step 1: at home, block a shell command | Built, not released, macOS and Linux only | [A smaller phase 1](#a-smaller-phase-1), [Approving hooks](#approving-hooks-h1), then the rest of [Hooks](#hooks) | T17, before Windows. |
 | 6 | Hooks, steps 2 to 4 | Approved, not started | The same | For step 4, the three points in [Approving hooks](#approving-hooks-h1) |
 | 7 | Permissions at home, then in projects | Approved, not started | [Permissions](#permissions) | PT1 to PT7 |
 | | Packages | Not designed. After hooks. | "Packages" in [Open questions](#open-questions) | |
@@ -445,7 +445,7 @@ What each tool does with a gate when asink can't run (D3), as the security revie
 - **Both Grok Build files say `grok-build`.** So the Terminal UI, which reads both, runs the entry once, as it does the sync entry.
 - **Each Grok Build file keeps 0.15.0's shape.** `.grok/hooks/asink.json` holds matcher groups, each with a `hooks` list, under Cursor's camelCase names. The Terminal UI maps those to its own events and tests the matcher against its own tool names. `.cursor/hooks.json` holds Cursor's flat entries, for the Agents Window. The Terminal UI runs a flat `preToolUse` entry only before its shell tool, and skips any flat entry when another hook runs the same command, so there the `.grok` entry runs, once.
 - **`timeout`** is always 600 seconds, so that changing a hook's own timeout doesn't change the entry (H1). It's in seconds everywhere except Gemini CLI, which takes milliseconds.
-- **Each tool's maximum timeout** is in the hook table. No tool documents one, so it's 600 seconds for every tool (600,000 ms for Gemini CLI). Claude Code and Codex both waited 605 seconds and still blocked (tested), so neither stops a hook at 600. The others aren't measured. An entry over its tool's maximum is a strict-rule error. A tool that silently capped the timeout would stop asink early, and three tools let the call through then.
+- **Each tool's maximum timeout** is in the hook table. No tool documents one, so it's 600 seconds for every tool (600,000 ms for Gemini CLI). Claude Code and Codex both waited 605 seconds and still blocked (tested), so neither stops a hook at 600. In Grok Build and Antigravity, a hook that took 590 seconds under a 600-second entry blocked (tested). Gemini CLI isn't measured. An entry over its tool's maximum is a strict-rule error. A tool that silently capped the timeout would stop asink early, and three tools let the call through then.
 
 **Who adds entries (F8).**
 - `asink sync` and `asink init`, when you run them, add, update and remove asink's entries.
@@ -703,9 +703,10 @@ Decided by the owner on 2026-12-23, each as recommended. H1 was approved subject
 - **`__version__` is looked up only when asked for,** since that takes longer than the rest of asink's start.
 - **Time:** asink adds about 29 ms to a script's own, of which Python's start is 14 (medians of 30 runs, on one Mac).
 
-**Before step 1 is released:**
-- T16: blocks from the home file, with a 600-second timeout. **Answered** on 2026-12-23 for Claude Code 2.1.357, Codex 0.180.0, after a review in `/hooks`, and Grok Build 2.0.25. **Still open:** Antigravity's home file.
-- **Answered:** `onFailure` works in Codex 0.173.0. 0.170.0 ignores it. An entry reviewed on an older Codex can need a new review after an upgrade.
+**Checked in the real tools on 2026-12-23, before step 1's release:**
+- **T16:** an entry in the home file, with a 600-second timeout, blocks in Claude Code 2.1.357, Codex 0.180.0, after a review in `/hooks`, Grok Build 2.0.25 and Antigravity 1.6.3, there in a group of its own.
+- **Timeouts:** a hook that took 590 seconds under that entry still blocked in Grok Build and Antigravity.
+- **Codex:** `onFailure` works in Codex 0.173.0. 0.170.0 ignores it. An entry reviewed on an older Codex can need a new review after an upgrade.
 
 ### Errors
 
@@ -1636,7 +1637,7 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
   - **Hooks:** an asink without `asink hook` fails every hook entry with exit 2, from its argument parser. A gate then blocks every call it matches, which is safe, except in Codex before 0.174.0 on Windows, where it goes ahead. A turn-end entry keeps the AI working until the tool's own limit (5 to 10 turns), and in Antigravity, exit 2 lets everything through. The README's hooks section starts with the version it needs.
 - **Hooks: a change mid-session blocks gates until the tool reloads its hooks.** Claude Code and the Agents Window reload on their own. The Terminal UI reloads with `r` in `/hooks`. Claude Code, the Terminal UI and Antigravity took a changed entry on the next call (tested, headless). Codex keeps the old one to the end of the turn, then skips the new one until you review it (tested). Gemini CLI isn't tested. The error says what to do.
 - **Hooks: anything else in `.asink/hooks/` changes the fingerprint,** dot-files included. Compiled Python there is refused. Running a hook's helper by hand without `python -B` leaves a `__pycache__` that blocks gates until it's deleted. Keep only scripts there.
-- **Hooks: unknown maximum timeouts.** 600 seconds is assumed for every tool. Claude Code and Codex allow at least 605 (tested). The others aren't measured.
+- **Hooks: unknown maximum timeouts.** 600 seconds is assumed for every tool. Claude Code and Codex allow at least 605, and Grok Build and Antigravity at least 590 (tested). Gemini CLI isn't measured.
 - **Hooks on Windows:**
   - Project entries rely on `NoDefaultCurrentDirectoryInExePath` in Antigravity, in Codex where it finds no PowerShell, and in Grok Build's Terminal UI when `GROK_SHELL` is `cmd`.
   - In Codex, a gate blocks with exit 0 and a JSON deny, since PowerShell can lose exit 2 (D3). T12 must confirm it.
@@ -1675,7 +1676,7 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 | T12 | **Answered** (Codex 0.180.0): the four events, a changed entry, exit 2 with no stderr, subagents' calls, trust for each entry by place and hash, and a timeout over 600 s. **Still open:** `statusMessage` in `/hooks`; a run of an older version with `onFailure`. On Windows: which shell runs hooks, and that exit 0 with a JSON deny blocks the call through it (D3); a planted `asink.cmd`, trusted and untrusted, with PowerShell and without; `commandWindows` with `NoDefaultCurrentDirectoryInExePath`; a forward-slash interpreter path (0.15.1's CI ran one through cmd.exe, but not through Codex). | Before phase 1 | Codex's rows |
 | T13 | Gemini CLI: **nothing run yet.** Read in its source at 0.71.1: timeouts are in ms, a broken pipe is ignored, and subagents' calls go through the same check. **Still open:** the four events, subagents' calls and the warning on a changed command, in a run. Blocked with no asink (exit 127); goes ahead on a crash (exit 1); the maximum timeout; `PYTHONPATH` from a project `.env`. Answered earlier: in an untrusted folder, no global hook ran. | Before Gemini CLI gets hooks (H4), with an account it serves | Gemini CLI's rows. If subagents' calls skip `BeforeTool`, gates there become an error. |
 | T14 | **Answered** (Antigravity CLI 1.6.3): the four events, deny at exit 0, the folder a project's entry runs in, the input's `cwd`, and that `Stop` and `SessionStart` fire for subagents. **Still open:** `edit_file`; whether `{}` skips a prompt; the maximum timeout; a broken pipe; the App; on Windows, a planted `asink.cmd`. | Before phase 1 | Antigravity's rows |
-| T16 | The same blocks from entries in the **home** folder, in each tool. The tests used a project's. In Codex, with a real review in `/hooks`, and the warning its docs describe at startup. | Before step 1 is built | Whether step 1 works as designed |
+| T16 | **Answered** on 2026-12-23: entries in the **home** folder block in Claude Code 2.1.357, Codex 0.180.0, after a real review in `/hooks`, Grok Build 2.0.25 and Antigravity 1.6.3. | Before step 1 is released | Whether step 1 works as designed |
 | T17 | On Windows: where to get your home folder without reading `USERPROFILE`, and a private state folder | Before hooks run on Windows | H1's record there |
 | H1 to H5 | [What the hook tests change](#decisions-h1-to-h5) | Answered on 2026-12-23: the owner approved all five. | Nothing more |
 | T15 | Does the Agents Window run a project's `.cursor/hooks.json` before the workspace is trusted? Read in the app's code (3.35.11) on 2026-12-23, not tested: only a trusted workspace's file loads, and with workspace trust off, the default, every workspace counts as trusted. | Before phase 1 | The Agents Window's row in the gates table, and the README |

@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -780,8 +781,11 @@ def test_asink_answers_at_its_deadline_whatever_it_is_doing(approved, tool):
     start = time.monotonic()
     with subprocess.Popen([sys.executable, "-c", RUN, str(approved), "hooks.OWN_TIME = 1", "--global", tool, "before-tool"],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+        late = threading.Timer(20, process.kill)  # so the test fails, and doesn't wait for ever
+        late.start()
         out = process.stdout.read()
         assert process.wait() == (0 if tool == "antigravity" else 2) and time.monotonic() - start < 5
+        late.cancel()
         process.stdin.close()
     assert json.loads(out) and out.count(b"ran out of time before the tool's limit") == 1  # one answer, and not two
     # And a hook, if its own timer doesn't stop it.
@@ -794,6 +798,7 @@ def test_asink_answers_at_its_deadline_whatever_it_is_doing(approved, tool):
 @not_on_windows
 @pytest.mark.parametrize("fill", [
     lambda folder: [write(folder / f"{index}", "") for index in range(1001)],
+    lambda folder: [(folder / f"{index}").mkdir() for index in range(1001)],
     lambda folder: (folder / "pad").touch() or os.truncate(folder / "pad", 4 * 1024 ** 3),  # quick to make, and slow to read
 ])
 def test_too_much_beside_the_scripts_is_refused_before_its_read(approved, capsys, fill):
@@ -905,3 +910,52 @@ def test_an_old_codex_gets_a_warning_and_nothing_more(approved, capsys, monkeypa
     define(approved, section(tools=["claude-code"]))  # nor when no hook goes to Codex
     run(capsys, "sync")
     assert not script or ran.read_text() == "x\nx\n"
+
+
+@not_on_windows
+@pytest.mark.parametrize("spoil, message", [
+    (lambda folder: (folder / "link").symlink_to("/etc/hosts"), "is a symlink"),
+    (lambda folder: (folder / "lib").symlink_to(folder), "is a symlink"),
+    (lambda folder: write(folder / "guard.pyc", ""), "holds compiled Python"),
+    (lambda folder: write(folder / "lib/__pycache__/x", ""), "holds compiled Python"),
+    (lambda folder: os.mkfifo(folder / "pipe"), "isn't a file or a folder"),
+    (lambda folder: write(folder / "caf\u00e9.py", ""), "has a name asink can't fingerprint"),
+])
+def test_what_asink_cant_watch_beside_the_scripts_is_never_approved(home, capsys, terminal, spoil, message):
+    define(home)
+    spoil(home / ".asink/hooks")
+    for command in ("approve", "sync"):
+        code, _, err = run(capsys, command)
+        assert code == 1 and message in err
+    assert terminal == [] and not (home / hooks.RECORD).exists()
+
+
+@not_on_windows
+def test_a_record_that_is_a_link_is_refused_as_one(approved):
+    _relink(approved / hooks.RECORD)
+    assert "home-hooks.json, is a link." in blocked(approved)
+
+
+@not_on_windows
+def test_an_error_about_antigravitys_file_doesnt_print_the_groups_name(approved, capsys):
+    run(capsys, "sync")
+    path = approved / ".gemini/config/hooks.json"
+    good = path.read_text(encoding="utf-8")
+    [name] = [name for name in json.loads(good) if name.startswith("asink-")]
+    for bad in (good.rstrip()[:-1], good.replace("600", "1e400"), good.replace("600", "NaN"), good.replace('"PreToolUse"', '"PreToolUse": 1, "x"')):
+        write(path, bad)
+        for command in ("check", "sync"):
+            _, out, err = run(capsys, command)
+            assert name not in out + err
+
+
+@not_on_windows
+def test_input_thats_too_long_is_read_to_its_end_and_refused(approved):
+    assert "the tool's input is over 16 MiB" in blocked(approved, b" " * (40 * 1024 * 1024))
+
+
+@not_on_windows
+def test_only_one_answer_is_given_when_the_deadline_comes_during_it(approved):
+    # Each write takes a second, so asink's timer ends while the answer is being given.
+    slow = "import os, time; real = os.write; os.write = lambda *given: (time.sleep(1), real(*given))[1]; hooks.OWN_TIME = 0.6"
+    assert "ran out of time" not in blocked(approved, args=["x"], patch=slow)  # and what's on stderr is the reason in the JSON
