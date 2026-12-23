@@ -8,9 +8,9 @@ It describes:
   - **0.16.0:** the per-agent fields `can`, `mcp` and `model`, the limits check and the link check ([#35](https://github.com/stevethetechguy/asink-cli/pull/35)).
 - Hooks you write once for every tool, **approved on 2026-12-21 but not built yet**. On 2026-12-23 the owner asked to go ahead with them. The split of `cli.py` that prepares for them is in review, in a pull request of its own that only moves code ([#42](https://github.com/stevethetechguy/asink-cli/pull/42), [Splitting cli.py](#splitting-clipy)). Their parts are marked **Hooks**. This is the design's second revision, after a security review. The owner decided all seven of its decisions (hooks D1 to D7), each as recommended, and they're in the [Decision record](#decision-record). On 2026-12-22 the owner amended D2 and D3, and settled the form of global entries. Seven tests in the real tools (T9 to T15) are still open: see [Open questions](#open-questions).
 - Permission rules for each tool's main AI, **approved on 2026-12-23 but not built yet**. The owner decided P1 to P9, each as recommended. It's all in one section, [Permissions](#permissions). Seven checks in the real tools (PT1 to PT7) are still open.
-- MCP servers you define once for every tool, **proposed on 2026-12-23, not approved and not built**. It's all in one section, [MCP servers](#mcp-servers), with the decisions it needs (M1 to M8).
+- MCP servers you define once for every tool, **approved on 2026-12-23 but not built yet**. The owner decided M1 to M8, each as recommended. It's all in one section, [MCP servers](#mcp-servers). Seven checks in the real tools (MT1 to MT7) are still open.
 
-**Release order, decided by the owner:** 0.15.1 first, then 0.16.0, both released, then hooks, then packages (sharing agents between projects, with a lock file). 0.15.1 makes asink's own global sync entries name its Python by an absolute path, as the hooks design worked out, ahead of hooks; the owner chose to release 0.15.0 as it was and fix this there. Hooks use the same form. The hooks design builds on 0.16.0's `can` words and its strict rule, which are in the code now. Packages bring no hooks in their first release.
+**Release order, decided by the owner:** 0.15.1 first, then 0.16.0, both released, then MCP servers, then hooks, then packages (sharing agents between projects, with a lock file). MCP servers went ahead of hooks on 2026-12-23 (M8). Permissions come after hooks (P9), before or after packages. 0.15.1 makes asink's own global sync entries name its Python by an absolute path, as the hooks design worked out, ahead of hooks; the owner chose to release 0.15.0 as it was and fix this there. Hooks use the same form. The hooks design builds on 0.16.0's `can` words and its strict rule, which are in the code now. Packages bring no hooks in their first release.
 
 The diagrams are in [`diagrams/`](diagrams), in PlantUML. Render them with `plantuml diagrams/*.puml`.
 
@@ -21,7 +21,7 @@ The diagrams are in [`diagrams/`](diagrams), in PlantUML. Render them with `plan
 | `03-data-model.puml` | asink's files, the agent and hook models, copies and hook entries |
 | `04-sync-sequence.puml` | A sync from a tool's hook, with every error branch |
 | `04-hook-sequence.puml` | **Hooks:** a hook that can block a tool call, with every error branch |
-| `05-mcp-sequence.puml` | **MCP servers (proposed):** a global sync, with its error branches |
+| `05-mcp-sequence.puml` | **MCP servers:** a global sync, with its error branches |
 
 ## Overview
 
@@ -881,14 +881,15 @@ A repository can still commit an `allow` straight into a tool's own settings. as
   - Stop Codex reading a file: it has no hook for reads.
 - **A hook is the weaker gate.** It fails open in Codex, Antigravity, and Gemini CLI on Windows if asink can't start. And it gets the command as one text, while the tools take it apart as a shell would. So asink uses a tool's own rule first, and a hook only where there's none.
 
-**Build order (P9):**
+**Build order (P9, changed by M8):**
 1. The split of `cli.py`, in review in [#42](https://github.com/stevethetechguy/asink-cli/pull/42).
-2. Hooks phase 1, as the owner asked.
-3. Permissions, first version: command rules at home.
-4. Permissions in a project: `ask` and `deny` only, with a hook for `deny` where a tool has no rule.
-5. Rules for files and MCP tools, if still wanted.
+2. [MCP servers](#mcp-servers) at home.
+3. Hooks phase 1, as the owner asked.
+4. Permissions, first version: command rules at home.
+5. Permissions in a project: `ask` and `deny` only, with a hook for `deny` where a tool has no rule.
+6. Rules for files and MCP tools, if still wanted.
 
-Step 3 needs nothing from step 2. If the hook tests stall, it can go first. Packages keep their place after hooks. Whether they come before or after permissions isn't decided.
+Step 4 needs nothing from step 3. If the hook tests stall, it can go first. Packages keep their place after hooks. Whether they come before or after permissions isn't decided.
 
 ### Files such as .env
 
@@ -919,7 +920,7 @@ Decided by the owner on 2026-12-23, each as recommended.
 | P6 | Should `allow` go to Codex and Antigravity, where it also lets a command leave the sandbox? | (a) No, and `check` says so. (b) Yes. | **(a).** `allow` should only skip a question. |
 | P7 | Do we add rules for files, such as `.env`? | (a) Later. (b) In the first version, for the tools that can. (c) Never. | **(a).** The tools differ too much for one honest line. |
 | P8 | Do we reopen D1, and let asink set up MCP servers? | (a) No, keep "not planned". (b) Yes, as its own design, home folder only. | **(a).** A server definition starts a program, and often holds a secret. Later on 2026-12-23 the owner reopened it, as (b): see [MCP servers](#mcp-servers). |
-| P9 | In what order? | (a) Hooks, then permissions. (b) Permissions first. | **(a).** The owner had already said go on hooks. Switch only if their tests stall. |
+| P9 | In what order? | (a) Hooks, then permissions. (b) Permissions first. | **(a).** The owner had already said go on hooks. Switch only if their tests stall. Later that day the owner put MCP servers before both (M8). |
 
 ### Before it's built
 
@@ -939,7 +940,7 @@ Each needs the real tool, and most need a session:
 
 ## MCP servers
 
-**Proposed on 2026-12-23. Not approved, not built.** 0.16.0 only names servers you've set up yourself. The owner reopened that on 2026-12-23 (hooks D1, P8). This design lets you define a server once, and asink writes it to all five tools. The decisions are [M1 to M8](#decisions-m1-to-m8).
+**Approved on 2026-12-23, with M1 to M8 decided as recommended. Not built.** 0.16.0 only names servers you've set up yourself. The owner reopened that on 2026-12-23 (hooks D1, P8). This design lets you define a server once, and asink writes it to all five tools. The decisions are [M1 to M8](#decisions-m1-to-m8).
 
 ### The smallest first version
 
@@ -1068,9 +1069,9 @@ asink reads each file just before writing it, and replaces it whole. If a tool w
 
 ### Decisions M1 to M8
 
-Waiting for the owner.
+Decided by the owner on 2026-12-23, each as recommended.
 
-| # | Decision | Options | Recommended |
+| # | Decision | Options | Chosen |
 |---|---|---|---|
 | M1 | Where can you define servers? | (a) Your home folder only. (b) Projects too. | **(a).** A definition starts a program. A cloned repository shouldn't get to add one. |
 | M2 | How do you write a secret? | (a) Only the name of a variable. (b) Text with `${VAR}` in it. | **(a).** It works the same in every tool that takes variables, and a pasted key is an error. Cost: no fixed `env` values yet, and no variable inside a URL. |
@@ -1097,7 +1098,7 @@ Waiting for the owner.
 
 ## Decision record
 
-The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by one, each as recommended. The other hooks rows came with the approval of the design. The rows marked P1 to P9, `cwd` and F1 were decided on 2026-12-23.
+The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by one, each as recommended. The other hooks rows came with the approval of the design. The rows marked P1 to P9, `cwd`, F1 and M1 to M8 were decided on 2026-12-23.
 
 | Decision | Chosen | Alternatives | Rationale | Cost accepted |
 |---|---|---|---|---|
@@ -1124,7 +1125,7 @@ The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by o
 | `_` in server names (0.16.0) | An error only for agents that go to Gemini CLI | Refuse `_` everywhere | Doesn't charge other tools for Gemini CLI's limit | One more limits row, resting on a reading of Gemini CLI's code |
 | The quick start's example (0.16.0) | A plain agent | The `readonly` reviewer | The first sync works whatever tools you chose | `readonly` appears later in the README |
 | The field's name (0.16.0) | `can` | `allow`, `permissions` | Reads as a sentence. `allow` suggests rule syntax asink doesn't take. | An unusual name |
-| Release order | 0.15.1, then 0.16.0, then hooks, then packages (owner's decision) | Hooks first; the Windows fix held for hooks, or before 0.15.0 | Hooks reuse 0.16.0's words and strict rule, and both change `parse_agents`. The Windows fix is small, and needn't wait for hooks. | Hooks wait for 0.16.0. 0.15.0 was released with the Windows gap, which 0.15.1 closes. |
+| Release order | 0.15.1, then 0.16.0, then MCP servers (M8), then hooks, then packages (owner's decision) | Hooks first; the Windows fix held for hooks, or before 0.15.0 | Hooks reuse 0.16.0's words and strict rule, and both change `parse_agents`. The Windows fix is small, and needn't wait for hooks. | Hooks wait for 0.16.0. 0.15.0 was released with the Windows gap, which 0.15.1 closes. |
 | Hook phases (Hooks) | Phase 1 is only what all six forms do one to one | Build each moment where most tools have it, with errors for the rest | Nothing in phase 1 rests on a workaround | Edit gates can't see the path, and MCP gates can't see the server, until phase 2 |
 | Where hooks are written (Hooks, D1, decided 2026-12-21) | `[hooks.<name>]` sections in `agents.toml` and `~/.asink/agents.toml` | `.asink/hooks.toml` | One file, and one parser with its strict rules. An older asink stops at the unknown section rather than ignoring hooks. | `agents.toml` also holds what runs code. Packages bring no hooks in their first release. |
 | Local hooks (Hooks) | Not allowed | `[hooks]` in `agents.local.toml` | Their entries would land in committed settings files, different on each machine | A hook for your machine only goes in `~/.asink/agents.toml`, and runs in every project |
@@ -1155,8 +1156,15 @@ The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by o
 | A permission a tool can't follow (P4, decided 2026-12-23) | An error for `ask` and `deny`, unless you accept the gap by name with `partial`. A `note` for `allow`. | Always an error; a warning | Nothing is silent, and the guards that work stay | One more field, needed for Grok Build and Antigravity |
 | Telling asink's rules from yours (P5, decided 2026-12-23) | A record in `~/.asink/permissions.json` | Take out any rule in asink's form | A rule is plain text with no room for a mark. asink never deletes one you wrote. | A second file to keep in step |
 | `allow` in Codex and Antigravity (P6, decided 2026-12-23) | Not written, and `check` says so | Write it | There it also lets the command leave the sandbox | Those two ask more often |
-| MCP server definitions (P8, decided 2026-12-23) | Not planned (D1). **Reopened by the owner later that day:** [MCP servers](#mcp-servers) is the proposal, and M1 to M8 aren't decided. | Its own design, home folder only | A definition starts a program, and often holds a secret | Until it's built, servers are set up in each tool |
-| Order of hooks and permissions (P9, decided 2026-12-23) | Hooks, then permissions | Permissions first | The owner had already said go on hooks | Permissions wait, unless the hook tests stall |
+| MCP server definitions (P8, decided 2026-12-23) | Not planned (D1). **Reopened by the owner later that day:** [MCP servers](#mcp-servers) is the design, approved with M1 to M8. | Its own design, home folder only | A definition starts a program, and often holds a secret | Until it's built, servers are set up in each tool |
+| Order of hooks and permissions (P9, decided 2026-12-23) | MCP servers (M8), then hooks, then permissions | Permissions first | The owner had already said go on hooks | Permissions wait, unless the hook tests stall |
+| Where MCP servers are defined (M1, decided 2026-12-23) | `~/.asink/agents.toml` only | Projects too | A definition starts a program, and a cloned repository shouldn't get to add one | A team can't share servers through asink |
+| How an MCP secret is written (M2, M3, decided 2026-12-23) | Only as a variable's name. A value that looks like a key, in `url` or `args`, is an error. | `${VAR}` inside text; a warning | It works the same in every tool that takes variables, and no key reaches a synced file unnoticed where asink can recognise it | No fixed `env` values, no variable inside a URL, and a rare false alarm |
+| A server you already have (M4, decided 2026-12-23) | An error, and yours stays | asink takes it over | asink never changes what you wrote | You remove your old servers by hand once |
+| Changing Codex's settings (M5, decided 2026-12-23) | As text, checked with `tomllib` before writing | The `tomlkit` library; `codex mcp add` | No new dependency, and your comments stay | Careful code, and an error for unusual files |
+| Changing Claude Code's settings (M6, decided 2026-12-23) | Its own `claude mcp` commands | Edit `~/.claude.json` directly | That file holds your sign-in, and Claude Code rewrites it as it runs | `claude` must be installed, and an update is a remove, then an add |
+| Antigravity and MCP secrets (M7, decided 2026-12-23) | An error until MT1 is answered | Leave the server out quietly | A gap is never silent | Servers with a secret need a `tools` list for now |
+| When MCP servers are built (M8, decided 2026-12-23) | Before hooks and permissions | Hooks first | It needs less, and has fewer open tests | Hooks wait |
 
 ## Security
 
@@ -1303,7 +1311,7 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 | Gemini CLI's subfolders | Does Gemini CLI read subfolders of its agents folder yet? At 0.71.1 its source reads only the top. | On each asink release | The link check's exemption for them. If it does, the exemption lets limited copies through. |
 | T3b | Does Antigravity still give restricted agents MCP tools? | On each asink release | Whether Antigravity can take restricted agents |
 | Q3 | Rename asink's own `tools` field, since every tool uses `tools` for a tool allowlist? | A later breaking release | The schema. Hooks use the same field. |
-| D1, M1 to M8 | MCP server definitions | Reopened by the owner on 2026-12-23. [M1 to M8](#decisions-m1-to-m8) wait for the owner. | Whether and how `[mcp.<name>]` in `~/.asink/agents.toml` is built |
+| D1, M1 to M8 | MCP server definitions | Answered on 2026-12-23: the owner approved [M1 to M8](#decisions-m1-to-m8). | Nothing more |
 | MT1 to MT7 | The [checks in the real tools](#before-mcp-is-built) for MCP servers | Before they're built | Which tools take variables, and how each file is changed |
 | PT1 to PT7 | The [checks in the real tools](#before-its-built) for permissions | Before permissions are built | Each tool's row in the rules table |
 | R6 | A `skills` list per agent | Parked | One more list field, like `mcp`. Nothing in the schema blocks it. |
