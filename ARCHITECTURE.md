@@ -3,12 +3,12 @@
 How asink is put together, and why. This document governs the structure: change it when the structure changes, and record any gap between it and the code under [Drift](#drift).
 
 It describes:
-- asink as built on `main`, at `cc92b00` (`src/asink/cli.py`), apart from what [Drift](#drift) lists. Most of it is 0.15.0, released on 2026-12-22 from `df419a8`. Two later versions are marked where they add something:
-  - **0.15.1:** the Windows fix for asink's own global sync entries ([#33](https://github.com/stevethetechguy/asink-cli/pull/33), [#36](https://github.com/stevethetechguy/asink-cli/pull/36), [#37](https://github.com/stevethetechguy/asink-cli/pull/37) and [#39](https://github.com/stevethetechguy/asink-cli/pull/39)). It's tagged `v0.15.1` at `cf87f89`. When this was written, its release workflow hadn't finished, so it wasn't confirmed on PyPI. [#38](https://github.com/stevethetechguy/asink-cli/pull/38), in the same tag, runs one macOS test job on a pull request, and all three on `main` and for a release.
-  - **0.16.0:** the per-agent fields `can`, `mcp` and `model`, the limits check and the link check ([#35](https://github.com/stevethetechguy/asink-cli/pull/35)). It's **built and merged, not released yet**.
-- Hooks you write once for every tool, **approved on 2026-12-21 but not built yet**. Their parts are marked **Hooks**. This is the design's second revision, after a security review. The owner decided all seven of its decisions (hooks D1 to D7), each as recommended, and they're in the [Decision record](#decision-record). On 2026-12-22 the owner amended D2 and D3, and settled the form of global entries. Seven tests in the real tools (T9 to T15) are still open: see [Open questions](#open-questions).
+- asink 0.16.0, as built on `main` at `cc92b00` (`src/asink/cli.py`), apart from what [Drift](#drift) lists. Most of it is 0.15.0, released on 2026-12-22 from `df419a8`. Two later versions, both released the same day on PyPI and GitHub, are marked where they add something:
+  - **0.15.1:** the Windows fix for asink's own global sync entries ([#33](https://github.com/stevethetechguy/asink-cli/pull/33), [#36](https://github.com/stevethetechguy/asink-cli/pull/36), [#37](https://github.com/stevethetechguy/asink-cli/pull/37) and [#39](https://github.com/stevethetechguy/asink-cli/pull/39)). It's tagged `v0.15.1` at `cf87f89`. [#38](https://github.com/stevethetechguy/asink-cli/pull/38), in the same tag, runs one macOS test job on a pull request, and all three on `main` and for a release.
+  - **0.16.0:** the per-agent fields `can`, `mcp` and `model`, the limits check and the link check ([#35](https://github.com/stevethetechguy/asink-cli/pull/35)).
+- Hooks you write once for every tool, **approved on 2026-12-21 but not built yet**. On 2026-12-23 the owner asked to go ahead with them. The split of `cli.py` that prepares for them is being built now, in a pull request of its own that only moves code ([Splitting cli.py](#splitting-clipy)). Their parts are marked **Hooks**. This is the design's second revision, after a security review. The owner decided all seven of its decisions (hooks D1 to D7), each as recommended, and they're in the [Decision record](#decision-record). On 2026-12-22 the owner amended D2 and D3, and settled the form of global entries. Seven tests in the real tools (T9 to T15) are still open: see [Open questions](#open-questions).
 
-**Release order, decided by the owner:** 0.15.1 first, then 0.16.0, then hooks, then packages (sharing agents between projects, with a lock file). 0.15.1 makes asink's own global sync entries name its Python by an absolute path, as the hooks design worked out, ahead of hooks; the owner chose to release 0.15.0 as it was and fix this there. Hooks use the same form. The hooks design builds on 0.16.0's `can` words and its strict rule, which are in the code now. Packages bring no hooks in their first release.
+**Release order, decided by the owner:** 0.15.1 first, then 0.16.0, both released, then hooks, then packages (sharing agents between projects, with a lock file). 0.15.1 makes asink's own global sync entries name its Python by an absolute path, as the hooks design worked out, ahead of hooks; the owner chose to release 0.15.0 as it was and fix this there. Hooks use the same form. The hooks design builds on 0.16.0's `can` words and its strict rule, which are in the code now. Packages bring no hooks in their first release.
 
 The diagrams are in [`diagrams/`](diagrams), in PlantUML. Render them with `plantuml diagrams/*.puml`.
 
@@ -231,7 +231,7 @@ Every command finds the project with `find_root`: the nearest folder above with 
   - It replaces the `-E -P` that #33 first merged, before any release. Those left the user site-packages on, and `PYTHONUSERBASE`, which `-E` doesn't cover, chooses where they are.
   - So an asink installed with `pip install --user` isn't supported for global hooks. `init`, `sync` and `check` with `--global` say so, and tell you to use uv or pipx, which install into a virtualenv.
   - Entries already written with `-E -P` still count as asink's, and are rewritten like any other that's out of date.
-  - `-I` doesn't cover `PYTHONEXECUTABLE` or `__PYVENV_LAUNCHER__`, which can redirect asink's Python on macOS: see [Open questions](#open-questions).
+  - `-I` doesn't cover `PYTHONEXECUTABLE`, `__PYVENV_LAUNCHER__` or `OPENSSL_CONF`, which can still make asink's Python run other code, on every system: see [Python's environment](#pythons-environment).
 - **The path** is quoted for the shells that run each settings file's hooks:
   - macOS and Linux: `sh` quoting.
   - Windows, Antigravity (cmd.exe): with `\`, in double quotes where needed.
@@ -290,9 +290,30 @@ tools = ["claude-code", "codex"]
 - `action` is there for `before-tool` and `after-tool`.
 - `command` is there when the action is `shell`, always as a non-empty string. If the tool's input has no such string, asink fails before the script runs.
 - `continued` is there for `turn-end`. It's always `false` in phase 1, since a turn already continued runs no turn-end hooks (D5), and it lets phase 2 lift that limit.
-- `cwd` is the folder the tool ran `asink hook` in, which asink takes from its own working folder rather than from each tool's input.
+- `cwd` is the folder the tool ran `asink hook` in, which asink takes from its own working folder rather than from each tool's input. **That's wrong in Antigravity:** see the proposed fix below.
 - Every value may be text the AI chose. A script must never hand one to a shell.
 - Phase 2 adds fields, such as an edit's paths. A change that breaks a script raises `version`.
+
+#### Proposed: where `cwd` comes from
+
+Not decided. It changes what the approved contract says, so the owner approves it first.
+
+**The problem.** Antigravity 1.6.1 ran a global hook in `~/.gemini/config`, not in the project (tested on 2026-12-23). So a guard that reads `cwd` would see the wrong folder there. Antigravity's docs say the same: the `cwd` in its input is "not the hook process's working directory".
+
+**The fix.** `cwd` becomes the folder the tool names in its input. asink never uses its own working folder for it:
+
+| Tool | `cwd` is |
+|---|---|
+| Claude Code, Codex, Gemini CLI | `cwd` |
+| Grok Build | `cwd`. If that's missing or empty, `workspaceRoot`, or `workspace_roots` when it lists exactly one folder. |
+| Antigravity | `cwd`, from App 2.38 and CLI 1.5.22. If that's missing or empty, `workspacePaths` when it lists exactly one folder. |
+
+- In Grok Build's `.cursor` form, a shell call's `cwd` is the folder the call names, by its user guide, not always the session's.
+- If none of these is an absolute path, asink leaves `cwd` out. The script still runs, and the README says a guard that needs `cwd` must block without it.
+- It's text from the tool. asink passes it on, and never reads files or picks hooks by it.
+- How asink finds a project's hooks (F4) doesn't change. It still starts from its own working folder, since the input could name another project. T14 must show which folder Antigravity runs a **project's** entry in. If it's `.agents/`, the search upwards still finds the project.
+- **Runner-up: keep asink's own folder, and leave `cwd` out for Antigravity.** It's less to maintain, but a guard would lose the folder in one tool that does give it.
+- **Cost:** one more row per tool in the hook table, to test on each release. The field names are from each tool's docs, not yet from a run.
 
 **How your script runs:**
 - **Without a shell,** with exactly `run`'s items as its arguments. Nothing from the tool's input goes into an argument or an environment variable; it goes only on stdin.
@@ -379,7 +400,7 @@ What each tool does with a gate when asink can't run (D3), as the security revie
 - **A global command** is `<python> -I -m asink hook --global <tool> <event> <fingerprint>`. It has the form of 0.15.1's global sync entries (decided on 2026-12-22), described in full under [Sync hooks](#sync-hooks).
   - `<python>` is the absolute path of the interpreter asink is installed with.
   - No tool looks asink up, so nothing in a project's folder can stand in for it. The exception is the by-name entry, below.
-  - `-I` makes that Python ignore `PYTHONPATH`, `PYTHONHOME`, the user site-packages and the current folder, so a project's environment, such as Gemini CLI's `.env`, can't use those to take it over. On macOS, two other variables still can: see [Open questions](#open-questions).
+  - `-I` makes that Python ignore `PYTHONPATH`, `PYTHONHOME`, the user site-packages and the current folder, so a project's environment, such as Gemini CLI's `.env`, can't use those to take it over. Three other variables still can, once a tool applies them: see [Python's environment](#pythons-environment).
   - The path is written for each tool's shells, spaces included. A path no command can hold for a tool is an error, with the fix: install asink elsewhere.
   - **By name:** on Windows, where the path needs quotes, the entries only PowerShell or Git Bash run (Claude Code, Gemini CLI, Grok Build) are `asink hook --global ...`. Neither shell looks in the current folder. But that asink is found on PATH, and starts without `-I`, so a `PYTHONPATH` in the tool's environment reaches it.
 - **`<tool>`** is the tool the file belongs to. **`<event>`** is asink's name for the event. **`<fingerprint>`** is `h` and 64 hex digits. Outside the paths of Python and cmd.exe, and the switches that start them, every character is in `[a-z0-9 -]`, so no shell any tool uses can read anything into it.
@@ -532,7 +553,7 @@ Every error is a `ValueError` or an `OSError`, printed as one line: `asink: <whe
 
 ### 0.16.0: the new fields
 
-Built in [#35](https://github.com/stevethetechguy/asink-cli/pull/35), and merged. Not released yet.
+Built in [#35](https://github.com/stevethetechguy/asink-cli/pull/35), and released on 2026-12-22.
 
 **Example:**
 
@@ -582,7 +603,7 @@ instructions = '''...'''
 - **A `readonly` agent can message another agent.** Grok Build's `SendToAgent` tool stays on. An agent without limits that got a message then acted, on its own standing instructions. So `readonly` holds for what the agent does itself, not for what it can set off in an unlimited agent.
 - **Grok Build loads `.claude/agents/` too.** A `readonly` agent that goes only to Claude Code was loaded from there. It couldn't edit files or run commands, but could call an MCP tool. An agent that goes to both tools keeps `readonly`: with both copies there, the limits of the `.grok`/`.cursor` copy applied, not those of the `.claude/agents` one. That's from one setup, run headless. The interactive screen and the desktop app weren't tested with both ([Open questions](#open-questions)).
 
-Grok Build keeps its place in the table, with both gaps documented here and in the README. The owner can still change that before 0.16.0 is released.
+Grok Build keeps its place in the table, with both gaps documented here and in the README. 0.16.0 was released that way.
 
 **The error.** For each agent, it names every tool that can't hold it, with a `tools` list without them. If that list would be empty, it gives only the second fix. Several agents' problems come in one error:
 
@@ -647,7 +668,7 @@ Every hook moment in the six forms of the five tools, and where each stands. It'
 - Grok Build's Agents Window (the desktop app, on Cursor 3.35.11): docs.grok.com/build/agents-window/hooks and its third-party hooks page.
 - Antigravity CLI 1.6.1: antigravity.google/docs/hooks, workspace-trust and changelog.
 
-No hook has been run in a real tool yet. T9 to T15 do that, before phase 1 is built.
+Two things have been seen in the real tools, both on 2026-12-23: Gemini CLI ran no global hook in an untrusted folder, and Antigravity 1.6.1 ran one in `~/.gemini/config`. T9 to T15 test the rest, before phase 1 is built.
 
 | Moment | Claude Code | Codex | Gemini CLI | Grok TUI | Agents Window | Antigravity | Status |
 |---|---|---|---|---|---|---|---|
@@ -720,7 +741,7 @@ The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by o
 | A limit a tool can't enforce (0.16.0) | An error that names the fix | Skip the tool; warn | Loud, one code path, and `agents.toml` says exactly where each agent goes. Skipping Grok would expose the Claude copy to it. | Restricted agents need `tools` lists whenever Codex or Antigravity is in `config.toml` |
 | What `readonly` and `can` cover (0.16.0) | MCP servers too: only those `mcp` names | Each tool's own tools only; check the machine for configured servers | One line means the same in every tool, and `check` gives the same answer on every machine | Codex and Antigravity take only agents with no limits. Antigravity loses the `readonly` agents 0.15.0 gave it. |
 | Meaning of `readonly` (0.16.0) | Each tool's read-only mode | Exactly `can = []` | Keeps 0.15.0's copies for Claude Code, Gemini CLI and Grok Build, and keeps Grok Build in | Whether a `readonly` agent can use the web differs per tool |
-| Grok Build's `readonly` with two known gaps (0.16.0, 2026-12-22; the owner can change it before the release) | Keep Grok Build in the limits table, and document both gaps | Take only agents without limits there | `readonly` refused every edit, command, MCP call and subagent the agent tried itself. Leaving Grok Build out wouldn't help: it would still load the Claude Code copy, without all its limits. | A `readonly` agent can message an unlimited one, which may act. A `readonly` agent that goes only to Claude Code can use your MCP servers in Grok Build. |
+| Grok Build's `readonly` with two known gaps (0.16.0, 2026-12-22) | Keep Grok Build in the limits table, and document both gaps | Take only agents without limits there | `readonly` refused every edit, command, MCP call and subagent the agent tried itself. Leaving Grok Build out wouldn't help: it would still load the Claude Code copy, without all its limits. | A `readonly` agent can message an unlimited one, which may act. A `readonly` agent that goes only to Claude Code can use your MCP servers in Grok Build. |
 | The Agents Window (0.16.0) | Test it before relying on it. T2 showed that `readonly` refuses edits, commands and MCP calls in the desktop app, so nothing changed. | Ship on an assumption; treat it as unable to withhold MCP | A 5-minute test settled it, and the limits table stands as designed | A manual test before release. The cloud view is still untested. |
 | How models are set (0.16.0) | A per-tool table in each agent | Tiers mapped in `config.toml`; one value for every tool | No change to `config.toml`, which `init` rewrites. Each tool's value is in plain sight. | The table repeats across agents |
 | Grok Build's model (0.16.0) | One value for both copies | A key for each form | `config.toml` names tools, not forms | The value must be valid in both catalogs (assumed) |
@@ -741,7 +762,7 @@ The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by o
 | How a gate blocks in Codex on Windows (Hooks, D3, amended 2026-12-22) | Exit 0 and a JSON deny | Exit 2, with Codex 0.174.0 as the minimum; no `before-tool` hooks for Codex there | Codex runs hooks through PowerShell, whose `-Command` turns exit 2 into 1, and Codex before 0.174.0 doesn't put it back. In its source, 0.160.1 and 0.179.0 both block on the JSON at exit 0. | Codex's answer differs by system, and rests on its source until T12 |
 | How a hook's program is given (Hooks, D7, decided 2026-12-21) | `run`, a list: the program, then its arguments, with no shell, and the tool's input only on stdin | A string split into words; a string run by a shell | The same on every system, with nothing to quote, and nothing for an input to inject into | No pipes or `&&` in `run`: put them in a script |
 | Finding a hook's program (Hooks) | Absolute PATH entries only, never the current folder | `shutil.which`; the system's own lookup | Both search the current folder on Windows, and follow relative entries everywhere (F1) | A program reachable only through a relative PATH entry isn't found |
-| asink in global entries (0.15.1 and Hooks, decided 2026-12-22) | Its interpreter's absolute path, with `-I -m asink`, written for each tool's shells, for sync and hook entries alike | A bare `asink`; `-E -P`, as #33 merged with; refusing any path with a space | Nothing in a project's folder can stand in for asink. `-I` also turns off the user site-packages, whose place `PYTHONUSERBASE` sets. One form for both kinds of entry. | On macOS, `PYTHONEXECUTABLE` and `__PYVENV_LAUNCHER__` can still redirect that Python ([Open questions](#open-questions)). `pip install --user` isn't supported for global hooks: use uv or pipx. On Windows, a path that needs quotes leaves the entries only PowerShell and Git Bash run with asink by name, without `-I`, and sends Codex's through cmd.exe. A path no command can hold for a tool is an error. |
+| asink in global entries (0.15.1 and Hooks, decided 2026-12-22) | Its interpreter's absolute path, with `-I -m asink`, written for each tool's shells, for sync and hook entries alike | A bare `asink`; `-E -P`, as #33 merged with; refusing any path with a space | Nothing in a project's folder can stand in for asink. `-I` also turns off the user site-packages, whose place `PYTHONUSERBASE` sets. One form for both kinds of entry. | `PYTHONEXECUTABLE`, `__PYVENV_LAUNCHER__` and `OPENSSL_CONF` can still make that Python run other code ([Python's environment](#pythons-environment)). `pip install --user` isn't supported for global hooks: use uv or pipx. On Windows, a path that needs quotes leaves the entries only PowerShell and Git Bash run with asink by name, without `-I`, and sends Codex's through cmd.exe. A path no command can hold for a tool is an error. |
 | How a script answers (Hooks) | One JSON object on stdout, or exit 2 with the reason on stderr, read strictly: known keys, non-empty strings, one object | JSON only; reading values for truth | One shape in every tool, Claude Code hooks move over unchanged, and `{"block": null}` can't read as nothing to say (F7) | Scripts must be exact |
 | What asink answers (Hooks) | A block, or nothing | Pass a script's "allow" through | No hook can skip a prompt you'd otherwise see | none: each tool's own rules stay in charge |
 | A deadline on asink's run (Hooks) | 3 s for asink's own work plus the scripts' timeouts, one writer, and limits checked before reading | A timer on scripts only | One instant command made asink run past the tool's timeout, which opens three tools (F5) | A large `.asink/hooks/` folder is refused |
@@ -781,12 +802,12 @@ There's no `THREAT-MODEL.md` yet. This section, the security review behind 0.15.
 |---|---|---|---|---|
 | Claude Code | You accept the folder's trust dialog. `claude -p` and the SDK treat every folder as trusted. | in every session, unless the project's settings set `disableAllHooks`, which follows settings precedence | no | nothing: a changed hook runs with no new prompt, as any hook in the file would |
 | Codex | You trust the project, then each hook's hash in `/hooks`. A changed hook is skipped until you trust it again. | **even in untrusted projects** | yes | every change to a hook, or to a file in `.asink/hooks/`, is a changed hook to review |
-| Gemini CLI | Folder trust, unless you turn `security.folderTrust.enabled` off. It's on by default, and a project can't turn it off. | in every session. In a folder you haven't trusted, only four variables for signing in to Google are taken from the project's `.env`. In a trusted one, or with folder trust off, nearly all are. | a one-time warning for each new name and command, after which it runs | every change warns again |
+| Gemini CLI | Folder trust, unless you turn `security.folderTrust.enabled` off. It's on by default, and a project can't turn it off. | only in folders you trust, or with folder trust off, or with `--skip-trust`. In an untrusted folder, no global hook ran at all (seen on 2026-12-23). Nearly all of the project's `.env` is applied where they do run. | a one-time warning for each new name and command, after which it runs | every change warns again |
 | Grok Build, Terminal UI | `/hooks-trust` or `--trust`. Headless runs wait for it too. | in every session | no | nothing |
 | Grok Build, Agents Window | A trusted workspace. Its docs contradict themselves (T15). | in every session | no | nothing |
 | Antigravity | The App's Restricted Mode, or the CLI's trust prompt at start | in every session | no | nothing |
 
-**asink keeps every tool behind its own gate for project entries, and adds no gate of its own** (D6). Its project entries are ordinary entries in each tool's project settings, so they wait for exactly what any hook written there waits for. A gate of asink's own wouldn't stop a hostile repository, which can write a direct entry instead. Global entries run with no project gate, in Codex even in an untrusted project. That's why they must never be found through the project's folder (B7).
+**asink keeps every tool behind its own gate for project entries, and adds no gate of its own** (D6). Its project entries are ordinary entries in each tool's project settings, so they wait for exactly what any hook written there waits for. A gate of asink's own wouldn't stop a hostile repository, which can write a direct entry instead. Global entries run with no project gate, except in Gemini CLI, and in Codex even in an untrusted project. That's why they must never be found through the project's folder (B7).
 
 **What a hostile repository can do with hooks:**
 - Define hooks that run its code. That's the baseline: it can write the same entries directly, and they run after the same gate.
@@ -905,20 +926,46 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 | T10 | Do Grok Build's entries match shell, edit and MCP calls (and not a near miss), block with the reason, leave `{}` neutral under `failClosed`, and keep a `timeout` over 5 s, in both forms? A broken pipe; an older version and `failClosed`; the maximum timeout. | Before phase 1 | Grok Build's rows in the hook table |
 | T11 | Claude Code: the four events, `onFailure`, subagents' calls, and reloading a changed entry. The hook's working folder after a `cd` into a nested repository; no Grok mark in its input (re-run on each release); a version before 2.1.295 and `onFailure`; settings `env` reaching hooks; `disableAllHooks`; the maximum timeout. | Before phase 1 | Claude Code's rows |
 | T12 | Codex: the four events, re-review of a changed entry, exit 2 with no stderr, and subagents' calls. Trust per project or per hash; `statusMessage` in `/hooks`; an older version and `onFailure`; the maximum timeout. On Windows: which shell runs hooks, and that exit 0 with a JSON deny blocks the call through it (D3); a planted `asink.cmd`, trusted and untrusted, with PowerShell and without; `commandWindows` with `NoDefaultCurrentDirectoryInExePath`; a forward-slash interpreter path (0.15.1's CI ran one through cmd.exe, but not through Codex). | Before phase 1 | Codex's rows |
-| T13 | Gemini CLI: the four events, subagents' calls (undocumented), timeouts in ms, and the warning on a changed command. Blocked with no asink (exit 127); goes ahead on a crash (exit 1); the maximum timeout; `PYTHONPATH` from a project `.env`. | Before phase 1, with an account Gemini CLI serves | Gemini CLI's rows. If subagents' calls skip `BeforeTool`, gates there become an error. |
-| T14 | Antigravity: the four events, deny at exit 0, and whether `Stop` fires for subagents. The hook process's working folder; the maximum timeout; a broken pipe; on Windows, a planted `asink.cmd`. | Before phase 1 | Antigravity's rows. If its hooks don't run in the workspace, its hooks become an error. |
+| T13 | Gemini CLI: the four events, subagents' calls (undocumented), timeouts in ms, and the warning on a changed command. Blocked with no asink (exit 127); goes ahead on a crash (exit 1); the maximum timeout; `PYTHONPATH` from a project `.env`. Answered on 2026-12-23: in an untrusted folder, no global hook ran. | Before phase 1, with an account Gemini CLI serves | Gemini CLI's rows. If subagents' calls skip `BeforeTool`, gates there become an error. |
+| T14 | Antigravity: the four events, deny at exit 0, and whether `Stop` fires for subagents. Partly answered on 2026-12-23: 1.6.1 runs a global hook in `~/.gemini/config`. Still to do: the folder a project's entry runs in, and the input's `cwd`; the maximum timeout; a broken pipe; on Windows, a planted `asink.cmd`. | Before phase 1 | Antigravity's rows. If a project's entry runs where asink can't find the project, its hooks become an error. |
 | T15 | Does the Agents Window run a project's `.cursor/hooks.json` before the workspace is trusted? | Before phase 1 | The Agents Window's row in the gates table, and the README |
 | Codex `onFailure` | When a Codex release documents `onFailure: "block"` for project hooks, and T12 shows older versions ignore it | On each asink release | Codex gates fail closed even when asink can't start |
 | Packages | Packages bring **no hooks in their first release** (the hooks security review's recommendation). Later, only with: an opt-in by package and hook name in your own `agents.toml`; the lock file pinning each package's hooks and files by hash, inside the fingerprint; no automatic fetch or update; no `--global` hooks from a package; and the README saying a package hook runs as the project's own code. | With the packages design | Whether code from another repository can run through asink |
-| Module size | `cli.py` passed 990 lines, the point this document set to revisit one module, in 0.15.1, with 995, and has 1,268 with 0.16.0. Hooks phase 1 would add about 270. Split it, and where? The architect's recommendation is [below](#recommendation-splitting-clipy). | The owner, with `tech-lead`, before hooks phase 1 | CONTRIBUTING.md's "All the code is in `src/asink/cli.py`", and the Program shape decision |
-| Python's environment on macOS | `-I` doesn't cover `PYTHONEXECUTABLE`, or on some Pythons `__PYVENV_LAUNCHER__`. They can point asink's Python at another virtualenv, one from uv included (tested on 2026-12-22: the first with 3.13.5 and 3.14.5, the second with 3.14.5 only). A comment in the code leaves these variables to each tool's own trust step, and says a project can set them through `env` in Claude Code's settings. That isn't a decision recorded here. **The key question: does any tool apply a project's environment before you trust the project?** If one does, this is urgent, since a cloned repository could then run its own code through your global hooks. Gemini CLI 0.71.1 doesn't, by its source: before trust it takes only four sign-in variables from `.env`. With its folder trust turned off, it applies nearly everything. Still to check: Claude Code (settings `env`, and `claude -p`, which treats every folder as trusted), Codex, both forms of Grok Build, and Antigravity. | `security-engineer`, before hooks phase 1, and at once if a tool does | Whether to accept it, or start global entries on macOS with `/usr/bin/env -u PYTHONEXECUTABLE -u __PYVENV_LAUNCHER__`, which worked with 3.14.5. Until then, "no project environment can take over its Python" (F1) doesn't hold on macOS. |
+| Module size | `cli.py` has 1,268 lines with 0.16.0, past the 990 this document set as the point to revisit one module. Hooks phase 1 would add about 270. It's being split now, along the modules [below](#splitting-clipy). | In progress, in a pull request that only moves code | CONTRIBUTING.md's "All the code is in `src/asink/cli.py`", and the Program shape decision, once it's merged |
+| `cwd` in Antigravity | Take a hook's `cwd` from each tool's input, as [proposed](#proposed-where-cwd-comes-from)? | The owner, before hooks phase 1 | The input a hook script gets |
+| Python's environment | Accept that three variables can make asink's Python run other code, and document it, as the `security-engineer` recommends [below](#pythons-environment)? | **Awaiting the owner**, before hooks phase 1 | If not accepted, global entries need a cleaned environment. `env -u` for the two Python variables alone doesn't do it. |
 | Windows | Running `run` lists on Windows: `.cmd` programs, and how each tool starts `asink hook` there. A quoting for an interpreter path with a space that every tool's shell reads the same way: 0.15.1 found none, so some tools' entries run asink by name there. | Before hooks ship, if a Windows machine is available | The README's hook section, and whether those entries can name asink's Python |
 
-### Recommendation: splitting cli.py
+### Python's environment
 
-Not decided. It's the architect's recommendation, for the owner to settle with `tech-lead`.
+**The question:** can a cloned repository run its own code through your global hooks, by setting a variable that asink's Python reads? The `security-engineer` answered it on 2026-12-23.
 
-**Split once, before hooks phase 1,** in a pull request that only moves code. 0.16.0 is merged, so nothing has to come first. Hooks then land in a module of their own. The boundaries follow who calls whom, so no import goes in a circle: each module imports only from those above it.
+**What can redirect asink's Python, despite `-I`:**
+- `PYTHONEXECUTABLE` and `__PYVENV_LAUNCHER__`. CPython reads both on every system, not only macOS. Tested on macOS. For Linux and Windows, worked out from CPython's `getpath.py`, run with mocks.
+- `OPENSSL_CONF`. It runs code in the real asink, since asink loads `hashlib`. So starting global entries with `env -u` for the two Python variables doesn't close this.
+
+**When a project's variables reach a global hook:**
+
+| Tool | Reached |
+|---|---|
+| Claude Code | after you trust the folder, and with `claude -p` |
+| Gemini CLI | after you trust the folder, with folder trust off, or with `--skip-trust` |
+| Codex | not reached |
+| Grok Build, Terminal UI | not reached |
+
+In no case found did they reach one before you, or a mode or setting you chose, treated the folder as trusted. By then, the project can run its own hooks anyway. This table doesn't cover the Agents Window or Antigravity.
+
+**Recommended by the `security-engineer`: accept it, and document it. The owner hasn't accepted it yet.** Reopen it if a tool:
+- applies a project's variables before you trust the project; or
+- passes them to global hooks where the project's own hooks stay off.
+
+Until the owner decides, F1 holds for a project's **folder**, not for its environment once a tool applies it.
+
+### Splitting cli.py
+
+**Being built now,** in a separate pull request that only moves code. It follows the modules the architect recommended, below. On 2026-12-23 the owner asked to go ahead with hooks, and this prepares for them. Until it's merged, everything is still in `cli.py`, and the [Components](#components) table describes that.
+
+**Split once, before hooks phase 1.** Hooks then land in a module of their own. The boundaries follow who calls whom, so no import goes in a circle: each module imports only from those above it.
 
 | Module | Holds | About |
 |---|---|---|
@@ -949,7 +996,9 @@ The sizes are counted from `cc92b00`, and rounded. The order of imports was chec
 - **Codex's shell on Windows** (found on 2026-12-22): this document said Codex runs hooks through cmd.exe. In its source, at 0.160.1 and 0.179.0 alike, it's PowerShell, and cmd.exe only where it finds none. Not run on Windows. The statements above are corrected, and D3 is amended for it.
 - **Gemini CLI's folder trust** (found on 2026-12-22): this document said it's off by default. In its source, at 0.71.1, it's on. The table of gates is corrected.
 - **The hooks design calls its function for asink's entries `_settings`,** a name the code now uses for reading one settings file. Phase 1 needs another name for one of them.
-- **Python's environment on macOS:** the code's comment on `-I` takes a position this document leaves open: see [Open questions](#open-questions).
+- **Python's environment** (corrected on 2026-12-23): this document said two variables could redirect asink's Python on macOS only. They can on every system, and `OPENSSL_CONF` can run code too. The code's comment on `-I` says macOS only for `__PYVENV_LAUNCHER__`, doesn't mention `OPENSSL_CONF`, and leaves all of it to each tool's own trust step. The owner hasn't accepted that yet: see [Python's environment](#pythons-environment).
+- **Gemini CLI's global hooks** (found on 2026-12-23): this document said they run in every session. In an untrusted folder, no global hook ran at all. The table of gates is corrected.
+- **Antigravity's working folder** (found on 2026-12-23): the hooks design takes `cwd` from asink's own working folder. Antigravity 1.6.1 ran a global hook in `~/.gemini/config`, so `cwd` would be wrong there. The fix is [proposed](#proposed-where-cwd-comes-from), and waits for the owner.
 - **Checked against the code at `cc92b00`:** the copy paths, the hook files, events and matchers, the reply shapes, the grant and limits tables, the link rule, the exit codes and the messages quoted here. Beyond the points in this section, no other drift was found.
 - **The 0.16.0 word table contradicted the limits table** (found on 2026-12-22): it let Grok Build take `edit` with `shell`. The limits table was right, and the code follows it.
 - **0.15.0 is tagged at `df419a8`, not `bf899ec`** (found on 2026-12-21, while designing hooks). The commits after `bf899ec` add 33 lines (668, against 635). None of it changes a contract above. What they add, which this document describes only in part:

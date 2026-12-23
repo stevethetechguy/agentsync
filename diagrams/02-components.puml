@@ -74,7 +74,7 @@ fingerprint ..> guard : .asink/hooks/
 
 note bottom of limits
   Green: added in 0.15.1, tagged at cf87f89.
-  Grey: added in 0.16.0, built and merged, not released yet.
+  Grey: added in 0.16.0, released on 2026-12-22.
   Blue, dotted arrows: hooks, approved 2026-12-21, not built.
   The Hook installer's settings code moves
   into Hook entries (hooks D2).
