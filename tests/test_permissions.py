@@ -253,14 +253,15 @@ def test_allow_for_ordinary_commands_is_fine(command):
 
 def test_check_never_shows_what_could_be_a_key_in_your_own_rules(home, capsys):
     secrets = [KEY, "a1B2c3D4e5F6g7H8", "123e4567-e89b-12d3-a456-426614174000", "hunter2"]
-    rules = [f"Bash(x {KEY}:*)", f"Bash(x --a={secrets[1]}:*)", f"Bash(x {secrets[2]}:*)", "Bash(x --token=hunter2:*)", "Bash(git fetch:*)"]
+    rules = [f"Bash(x {KEY}:*)", f"Bash(x --a={secrets[1]}:*)", f"Bash(x {secrets[2]}:*)", "Bash(git fetch:*)", "Bash(gh auth login:*)", "Bash(x --password:*)"]
+    rules += [f"Bash(x {secret}:*)" for secret in ("--token=hunter2", "--password hunter2", "--api-key hunter2 -v", "--auth hunter2", "password hunter2", "password:hunter2", "https://a:hunter2@b")]
     write(home / CLAUDE, json.dumps({"permissions": {"deny": rules}}))
     define(home, PUSH)
     for command in (["check"], ["sync"], ["check"], ["sync"]):
         (home / RECORD).unlink(missing_ok=True)
         _, out, err = run(capsys, *command)
         assert not any(secret in out + err for secret in secrets)
-        assert command == ["sync"] or "deny git fetch, " in out and "4 not shown, in case they hold a key." in out
+        assert command == ["sync"] or "deny git fetch, deny gh auth login, deny x --password, " in out and "10 not shown, in case they hold a key." in out
 
 
 @pytest.mark.parametrize("name, tool, rel", [("CLAUDE_CONFIG_DIR", "claude-code", CLAUDE), ("CODEX_HOME", "codex", CODEX)])

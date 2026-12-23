@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .entries import _read_settings, _settings, _settings_text
 from .hooks import by_hand
-from .mcp import _has_secret
+from .mcp import _has_secret, _secret_name
 from .paths import TOOLS, _apply, _command, _inside, _message, _named, _read, _short, escaped, shown, tighten
 from .source import NAME, NOT_SHOWN, SOURCE, WINDOWS_DEVICE, _read_source, _safe, check_tools, has_key, load_config, parse_sections, random_looking
 
@@ -568,6 +568,9 @@ def _yours_notes(root: Path, plans: dict[str, FilePlan], defined: bool, record: 
 
 def _maybe_key(command: str) -> bool:
     """Whether a rule of yours could have a key in it. Hiding one costs less than refusing one, so this is wider than _check_commands."""
+    words = re.split("[ =:]", command)  # so --password x, --password=x and password:x are all a name, then its value
+    if any(_secret_name(word, argument=not word.startswith("-")) for word in words[:-1]):
+        return True
     return _safe(command) != _named(command) or random_looking(command) or _has_secret(command, argument=True)
 
 
