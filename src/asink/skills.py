@@ -192,15 +192,16 @@ def _filled_in(where: str, text: str) -> list[str]:
         _check_open(where, version)
         versions.append(version)
         if len(versions) > 5:  # each is as long as the skill
-            raise ValueError(f"{where}: has too many names such as $1 or $ARGUMENTS inside one another for asink to check. Take some out.")
+            raise ValueError(f"{where}: has names such as $1 or $ARGUMENTS more than 4 deep inside one another, too many for asink to check. Take some out.")
     return versions
 
 
 def _check_open(where: str, text: str) -> None:
     """An error if a line has more than MOST_OPEN of $ARGUMENTS[ or ${CLAUDE_ with nothing to end them."""
     for start, end in (("$ARGUMENTS[", "]"), ("${CLAUDE_", "}")):
-        if text.count(start) > MOST_OPEN and any(line.count(start, line.rfind(end) + 1) > MOST_OPEN for line in text.split("\n")):
-            raise ValueError(f"{where}: has too many of {start} on one line with no {end} after them for asink to check. Take some out.")
+        for number, line in enumerate(text.split("\n"), 1) if text.count(start) > MOST_OPEN else ():
+            if line.count(start, line.rfind(end) + 1) > MOST_OPEN:
+                raise ValueError(f"{where}: line {number} has too many of {start} with no {end} after them for asink to check. The limit is {MOST_OPEN}. Take some out.")
 
 
 def _outside(path: str, before: str, inside: set[str]) -> bool:
