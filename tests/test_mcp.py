@@ -284,7 +284,9 @@ def test_a_plain_url_is_fine(url):
     )),
     *((f"command = 'x'\nargs = {args}", "hunter2") for args in (
         "['--api-key', 'hunter2']", "['--token=hunter2']", "['--accessToken', 'hunter2']", "['-e', 'GITHUB_TOKEN=hunter2']", "['--env=MY_SECRET=hunter2']",
-        "['--header', 'Authorization: Bearer hunter2']", "['-H', 'Authorization:Basic hunter2']", "['--header=X-Api-Key: hunter2']", "['X-Auth-Token:hunter2']",
+        "['--header', 'Authorization: Bearer hunter2']", "['-H', 'Authorization:Basic hunter2']", "['--header=X-Api-Key: hunter2']", "['X-Auth-Token:hunter2']", "['X-Auth-Token:12345']",
+        "['--header', 'Api-Key:hunter2']", "['-H', 'Api-Key:hunter2']", "['--header=Api-Key:hunter2']", "['-HApi-Key:hunter2']", "['proxy-authorization:hunter2']",
+        "['Api-Key: hunter2']",
         "['postgres://sam:hunter2@db.example.com/x']", "['https://hunter2@x.example.com']", "['https://x.example.com/?api_key=hunter2']",
     )),
     *((f"url = '{url}'", "hunter2") for url in (
@@ -344,7 +346,8 @@ def test_a_key_in_config_toml_isnt_repeated(home, capsys):
     ["-y", "@scope/server-files", "/srv/docs"], ["run", "--rm", "-i", "-e", "GITHUB_TOKEN", "ghcr.io/x/auth-token:latest"], ["--max-tokens", "4096"],
     ["--sort-key", "name"], ["--from", "git+ssh://git@github.com/x/y"], ["--token", "--verbose"], ["C:\\tools\\x"], ["disk-usage-report-tool"],
     ["--header", "Accept: text/plain"], ["localhost:8080"], ["token:8080"], ["my-secret:443/path"], ["https://x.example.com:8443/mcp"], ["pass://vault/item"],
-    ["C:\\token"], ["{\"apiKey\": \"x\"}"], ["pypi-query-mcp-server"], ["hf_transfer"], ["xai-grok-mcp"], ["@x/npm-registry"], ["sk-learn-tools"], ["sk-learn-tools-for-python-3"],
+    ["-v", "credentials:/root/.aws"], ["auth-token:latest"], ["--scope=token:read"], ["--filter=key:value"], ["token:/data"], ["--filter", "key: value"],
+    ["--note", "auth: oauth"], ["C:\\token"], ["{\"apiKey\": \"x\"}"], ["pypi-query-mcp-server"], ["hf_transfer"], ["xai-grok-mcp"], ["@x/npm-registry"], ["sk-learn-tools"], ["sk-learn-tools-for-python-3"],
     ["--auth", "oauth"], ["--auth=none"], ["--credentials", "/srv/creds.json"], ["--key", "id"], ["ASIAPACIFICREGIONS2026"],
 ])
 def test_ordinary_arguments_arent_taken_for_secrets(args):
@@ -406,22 +409,29 @@ def test_settings_taken_out_are_named_when_claude_code_then_fails(home, capsys):
     assert run(capsys, "sync")[1].count("so asink takes out oauth.") == 1
 
 
-@pytest.mark.parametrize("source, misfit", [("remote", 'env = { MODE = "hunter2" }'), ("remote", 'cwd = "hunter2"'), ("local", 'http_headers = { A = "hunter2" }'), ("local", 'auth = "hunter2"')])
+@pytest.mark.parametrize("source, name", [({"command": "local", "url": "remote"}[kind], name) for kind, names in mcp.CODEX_REFUSES.items() for name in names])
 @pytest.mark.parametrize("recorded", ["the same kind", "the other kind"])
-def test_check_catches_settings_codex_wont_start_with(home, capsys, source, misfit, recorded):
+def test_check_catches_settings_codex_wont_start_with(home, capsys, source, name, recorded):
     now, other = (REMOTE_ONE, LOCAL_ONE) if source == "remote" else (LOCAL_ONE, REMOTE_ONE)
     define(home, now if recorded == "the same kind" else other, tools=["codex"])
     sync(capsys)
     define(home, now, tools=["codex"])
     line = "url = 'https://x.example.com/mcp'" if source == "remote" else "command = 'npx'"
-    write(home / ".codex/config.toml", f"[mcp_servers.x]\n{line}\nunknown = 1\n{misfit}\n")
+    write(home / ".codex/config.toml", f"[mcp_servers.x]\n{line}\nunknown = 1\n{name} = \"hunter2\"\n")
     code, out, _ = run(capsys, "check")
-    name = misfit.split(" = ")[0]
     assert code == 1 and "hunter2" not in out
     assert f"error  out of date: MCP server x in ~/.codex/config.toml. It's a {source} server now, so asink takes out {name}, which" in out
     assert f"is a {source} server now, so asink takes out {name}. Add back" in sync(capsys)
     entry = servers_in(home, ".codex/config.toml")["x"]
     assert name not in entry and entry["unknown"] == 1 and sync(capsys) == ""
+
+
+def test_your_own_identical_server_keeps_even_settings_codex_wont_start_with(home, capsys):
+    text = '[mcp_servers.x]\nurl = "https://x.example.com/mcp"\nenv = { MODE = "fast" }\n'
+    write(home / ".codex/config.toml", text)
+    define(home, REMOTE_ONE, tools=["codex"])
+    assert sync(capsys) == "" and (home / ".codex/config.toml").read_text(encoding="utf-8") == text
+    assert "out of date" not in run(capsys, "check")[1] and not (home / ".asink/mcp.json").exists()
 
 
 LOCAL_ONE, REMOTE_ONE = "[mcp.x]\ncommand = 'npx'\n", "[mcp.x]\nurl = 'https://x.example.com/mcp'\n"

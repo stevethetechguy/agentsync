@@ -41,7 +41,7 @@ EITHER_KIND = {
     "claude-code": ("timeout", "alwaysLoad"),
     "codex": (
         "enabled", "required", "startup_timeout_sec", "startup_timeout_ms", "tool_timeout_sec", "enabled_tools", "disabled_tools", "scopes",
-        "supports_parallel_tool_calls",
+        "supports_parallel_tool_calls", "startup_readiness", "omit_tools_from", "tool_input_schema_max_bytes",
     ),
     "gemini-cli": ("timeout", "includeTools", "excludeTools", "description"),
     "grok-build": ("disabled",),
@@ -49,7 +49,7 @@ EITHER_KIND = {
 }
 # What Codex 0.180.0 refuses on a server with command, and on one with url, besides the fields asink writes. It then doesn't start.
 CODEX_REFUSES = {
-    "command": ("http_headers", "bearer_token", "oauth_resource", "oauth", "auth"),
+    "command": ("http_headers", "http_headers_helper", "bearer_token", "oauth_resource", "oauth", "auth"),
     "url": ("env", "cwd", "bearer_token"),
 }
 # Names Claude Code keeps for its own servers, and refuses.
@@ -71,8 +71,11 @@ SECRET_NAME = re.compile(
 )
 # Names whose value is a secret in an address or a setting, but often a plain word or a path as an argument: --auth oauth.
 SECRET_OR_WORD = re.compile(r"credentials?$|^(?:key|auth)$")
-# Name: value, as a header is, after --header= or not. Not an address, a:// or a:8080.
-HEADER = re.compile(r"""(?:--?[\w-]+=)?["']?([\w-]+)\s*:(?!//|\d{1,5}(?:/.*)?$)\s*\S""")
+# Name: value, as a header is, after --header= or -H or not. Not an address, a://b. With no space, as in auth-token:latest,
+# it's only a header by its name, or after --header or -H.
+HEADER = re.compile(r"""(--?[\w-]+=|-H)?["']?([\w-]+)\s*:(?!//)(\s*)\S""")
+REAL_HEADER = re.compile(r"(?:proxy-)?authorization|x-.+", re.IGNORECASE)
+HEADER_FLAGS = ("--header", "-H")
 ASSIGNED = re.compile(r"""([\w.-]+)(?=\s*=\s*["']?[^\s"'=])""")  # NAME=value, as in a query
 
 
@@ -150,7 +153,9 @@ def _check_command(command: object, args: object, where: str) -> None:
         after_flag = any(  # --api-key, then the key
             re.fullmatch(r"--?[\w.-]+", flag) and _secret_name(flag, argument=True) and value and not value.startswith("-") for flag, value in zip(values, values[1:])
         )
-        if after_flag or any(_has_secret(value, argument=True) or _secret_header(value) for value in values):
+        if after_flag or any(
+            _has_secret(value, argument=True) or _secret_header(value, argument=True, before=before) for before, value in zip(["", *values], values)
+        ):
             raise ValueError(f"{where}: {key} has what looks like a secret. Keep it in a variable the program reads, and list that variable's name in env. {NOT_SHOWN}")
 
 
@@ -196,9 +201,13 @@ def _secret_name(name: str, argument: bool = False) -> bool:
     return bool(SECRET_NAME.search(letters) or not argument and SECRET_OR_WORD.search(letters))
 
 
-def _secret_header(value: str) -> bool:
-    header = HEADER.match(value)
-    return bool(header) and _secret_name(header[1])
+def _secret_header(value: str, argument: bool = False, before: str = "") -> bool:
+    """Whether text is a header with a secret in it. before is the argument before it."""
+    if not (found := HEADER.match(value)):
+        return False
+    flag, name, space = found.groups()
+    header = space or REAL_HEADER.fullmatch(name) or before in HEADER_FLAGS or (flag or "").rstrip("=") in HEADER_FLAGS
+    return bool(header) and _secret_name(name, argument)
 
 
 def _has_secret(value: str, argument: bool = False) -> bool:
