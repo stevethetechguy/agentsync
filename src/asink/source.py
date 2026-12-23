@@ -117,6 +117,9 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False, home: b
     """The agents in an agents file. Only the one in your home folder can have [mcp.<name>] sections too, which mcp.py reads."""
     data = parse_sections(text, filename)
     for key in data:
+        if key == "skills":
+            _check_skills(data[key], filename, local)
+            continue
         if key == "mcp" and home:
             continue
         if key == "mcp":
@@ -125,7 +128,10 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False, home: b
                 "bring one. Define them in [mcp.<name>] sections in ~/.asink/agents.toml, then run asink sync --global."
             )
         if key != "agents":
-            raise ValueError(f"{filename}: unknown section {_safe(key, "'")}. Agents go in [agents.<name>] sections.")
+            raise ValueError(
+                f"{filename}: unknown section {_safe(key, "'")}. Agents go in [agents.<name>] sections, [skills] turns on copying skills, "
+                "and MCP servers go in [mcp.<name>] sections in ~/.asink/agents.toml."
+            )
     sections = data.get("agents", {})
     if not isinstance(sections, dict):
         raise ValueError(f"{filename}: agents must be [agents.<name>] sections")
@@ -169,6 +175,16 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False, home: b
             model=fields.get("model", {}),
         ))
     return agents
+
+
+def _check_skills(skills: object, filename: str, local: bool) -> None:
+    if local:
+        raise ValueError(f"{filename}: skills can't be local, since their copies are committed. Put [skills] in {SOURCE}.")
+    for key in skills if isinstance(skills, dict) else ():
+        if key != "copy":
+            raise ValueError(f"{filename}: [skills]: unknown field {_safe(key, "'")}. The only field is copy.")
+    if not isinstance(skills, dict) or not isinstance(skills.get("copy"), bool):
+        raise ValueError(f"{filename}: [skills]: needs copy = true, to copy the skills in .agents/skills to Claude Code, or copy = false.")
 
 
 def _check_can(can: object, where: str) -> None:

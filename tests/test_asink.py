@@ -2958,7 +2958,7 @@ def test_every_write_and_removal_goes_through_the_symlink_check():
         r"|\bos\.(replace|remove|unlink|rename|renames|rmdir|removedirs|mkdir|makedirs|symlink|link|truncate)\("
         r"|\bshutil\.(copy\w*|move|rmtree)\(|\bopen\("
     )
-    allowed = inspect.getsource(paths._write) + inspect.getsource(paths._remove)
+    allowed = inspect.getsource(paths._write) + inspect.getsource(paths._remove) + inspect.getsource(paths._contents)  # which only reads
     for module in Path(cli.__file__).parent.glob("*.py"):
         for line in module.read_text(encoding="utf-8").splitlines():
             if writes.search(line):

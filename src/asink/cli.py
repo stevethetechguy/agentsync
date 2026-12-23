@@ -21,9 +21,10 @@ from . import __version__
 from .entries import _check_hook_commands, _check_python, _hook_files, _hook_notice, _hook_problems, _sync_hooks
 from .mcp import report_servers, server_notice, sync_servers
 from .paths import (
-    CODEX_FOLDER, FLAT_HOOK_FILE, HOOK_FILES, MARKDOWN_FOLDERS, TOOLS, _apply, _at, _command, _copy_folders,
+    CODEX_FOLDER, FLAT_HOOK_FILE, HOOK_FILES, MARKDOWN_FOLDERS, TOOLS, _at, _command, _copy_folders,
     _from_home, _inside, _message, _named, _read, _real, escaped, find_root, is_home, shown,
 )
+from .skills import make_changes, plan_skills, report_skills, watched_skills
 from .source import CONFIG, LOCAL, LOCAL_SOURCE, SOURCE, Agent, check_tools, load_agents, load_config, read_agents
 
 GITIGNORE_HEADER = "# asink: local agents and their copies"
@@ -237,7 +238,7 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
     # The .gitignore lines go before the copies, so git never sees a local agent's. init adds them before there is one.
     if not is_home(root) and (files is not None or (root / LOCAL_SOURCE).is_file()) and (ignored := ignore_local(root)):
         changes[".gitignore"] = ignored
-    changes |= writes | dict.fromkeys(stale)
+    changes |= writes | dict.fromkeys(stale) | plan_skills(root, tools)
     for rel in changes:
         _inside(root, rel)
     _check_reach(root, tools, limited, stale, [agent.name for agent in agents if agent.limited])
@@ -470,7 +471,7 @@ def _stand_ins(windows: bool = os.name == "nt") -> set[str]:
 
 
 def sync(root: Path) -> list[str]:
-    return _apply(root, plan(root))
+    return make_changes(root, plan(root))
 
 
 def check(root: Path) -> list[str]:
@@ -498,6 +499,8 @@ def report(root: Path) -> tuple[list[str], bool]:
     if (root / LOCAL_SOURCE).is_file() and not is_home(root):
         lines.append(status(lambda: f"{LOCAL_SOURCE}: {count(read_agents(root, local=True), 'local ')}"))
     lines.append(status(lambda: f"{CONFIG}: {', '.join(load_config(root))}"))
+    if not any(line.startswith("error") for line in lines):
+        lines += report_skills(root, load_config(root))
     if any(line.startswith("error") for line in lines):
         return lines + ["       The copies are checked once the errors above are fixed."], False
     try:
@@ -512,13 +515,13 @@ def report(root: Path) -> tuple[list[str], bool]:
 
 
 def watch(root: Path, interval: float = 0.5, should_stop: Callable[[], bool] = lambda: False) -> None:
-    """Sync whenever .asink/agents.toml or .asink/agents.local.toml changes. Errors are printed, and the next save retries."""
+    """Sync whenever .asink/agents.toml, .asink/agents.local.toml or, with [skills], a skill changes. Errors are printed, and the next save retries."""
     last = None
     while not should_stop():
         try:
             # Compare contents, not timestamps: Windows updates a file's timestamp only
             # every ~16 ms, so a second quick save can keep the same one.
-            current = [_read(root / name) for name in (SOURCE, LOCAL_SOURCE)]
+            current = [_read(root / name) for name in (SOURCE, LOCAL_SOURCE)] + [watched_skills(root)]
             if current != last:
                 last = current
                 for change in sync(root):
@@ -583,7 +586,7 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
     if not (root / SOURCE).exists():
         files[SOURCE] = STARTER.format(sync=_command(root, "sync"))  # which has no agents
     # With the .gitignore lines and the copies, all checked, so a problem stops init before it changes any file.
-    return _apply(root, plan(root, tools, files))
+    return make_changes(root, plan(root, tools, files))
 
 
 def hook_reply(event: str, error: Exception) -> str:
@@ -669,7 +672,7 @@ def main(argv: list[str] | None = None) -> int:
     sync_command = commands.add_parser("sync", parents=[home], help="copy the agents in .asink/agents.toml into each tool's folder")
     sync_command.add_argument("--hook", metavar="EVENT", help="for the tools' hooks, with the tool's event or antigravity: print nothing, or a problem as JSON for the AI and you, and exit 0")
     commands.add_parser("check", parents=[home], help="report on asink's files and the copies, and exit 1 if anything is wrong")
-    commands.add_parser("watch", parents=[home], help="sync on every change to .asink/agents.toml until Ctrl+C")
+    commands.add_parser("watch", parents=[home], help="sync on every change to .asink/agents.toml, or to a skill it copies, until Ctrl+C")
     upgrade_command = commands.add_parser("upgrade", help="upgrade asink to the newest version, or to VERSION")
     upgrade_command.add_argument("version", nargs="?", metavar="VERSION", help="such as 0.12.0")
     commands.add_parser("help", help="show this help")
