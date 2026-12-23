@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from asink import cli
+from asink import cli, paths
 from asink.cli import ask_tools, check, find_root, init, parse_agents, render_codex, sync, watch
 
 QA = """
@@ -514,7 +514,7 @@ def test_a_write_that_stops_partway_leaves_the_file_as_it_was(tmp_path):
     copy = root / ".claude/agents/demo-builder.md"
     before = copy.read_text()
     with pytest.raises(UnicodeEncodeError):  # a character UTF-8 can't hold stops the write partway
-        cli._write(root, ".claude/agents/demo-builder.md", "half a copy\ud800")
+        paths._write(root, ".claude/agents/demo-builder.md", "half a copy\ud800")
     assert copy.read_text() == before
     assert [path.name for path in copy.parent.iterdir()] == ["demo-builder.md"]  # nothing left behind
 
@@ -577,7 +577,7 @@ def test_a_private_files_new_text_is_private_while_asink_writes_it(tmp_path, mon
         created[Path(file).name] = os.stat(file).st_mode & 0o777
         return handle
 
-    monkeypatch.setattr(cli, "open", opened, raising=False)
+    monkeypatch.setattr(paths, "open", opened, raising=False)
     umask = os.umask(0o022)
     try:
         init(root, ["claude-code"])
@@ -2951,10 +2951,11 @@ def test_every_write_and_removal_goes_through_the_symlink_check():
         r"|\bos\.(replace|remove|unlink|rename|renames|rmdir|removedirs|mkdir|makedirs|symlink|link|truncate)\("
         r"|\bshutil\.(copy\w*|move|rmtree)\(|\bopen\("
     )
-    allowed = inspect.getsource(cli._write) + inspect.getsource(cli._remove)
-    for line in inspect.getsource(cli).splitlines():
-        if writes.search(line):
-            assert line in allowed, line
+    allowed = inspect.getsource(paths._write) + inspect.getsource(paths._remove)
+    for module in Path(cli.__file__).parent.glob("*.py"):
+        for line in module.read_text(encoding="utf-8").splitlines():
+            if writes.search(line):
+                assert line in allowed, (module.name, line)
 
 
 # A program a cloned repo leaves where a hook could run it in asink's place.

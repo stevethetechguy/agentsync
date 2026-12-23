@@ -1,0 +1,250 @@
+"""Where asink's files and each tool's are, and reading, writing and naming them safely: the project's folder, the
+tools and their folders, the guard against symlinks out of the project, and paths and names in messages."""
+
+from __future__ import annotations
+
+import errno
+import json
+import os
+import re
+import shutil
+import time
+from pathlib import Path
+
+MARKDOWN_FOLDERS = {
+    "claude": ".claude/agents",
+    "cursor": ".cursor/agents",
+    "grok": ".grok/agents",
+    "gemini": ".gemini/agents",
+    "antigravity": ".agents/agents",
+}
+CODEX_FOLDER = ".codex/agents"
+# Each tool, as named in config.toml: its name on screen, the formats it reads agents in
+# (a key of MARKDOWN_FOLDERS, or "codex"), and the settings files that hold its hooks. Grok Build
+# comes as a Terminal UI, which reads .grok/, and an Agents Window, the former Cursor, which reads .cursor/.
+TOOLS = {
+    "claude-code": ("Claude Code", ["claude"], [".claude/settings.json"]),
+    "codex": ("Codex", ["codex"], [".codex/hooks.json"]),
+    "gemini-cli": ("Gemini CLI", ["gemini"], [".gemini/settings.json"]),
+    "grok-build": ("Grok Build", ["cursor", "grok"], [".grok/hooks/asink.json", ".cursor/hooks.json"]),
+    "antigravity": ("Antigravity", ["antigravity"], [".agents/hooks.json"]),
+}
+# In your home folder, Antigravity reads its agents and hooks from ~/.gemini/config/, not ~/.agents/.
+HOME_PATHS = {".agents/agents": ".gemini/config/agents", ".agents/hooks.json": ".gemini/config/hooks.json"}
+
+# The hooks init adds: each tool's settings file, the events that run a sync, and
+# the tool calls each event matches (None matches all).
+HOOK_FILES = {
+    ".claude/settings.json": {"SessionStart": None, "PostToolUse": "Write|Edit"},
+    ".codex/hooks.json": {"SessionStart": None, "PostToolUse": "apply_patch|Edit|Write"},
+    ".gemini/settings.json": {"SessionStart": None, "AfterTool": "write_file|replace"},
+    # Grok Build's Terminal UI reads .cursor/hooks.json too, and runs a hook it finds in both files
+    # once, since the event, command and matcher are the same. Both take the Agents Window's camelCase.
+    ".grok/hooks/asink.json": {"sessionStart": None, "postToolUse": "Write|Edit"},
+    ".cursor/hooks.json": {"sessionStart": None, "postToolUse": "Write|Edit"},
+    ".agents/hooks.json": {"SessionStart": None, "PostToolUse": "write_file|edit_file"},
+}
+# Antigravity's hooks file holds named groups of hooks, and asink's group is this one.
+GROUPED_HOOK_FILE, HOOK_GROUP = ".agents/hooks.json", "asink"
+# The Agents Window's file has a version, and one command in each entry, with no "hooks" list around it.
+FLAT_HOOK_FILE = ".cursor/hooks.json"
+
+
+def find_root(start: Path) -> Path:
+    """The project around start, so asink works from any subfolder: the nearest folder with a .git or
+    .asink/ of yours, below your home folder. Its .asink/ holds the agents for every project, and its
+    .git may hold your dotfiles, so your home folder is the project only when you're in it."""
+    start, home = start.resolve(), Path.home().resolve()
+    for folder in (start, *start.parents):
+        if folder == home:
+            return start
+        if _is_project(folder):
+            return folder
+    return start
+
+
+def _is_project(folder: Path) -> bool:
+    """Whether folder holds a .git, or an .asink/, of yours."""
+    return _yours(folder / ".git") or ((folder / ".asink").is_dir() and _yours(folder / ".asink"))
+
+
+def _yours(path: Path) -> bool:
+    """Whether path is there, and on macOS and Linux, owned by you, as git's safe.directory asks, so
+    another account can't make a shared folder such as /tmp your project by leaving a .git or .asink/ there."""
+    try:
+        owner = path.stat().st_uid
+    except OSError:  # not there
+        return False
+    return os.name == "nt" or owner == os.getuid()  # Windows gives files no owner id
+
+
+def is_home(root: Path) -> bool:
+    """Whether root is your home folder, which holds the agents for every project: asink
+    init --global, or any command run there. It has no agents.local.toml, since nothing
+    there is committed, and its hooks run asink sync --global, so they work in any project."""
+    return root.resolve() == Path.home().resolve()
+
+
+def _at(root: Path, rel: str) -> str:
+    """Where a tool reads rel: the same place in a project and in your home folder, except
+    for the few HOME_PATHS."""
+    return HOME_PATHS.get(rel, rel) if is_home(root) else rel
+
+
+def _command(root: Path, name: str) -> str:
+    return f"asink {name} --global" if is_home(root) else f"asink {name}"
+
+
+def shown(text: str, root: Path) -> str:
+    """A line of text for you or the AI. Characters that aren't printable, such as control
+    characters and every kind of line break, are escaped, so a file name can't add a line or send
+    your terminal escape codes. Paths in your home folder are written from ~/, so neither you
+    nor the AI takes ~/.asink/agents.toml for a project's .asink/agents.toml."""
+    text = "".join(char if char.isprintable() else ascii(char)[1:-1] for char in text)
+    return re.sub(r"(?<![\w/\\~])\.(?=[a-z])", "~/.", text) if is_home(root) else text  # not in C:\Users\sam\.claude
+
+
+def _copy_folders(root: Path) -> tuple[str, ...]:
+    """Where each tool reads its agents."""
+    return (*(_at(root, folder) for folder in MARKDOWN_FOLDERS.values()), CODEX_FOLDER)
+
+
+def _apply(root: Path, changes: dict[str, str | None]) -> list[str]:
+    """Make the changes plan() checked, and say what they were. Old files go first, so removing
+    Reviewer.md can't take the reviewer.md written in its place. A copy is written whole, and a
+    file of yours, such as .gitignore, updated."""
+    copies = _copy_folders(root)
+    said = [
+        f"{'removed' if text is None else 'updated' if rel.rpartition('/')[0] not in copies and (root / rel).exists() else 'wrote'} {_named(rel)}"
+        for rel, text in changes.items()
+    ]
+    for rel in [rel for rel, text in changes.items() if text is None]:
+        _remove(root, rel)
+    for rel, text in changes.items():
+        if text is not None:
+            _write(root, rel, text)
+    return said
+
+
+def _named(value: str, quote: str = "") -> str:
+    """A name or path from a file, for a message: as it is, in the quotes given, if it's plain, or
+    else in JSON's, so a newline, or words a cloned repo chose, can't pass for asink's own. In quotes
+    it's a value, not a path you need whole, so a very long one is cut short."""
+    value = _short(value) if quote else value
+    return f"{quote}{value}{quote}" if re.fullmatch(r"[A-Za-z0-9_./~-]+", value) else json.dumps(value, ensure_ascii=False)
+
+
+def _short(value: str) -> str:
+    return value if len(value) <= 100 else f"{value[:100]}..."
+
+
+def _from_home(path: Path) -> str:
+    """path, from ~/ if it's in your home folder, so a message doesn't tell the AI your user name."""
+    for home in (Path.home(), Path.home().resolve()):
+        if path.is_relative_to(home):
+            return Path("~", path.relative_to(home)).as_posix()  # ~ for your home folder itself
+    return path.as_posix()
+
+
+def _message(error: Exception) -> str:
+    """An error's text. One from the system, which names the files it was given with the whole path,
+    names them from ~/ instead, if they're in your home folder."""
+    if isinstance(error, OSError) and error.strerror and error.filename is not None:
+        paths = [_named(_from_home(Path(str(path)))) for path in (error.filename, error.filename2) if path is not None]
+        return f"{error.strerror}: {' -> '.join(paths)}"
+    return str(error)
+
+
+def _reason(error: Exception) -> str:
+    """What a reader found wrong. Text nested deeper than Python's stack goes is an error too, not a traceback."""
+    return "nested too deeply to read" if isinstance(error, RecursionError) else str(error)
+
+
+def _read(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+    except FileNotFoundError:  # a hook running at the same time has just removed it
+        return None
+
+
+def _real(path: Path) -> Path:
+    """path with every symlink in it followed, or an error where one can't be, as for a loop, or a
+    chain of them too long for the system to look up, where Python's lenient realpath would guess.
+    Only the part that doesn't exist yet, as for a file asink is about to write, is taken as it is."""
+    try:
+        if os.name == "nt":  # where realpath, for a link to nothing yet, can leave links in the path it gives
+            try:
+                return Path(os.path.realpath(path, strict=True))
+            except FileNotFoundError:
+                if path == path.parent:  # a drive that isn't there
+                    return path
+            # So the folder is followed first, then the link in it, if it's one, a step at a time.
+            path = _real(path.parent) / path.name
+            target = _link_target(path)
+            return path if target is None else _real(Path(os.path.normpath(path.parent / target)))
+        return Path(os.path.realpath(path, strict=os.path.ALLOW_MISSING))  # from Python 3.12.11 and 3.13.4
+    except RecursionError:  # Python 3.12's follows each link one call deeper, so 1,100 in a chain run out of stack
+        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path)) from None
+
+
+def _link_target(path: Path) -> str | None:
+    """Where the link at path leads, or None if there's no link."""
+    try:
+        target = os.readlink(path)
+    except OSError as error:
+        # 4390: Windows' error for a file that isn't a link, as one a hook running at the same time has just written
+        if isinstance(error, FileNotFoundError) or getattr(error, "winerror", None) == 4390:
+            return None
+        raise
+    # Windows gives a full path as \\?\C:\... or \\?\UNC\server\..., and _inside compares it with the project's, C:\...
+    if target.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + target.removeprefix("\\\\?\\UNC\\")
+    return target.removeprefix("\\\\?\\") if re.match(r"\\\\\?\\[A-Za-z]:", target) else target
+
+
+def _inside(root: Path, rel: str) -> Path:
+    """Where root / rel really is, for asink to read or change it there and nowhere else. In a
+    project, an error if a symlink takes it out of the project, as one a cloned repo commits could,
+    or into git's own files in .git."""
+    try:
+        place, project = _real(root / rel), _real(root)
+    except OSError as error:
+        raise ValueError(f"{_named(rel)} leads through symlinks asink can't follow ({error.strerror}), so asink won't touch it.") from None
+    if is_home(root):
+        return place
+    if not place.is_relative_to(project):
+        raise ValueError(f"{_named(rel)} leads to {_named(_from_home(place))}, out of the project, through a symlink, so asink won't touch it.")
+    if ".git" in (part.casefold() for part in place.relative_to(project).parts):  # .GIT too, where it's the same folder
+        raise ValueError(f"{_named(rel)} leads to {_named(place.relative_to(project).as_posix())}, among git's own files, through a symlink, so asink won't touch it.")
+    return place
+
+
+def _write(root: Path, rel: str, text: str) -> None:
+    """Write a new file beside the old one, then move it into place, so asink running in another
+    hook never reads half a file. A symlink is followed, and stays one, as dotfiles need."""
+    place = _inside(root, rel)
+    place.parent.mkdir(parents=True, exist_ok=True)
+    new = place.with_name(f".{place.name}.{os.urandom(4).hex()}.tmp")  # starts with a dot, so plan() skips it
+    mode = place.stat().st_mode & 0o777 if place.exists() else 0o666  # yours, so a file you keep private stays so
+    try:
+        # "x" never opens a symlink left there. surrogateescape writes back bytes that weren't UTF-8.
+        made = lambda path, flags: os.open(path, flags, mode)  # private from the start, before it holds any text
+        with open(new, "x", encoding="utf-8", errors="surrogateescape", newline="\n", opener=made) as file:
+            file.write(text)
+        if place.exists():
+            shutil.copymode(place, new)  # exactly, as your umask may have left out some of it
+        for wait in (0.05, 0.1, 0.2, 0.4):  # Windows can't replace a file another hook has open, so wait a moment
+            try:
+                return os.replace(new, place)
+            except PermissionError:
+                time.sleep(wait)
+        os.replace(new, place)
+    finally:
+        new.unlink(missing_ok=True)
+
+
+def _remove(root: Path, rel: str) -> None:
+    """Remove a file from the folder it's really in, and if it's a symlink, the link itself, not
+    the file it leads to, which would leave a link to nothing in the way of a new copy."""
+    folder, _, name = rel.rpartition("/")
+    (_inside(root, folder) / name).unlink(missing_ok=True)  # missing_ok: a hook running at the same time may have removed it
