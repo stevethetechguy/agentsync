@@ -205,9 +205,11 @@ description: "Writes release notes. Use when: a version is ready."
 
 - **Write each field on one line,** in double quotes if it has a colon or another symbol YAML reads. Only the lines of `metadata` go below it, indented. The name is the folder's: lowercase letters, digits and hyphens.
 - **Any other field is an error.** Some give a skill power: `allowed-tools` lets it use tools without asking, and `hooks` runs commands. The rest, such as `model`, work in only some tools.
-- **Anything else that could run a command by itself is an error too:** `` !`command` `` and a block that starts with ` ```! `, which Claude Code runs as it loads the skill, and a `.claude-plugin` or `.claude` folder, which can bring hooks or more skills. To use any of these, keep the skill only in `.claude/skills/`, where asink leaves it alone.
-- **Your own skills stay yours.** asink changes and removes only the copies it made, which it knows by a line at the top of their `SKILL.md`. If a skill of yours in `.claude/skills/` has the same name, or someone edited a copy or added a file to it, asink stops with an error that names it.
-- **A skill can't have links in it,** or be one, or have a file whose name some system can't hold. All of `.agents/skills/` can have up to 1,000 files and folders, and 16 MiB.
+- **Anything else that could run a command by itself is an error too:** `` !`command` `` and a block that starts with ` ```! `, which Claude Code runs as it loads the skill, and a `.claude-plugin` or `.claude` folder, which can bring hooks or more skills. In a command, the `!` starts a line or follows a space, so `println!` is fine. asink also looks for one that `$1`, `$ARGUMENTS` or `${...}` would complete, since Claude Code fills those in first.
+- **An `@path` to a file outside the skill is an error,** such as `@~/.ssh/config`, `@../notes.md` or `@.env`, since Claude Code can put that file into the skill's text. One in the skill, such as `@references/style.md`, is fine. asink can't tell `@README.md` from a name such as `@pytest.fixture`, so it lets both through.
+- **To use any of these,** keep the skill only in `.claude/skills/`, where asink leaves it alone.
+- **Your own skills stay yours.** asink changes and removes only the copies it made, which it knows by a line at the top of their `SKILL.md`. If a skill of yours in `.claude/skills/` has the same name, or someone edited a copy or added a file to it, asink stops with an error that names it. If you linked `.claude/skills/<name>` to the skill yourself, remove only the link. `.claude/skills` itself can be a link, but only to a folder that holds nothing but skills, and never to `.agents/skills`.
+- **A skill can't have links in it,** or be one, or have a file whose name some system can't hold, or that has more than plain letters, such as `café.md`. All of `.agents/skills/` can have up to 1,000 files and folders, and 16 MiB.
 - **Leave files that git ignores out of a skill.** They'd be in your copy but not in anyone else's, so `asink check` would fail for them. asink itself leaves out `__pycache__`, `.DS_Store`, `Thumbs.db`, and names that end in `.swp` or `~`.
 
 To stop, set `copy = false` or take the section out, and the next sync removes the copies.
@@ -251,6 +253,8 @@ Run `asink init --global` and `asink sync --global` with asink installed by uv o
 | Gemini CLI | `gemini-cli` | `.gemini/agents/<name>.md` | `.gemini/settings.json` |
 | Grok Build | `grok-build` | `.cursor/agents/<name>.md` and `.grok/agents/<name>.md` | `.grok/hooks/asink.json` and `.cursor/hooks.json` |
 | Antigravity | `antigravity` | `.agents/agents/<name>.md` | `.agents/hooks.json`, in a group named `asink` |
+
+With `[skills]` on, Claude Code gets a copy of each skill too, in `.claude/skills/<name>/`. The other tools read `.agents/skills/` itself: see [Skills](#skills).
 
 Grok Build comes in two forms. Its Terminal UI, the `grok` command, reads `.grok/`, and its Agents Window, which was Cursor, reads `.cursor/`. The Terminal UI reads `.cursor/hooks.json` too, but runs asink's hook only once, since it's the same in both files. Grok Build loads a project's agents, and runs its hooks, only once you trust the folder.
 
@@ -305,7 +309,7 @@ After an edit, Antigravity's AI sees the problem after the tool's own output, wh
 asink init      choose your tools, add sync hooks to their settings, then sync
 asink sync      copy the agents in .asink/agents.toml into each tool's folder
 asink check     report on asink's files and the copies, and exit 1 if anything is wrong
-asink watch     sync on every change to .asink/agents.toml until Ctrl+C
+asink watch     sync on every change to .asink/agents.toml, or to a skill it copies, until Ctrl+C
 asink upgrade   upgrade asink to the newest version, or to VERSION
 ```
 
