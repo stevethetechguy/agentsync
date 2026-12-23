@@ -78,6 +78,12 @@ def find_root(start: Path) -> Path:
     return start
 
 
+def project_here() -> Path | None:
+    """The project you're in, whose code mustn't run in every other one, or None outside a project, as in your home folder."""
+    project = find_root(Path.cwd())
+    return project if _is_project(project) and not is_home(project) else None
+
+
 def _is_project(folder: Path) -> bool:
     """Whether folder holds a .git, or an .asink/, of yours."""
     return _yours(folder / ".git") or ((folder / ".asink").is_dir() and _yours(folder / ".asink"))

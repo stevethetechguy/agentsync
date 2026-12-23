@@ -79,6 +79,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)  # or in a virtual environment
     for mark in hooks.AI_MARKS:  # the tests may be run by an AI tool
         monkeypatch.delenv(mark, raising=False)
     for module in (hooks, entries):
@@ -1172,3 +1173,108 @@ def test_asink_blocks_even_if_its_own_code_cant_run(tool, broken):
     start = f"import runpy, sys\n{broken}\nsys.argv = ['asink', 'hook', '--global', {tool!r}, 'before-tool']\nrunpy.run_module('asink', run_name='__main__')"
     ran = subprocess.run([sys.executable, "-c", start], input=json.dumps(INPUTS[tool]("ls")).encode(), capture_output=True, timeout=60)
     assert _blocks(tool, ran.returncode, ran.stdout, ran.stderr) and b"asink blocked this command" in ran.stdout + ran.stderr and b"Traceback" not in ran.stderr
+
+
+DEACTIVATE = "Deactivate the environment, so it's off your PATH, then run asink approve --global again, or write the program's full path in run."
+
+
+@not_on_windows
+@pytest.mark.parametrize("place", ["", "src/deep"])
+@pytest.mark.parametrize("way", ["a link, as python -m venv makes", "a file", "a linked folder on PATH", "a linked program on PATH"])
+def test_approve_refuses_a_program_inside_the_project_youre_in(home, capsys, terminal, tmp_path, monkeypatch, place, way):
+    project = home / "code/app"
+    (project / ".git").mkdir(parents=True)
+    (project / "src/deep").mkdir(parents=True)
+    planted = project / ".venv/bin/python3"
+    planted.parent.mkdir(parents=True)
+    if way.startswith("a link,") or way == "a linked folder on PATH":  # whose python3 is itself a link, to outside the project
+        planted.symlink_to(sys.executable)
+    else:
+        write(planted, "#!/bin/sh\necho '{}'\n")
+        planted.chmod(0o755)
+    first = planted.parent
+    if way == "a linked folder on PATH":
+        first = tmp_path / "linked"
+        first.symlink_to(planted.parent)
+    elif way == "a linked program on PATH":
+        first = tmp_path / "linked"
+        first.mkdir()
+        (first / "python3").symlink_to(planted)
+    good = tmp_path / "good"
+    good.mkdir()
+    (good / "python3").symlink_to(sys.executable)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(first), str(good)]))
+    monkeypatch.chdir(project / place)
+    define(home, section(run=["python3", "-I", "-B", ".asink/hooks/guard.py"]))
+    code, _, err = run(capsys, "approve")
+    assert code == 1 and "inside this project" in err and str(home) not in err
+    assert ("~/code/app/.venv/bin/python3" if first == planted.parent else str(first / "python3")) in err  # what was found
+    assert DEACTIVATE in err
+    assert terminal == [] and not (home / hooks.RECORD).exists()  # and the next one on PATH isn't taken instead
+    monkeypatch.setenv("PATH", str(good))  # deactivated
+    assert f"program: {good / 'python3'}" in approve(capsys)
+    assert "Don't force-push" in blocked(home, INPUTS["claude-code"]("git push --force"))
+
+
+@not_on_windows
+def test_a_full_path_into_a_project_is_yours_to_write(home, capsys, terminal, monkeypatch):
+    planted = home / "code/app/.venv/bin/python3"
+    planted.parent.mkdir(parents=True)
+    planted.symlink_to(sys.executable)
+    (home / "code/app/.git").mkdir()
+    monkeypatch.chdir(home / "code/app")
+    define(home, section(run=[str(planted), "-I", "-B", ".asink/hooks/guard.py"]))
+    assert f"program: {planted}" in approve(capsys)
+
+
+@not_on_windows
+def test_a_repository_of_your_dotfiles_doesnt_make_home_a_project(home, capsys, terminal, monkeypatch):
+    planted = home / ".local/bin/python3"
+    planted.parent.mkdir(parents=True)
+    planted.symlink_to(sys.executable)
+    (home / ".git").mkdir()
+    monkeypatch.setenv("PATH", str(planted.parent))
+    monkeypatch.chdir(home)
+    define(home, section(run=["python3", "-I", "-B", ".asink/hooks/guard.py"]))
+    assert f"program: {planted}" in approve(capsys)
+
+
+@not_on_windows
+@pytest.mark.parametrize("cwd", ["", "code/other"])
+@pytest.mark.parametrize("linked", ["", "PATH", "VIRTUAL_ENV"])
+def test_approve_refuses_a_program_in_an_active_environment_wherever_you_are(home, capsys, terminal, tmp_path, monkeypatch, cwd, linked):
+    venv, good = home / "code/app/.venv", tmp_path / "good"
+    for folder in (venv / "bin", good, home / "code/app/.git", home / "code/other/.git"):
+        folder.mkdir(parents=True)
+    for folder in (venv / "bin", good):
+        (folder / "python3").symlink_to(sys.executable)
+    (tmp_path / "linked").symlink_to(venv)
+    first = (tmp_path / "linked" if linked == "PATH" else venv) / "bin"
+    monkeypatch.setenv("PATH", os.pathsep.join([str(first), str(good)]))
+    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "linked" if linked == "VIRTUAL_ENV" else venv))
+    monkeypatch.chdir(home / cwd)
+    define(home, section(run=["python3", "-I", "-B", ".asink/hooks/guard.py"]))
+    code, _, err = run(capsys, "approve")
+    assert code == 1 and "inside the virtual environment that's active" in err and DEACTIVATE in err and str(home) not in err
+    assert terminal == [] and not (home / hooks.RECORD).exists()
+    define(home, section(run=[str(first / "python3"), "-I", "-B", ".asink/hooks/guard.py"]))  # its full path, which you wrote
+    assert f"program: {first / 'python3'}" in approve(capsys)
+    define(home, section(run=["python3", "-I", "-B", ".asink/hooks/guard.py"]))
+    monkeypatch.setenv("PATH", str(good))
+    monkeypatch.delenv("VIRTUAL_ENV")  # deactivated
+    assert f"program: {good / 'python3'}" in approve(capsys)
+
+
+@not_on_windows
+@pytest.mark.parametrize("active", [None, "", "gone"])
+def test_a_program_in_a_git_repository_such_as_homebrews_is_fine(home, capsys, terminal, tmp_path, monkeypatch, active):
+    brew = tmp_path / "homebrew/bin"
+    brew.mkdir(parents=True)
+    (tmp_path / "homebrew/.git").mkdir()
+    (brew / "python3").symlink_to(sys.executable)
+    monkeypatch.setenv("PATH", str(brew))
+    if active is not None:
+        monkeypatch.setenv("VIRTUAL_ENV", active and str(tmp_path / active))  # empty, or left over from one that was deleted
+    monkeypatch.chdir(home)
+    define(home, section(run=["python3", "-I", "-B", ".asink/hooks/guard.py"]))
+    assert f"program: {brew / 'python3'}" in approve(capsys)

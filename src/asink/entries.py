@@ -22,7 +22,7 @@ from .hooks import (
 )
 from .paths import (
     FLAT_HOOK_FILE, GROUPED_HOOK_FILE, HOOK_FILES, HOOK_GROUP, TOOLS, _apply, _at, _command, _from_home,
-    _is_project, _message, _named, _read, _reason, escaped, find_root, is_home, shown,
+    _message, _named, _read, _reason, escaped, is_home, project_here, shown,
 )
 from .source import CONFIG, load_config
 
@@ -325,8 +325,7 @@ def _check_python() -> None:
     # pipx run names a virtualenv in its cache with a hash. pipx install's, in venvs, is named asink-cli, with the --suffix you gave.
     if re.fullmatch(r"[0-9a-f]{15}(-[0-9a-f]{8})?", prefix.name) and (prefix / "pipx_metadata.json").is_file():
         raise ValueError(f"asink is running from pipx's cache, as pipx run runs it, and pipx deletes it after 14 days or sooner, so your global hooks would stop working. {install}.")
-    project = find_root(Path.cwd())
-    if not is_home(project) and _is_project(project) and prefix.is_relative_to(project):
+    if (project := project_here()) and prefix.is_relative_to(project):
         raise ValueError(
             f"asink is running on a Python inside this project, in {_named(_from_home(prefix))}. Your global hooks would run it "
             f"in every project, and this project's code can change it. {install} outside this project."
