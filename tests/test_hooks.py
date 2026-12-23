@@ -1079,6 +1079,42 @@ def test_a_tool_that_stops_asink_stops_the_script_too(home, capsys, terminal, tm
 
 
 @not_on_windows
+@pytest.mark.parametrize("starts", [True, False])
+@pytest.mark.parametrize("tool", ["claude-code", "antigravity"])
+def test_a_signal_while_the_script_is_starting_stops_it_too(home, capsys, terminal, tmp_path, tool, starts):
+    # The signal comes once the script has started, and before asink has its process, or knows that it couldn't start.
+    pid = tmp_path / "pid"
+    define(home, guard="import time\ntime.sleep(60)\n")
+    approve(capsys)
+    patch = f"""
+import os, signal, subprocess
+start = subprocess.Popen
+def popen(*given, **options):
+    process = start(*given, **options) if {starts} else None
+    open({str(pid)!r}, "w").write(str(process.pid if process else 0))
+    os.kill(os.getpid(), signal.SIGTERM)
+    for _ in range(1000):  # so that Python has run the handler
+        pass
+    if process is None:
+        raise OSError("couldn't start")
+    return process
+subprocess.Popen = popen"""
+    code, answer, err = hook(home, INPUTS[tool]("ls"), tool, patch=patch)
+    assert _blocks(tool, code, json.dumps(answer), err) and "asink was stopped before it had checked this command" in json.dumps(answer)
+    if not starts:
+        return
+    until = time.monotonic() + 5
+    while time.monotonic() < until:
+        try:
+            os.kill(int(pid.read_text()), 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.02)
+    os.kill(int(pid.read_text()), signal.SIGKILL)
+    pytest.fail("the script is still running")
+
+
+@not_on_windows
 def test_init_names_each_file_once(home, capsys, terminal):
     define(home)
     write(home / ".claude/settings.json", "{}")

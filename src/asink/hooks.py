@@ -453,6 +453,8 @@ class Runner:
         self.tool = tool
         self.hook = ""  # the one that's running
         self.process = None
+        self.starting = False  # a hook's program may be running, but asink doesn't have its process yet
+        self.signaled = False  # the tool stopped asink meanwhile
         self.start = time.monotonic()
         self.once = threading.Lock()  # taken to answer, and never given back
         self.timer: threading.Timer | None = None
@@ -469,7 +471,11 @@ class Runner:
         self.answer("asink ran out of time before the tool's limit")
 
     def stopped(self, *_: object) -> None:
-        """The tool is stopping asink. A hook's program is in a session of its own, so it would go on, with nothing to end it."""
+        """The tool is stopping asink. A hook's program is in a session of its own, so it would go on, with nothing to end it.
+        While one is starting, asink can't stop it yet, so run() calls this again once it can."""
+        if self.starting:
+            self.signaled = True
+            return
         if not self.once.locked():  # or an answer is being given, maybe by this very thread, and it stops the hook too
             self.answer("asink was stopped before it had checked this command")
 
@@ -539,7 +545,13 @@ class Runner:
             stdin.write(json.dumps(call).encode())
             stdin.seek(0)
             env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-            self.process = subprocess.Popen([program, *hook.run[1:]], cwd=home, env=env, stdin=stdin, stdout=stdout, stderr=stderr, start_new_session=True)
+            self.starting = True
+            try:
+                self.process = subprocess.Popen([program, *hook.run[1:]], cwd=home, env=env, stdin=stdin, stdout=stdout, stderr=stderr, start_new_session=True)
+            finally:  # even if it couldn't start
+                self.starting = False
+                if self.signaled:
+                    self.stopped()
             late = threading.Event()
             timer = threading.Timer(hook.timeout, lambda: (late.set(), self.stop()))  # wait(timeout) looks only every 50 ms
             timer.daemon = True
