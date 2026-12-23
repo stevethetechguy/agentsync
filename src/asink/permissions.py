@@ -31,6 +31,9 @@ GAPS = {"grok-build": "Grok Build's Agents Window", "antigravity": "the Antigrav
 # What asink writes for a command. In Claude Code, allow is written with " *", since Grok Build reads ":*" as the start of a word too, so
 # git push:* covers git pushx there. That's safe for ask and deny, where ":*" also makes sure a command with no arguments matches.
 CLAUDE_FORMS = {"allow": "{}({} *)", "ask": "{}({}:*)", "deny": "{}({}:*)"}
+# Claude Code takes Bash(timeout:*) for any call that sets its Bash tool's own timeout option, too. So a command that's only one of these words
+# would limit calls that have nothing to do with it. Not command, which it doesn't read that way.
+CLAUDE_OPTIONS = ("description", "timeout", "run_in_background", "dangerouslydisablesandbox")
 CODEX_DECISIONS = {"ask": "prompt", "deny": "forbidden"}
 # In Gemini CLI, the highest priority wins, up to 999, whatever the decision. So allow has the lowest, or it would beat a deny of yours, or a
 # tool you turned off. It's only for these modes, or it would hold in plan mode too.
@@ -166,6 +169,15 @@ def check_permissions(permissions: list[Permissions], tools: list[str]) -> None:
             goes.remove("grok-build")
             add = "Add claude-code to its tools" if item.tools and "claude-code" not in item.tools else f"Choose Claude Code too with {_command(Path.home(), 'init')}"
             problems.append(f"{where}: Grok Build takes these rules from Claude Code's settings, so it can't have them without Claude Code. {add}{_leave_out(goes, 1)}.")
+        options = [command for command in item.limits if command.lower() in CLAUDE_OPTIONS] if "claude-code" in goes else []
+        if options:
+            one = len(options) == 1
+            rest = [tool for tool in goes if tool not in ("claude-code", "grok-build")]  # which needs Claude Code's
+            problems.append(
+                f"{where}: {_listed(options)} {'is' if one else 'are'} also the name{'' if one else 's'} of {'an option' if one else 'options'} of Claude Code's own tool for commands, "
+                f"so a rule for {'it' if one else 'them'} there would limit other commands too. Add the word that comes next, as in timeout 60"
+                f"{f', or leave Claude Code out with tools = {json.dumps(rest)}' if rest else ''}."
+            )
         gaps = [tool for tool in GAPS if tool in goes and tool not in item.partial] if item.limits else []
         if gaps:
             accept = json.dumps([tool for tool in GAPS if tool in gaps or tool in item.partial])

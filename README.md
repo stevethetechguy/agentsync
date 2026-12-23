@@ -436,7 +436,7 @@ deny = ["terraform destroy"]
 tools = ["claude-code", "codex"]
 ```
 
-Then run `asink sync --global` in a terminal. It prints every rule it adds or takes out, and so does `asink init --global`. `asink check --global` says what's out of date, and changes nothing.
+Permissions need `asink init --global` first, once, since it asks which tools you use. Then run `asink sync --global` in a terminal. It prints every rule it adds or takes out, and so does `asink init --global`. `asink check --global` says what's out of date, and changes nothing.
 
 | Field | | |
 |---|---|---|
@@ -475,6 +475,7 @@ Or stop every push with `deny = ["git push"]`. To look for `--force` anywhere in
 - **`allow` doesn't go to Codex or Antigravity,** where it would also let the command run outside the sandbox. They may still ask, and `asink check --global` says so.
 - **`ask` and `deny` can't reach Grok Build's Agents Window or the Antigravity App.** So a section with either is an error for those tools until you list them in `partial`, or leave them out with `tools`. `asink check --global` reminds you of what you accepted.
 - **Grok Build needs Claude Code in the same section,** since it reads Claude Code's file. For the same reason, rules that go only to Claude Code reach Grok Build's Terminal UI too.
+- **`ask` or `deny` for only `timeout`, `description`, `run_in_background` or `dangerouslyDisableSandbox` is an error in Claude Code.** They're also options of its own tool for commands, so the rule would limit other commands too. Add the next word, such as `timeout 60`, or leave Claude Code out with `tools`.
 - **Claude Code has a second tool for commands, PowerShell,** which you can turn on outside Windows too. `ask` and `deny` cover both tools everywhere, and `allow` covers PowerShell only on Windows.
 - These are always the files in your home folder. asink doesn't follow `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, so a tool that does won't see the rules. `asink check --global` prints a note if one is set.
 

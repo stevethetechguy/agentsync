@@ -358,6 +358,19 @@ def test_a_command_in_two_lists_for_one_tool_is_an_error(home, capsys):
     sync(capsys)
 
 
+@pytest.mark.parametrize("word", ["timeout", "description", "run_in_background", "dangerouslyDisableSandbox", "TIMEOUT"])
+@pytest.mark.parametrize("kind", ["ask", "deny"])
+def test_a_limit_named_as_an_option_of_claude_codes_tool_is_an_error_there(home, capsys, kind, word):
+    define(home, section(partial=["grok-build", "antigravity"], **{kind: [word]}))
+    code, _, err = run(capsys, "sync")
+    assert code == 1 and f"{word} is also the name of an option of Claude Code's own tool" in err and not rules_only(home)
+    assert 'leave Claude Code out with tools = ["codex", "gemini-cli", "antigravity"].' in err
+    define(home, section(tools=["codex", "gemini-cli"], **{kind: [word]}))
+    sync(capsys)
+    define(home, section(tools=["claude-code"], **{kind: [f"{word} 60", "command", "time"]}))
+    sync(capsys)
+
+
 # Which rules are asink's.
 
 
