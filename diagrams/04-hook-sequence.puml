@@ -1,5 +1,5 @@
 @startuml
-title Hooks (approved 2026-12-21, not built; revision 2): a before-tool hook, with its error branches
+title Hooks (approved 2026-12-21, not built; revision 3): a before-tool hook, with its error branches
 
 participant "Coding tool" as tool
 participant "asink hook\n(Hook runner)" as runner
@@ -7,16 +7,16 @@ participant "Deadline timer\n(one writer)" as timer
 participant "Source reader" as reader
 participant "Hook fingerprint" as fp
 participant "Hook table" as table
-participant "Program resolver" as resolver
+database "Approved record\n(outside ~/.asink/)" as resolver
 participant "Your script\n(.asink/hooks/...)" as script
 
-tool -> runner : project: asink hook <tool> before-tool h<64 hex>\nglobal: <python> -I -m asink hook ~-~-global <tool> before-tool h<64 hex>\n(the tool's JSON on stdin)
+tool -> runner : project: asink hook <tool> before-tool\nglobal: <python> -I -m asink hook ~-~-global <tool> before-tool\n(the tool's JSON on stdin)
 
 alt asink can't start, or Python takes past the entry's margin to start
   runner --> tool : no answer
   note right of tool
     Blocked: Claude Code (onFailure), Codex (onFailure,
-    proposed as H2), Grok Build (failClosed),
+    H2), Grok Build (failClosed),
     Gemini CLI on macOS and Linux (exit 127 or 126 with text).
     Goes ahead: older Codex (with a notice), Antigravity (silently),
     Gemini CLI on Windows.
@@ -28,18 +28,18 @@ else asink runs
     runner --> tool : {} and exit 0: Grok Build's own entries run the hooks
   else
     runner -> reader : folders above with .asink/, yours, below home;\nagents file at most 1 MiB; only the [hooks] sections
-    runner -> fp : from the outermost in: check .asink/hooks/ with stat\n(16 MiB, 1,000 entries, no symlinks, no compiled Python),\nthen hash raw bytes
+    runner -> fp : check .asink/hooks/ with stat\n(16 MiB, 1,000 entries, no symlinks, no compiled Python),\nthen hash raw bytes, and compare the whole set\nwith the approved record
     runner -> table : place the tool name in an action;\nread the shell command as a non-empty string
-    alt TOML invalid, a hook invalid, no folder matches, a limit or refusal,\ninput unreadable, a key missing or of the wrong type, or a tool name in no action
+    alt TOML invalid, a hook invalid, the hooks aren't the approved ones, no record, a limit or refusal,\ninput unreadable, a key missing or of the wrong type, or a tool name in no action
       runner --> tool : block, with what went wrong and the fix\n(exit 2 and the tool's deny; exit 0 and the deny in Antigravity, and in Codex on Windows)
     else no hook matches this tool, event and action
       runner --> tool : {} and exit 0: the tool's own rules decide
     else hooks match
       runner -> timer : extend by the matching hooks' timeouts
       loop each matching hook, in the file's order
-        runner -> resolver : run[0]: absolute PATH entries only, never the current folder
-        alt not found
-          runner --> tool : block: program not found
+        runner -> resolver : the program's absolute path, as approved
+        alt the program is gone
+          runner --> tool : block: the program is gone
         else found
           runner -> script : start the absolute path with run's items, no shell, its own process group,\nin the folder that holds .asink/; stdin, stdout, stderr through temporary files
           alt crash, an exit other than 0 or 2, past its timeout, or an answer\noutside the contract ({"block": null}, two objects, a BOM, over 1 MiB...)

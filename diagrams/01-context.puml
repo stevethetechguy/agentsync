@@ -19,7 +19,7 @@ you --> asink : init, sync, check, watch, upgrade
 ci --> asink : asink check\n(exit 1 if anything is wrong)
 tools --> asink : hook: asink sync ~-~-hook <event>\nat session start, after an AI edit
 asink --> tools : hook reply: nothing,\nor the problem as JSON
-tools --> asink : Hooks: asink hook <tool> <event> <fingerprint>,\nwith the tool's own JSON on stdin
+tools --> asink : Hooks: asink hook <tool> <event>,\nwith the tool's own JSON on stdin
 asink --> scripts : Hooks: runs the hooks that match,\nwith one JSON shape for every tool
 asink --> tools : Hooks: the scripts' answer in the tool's format:\nnothing, block, context, or keep working
 tools --> ai : shows the problem,\nwhich the AI can fix

@@ -19,6 +19,7 @@ package "entries.py" {
 package "hooks.py (Hooks, not built)" {
   [Hook fingerprint\nhook_fingerprint\n(Hooks)] as fingerprint #DDEEFF
   [Hook table\nevents, matchers, input keys,\nanswers per tool (Hooks)] as table #DDEEFF
+  [Approval\nasink approve, and its record\n(Hooks)] as approval #DDEEFF
   [Hook runner\nrun_hooks: asink hook,\nto a deadline, one writer\n(Hooks)] as runner #DDEEFF
   [Program resolver\nfind_program: absolute\nPATH entries only (Hooks)] as resolver #DDEEFF
 }
@@ -61,7 +62,7 @@ report --> reader
 report --> plan
 report --> standins
 report --> settings : check ~-~-global: entries\ninit would change
-report ..> fingerprint : the fingerprint line
+report ..> approval : approved or not
 plan --> reader
 plan --> render
 plan --> owner
@@ -73,7 +74,6 @@ links --> guard
 plan ..> entries : each tool's settings
 render --> grants
 entries ..> table
-entries ..> fingerprint
 entries ..> command : global hook entries
 reader --> guard : never through a symlink\nout of the project
 writer --> guard
@@ -81,7 +81,10 @@ runner ..> reader : the [hooks] sections only
 runner ..> fingerprint : checked before\nany script runs
 runner ..> table : read the tool's input,\nwrite its answer
 runner ..> reply : report a failure where\nnothing can be blocked
-runner ..> resolver : run[0]
+main ..> approval : asink approve
+approval ..> fingerprint
+approval ..> resolver : run[0]
+runner ..> approval : is this set approved?
 fingerprint ..> guard : .asink/hooks/
 
 note bottom of limits
