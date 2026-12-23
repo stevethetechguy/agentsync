@@ -99,7 +99,7 @@ The sync hooks are built. The rows about your own hooks are **Planned**: step 1 
 | The same, for a hook in a project, on Windows | `sync`, `check` and `init` report one. `NoDefaultCurrentDirectoryInExePath` stops it, if you set it. | Partly |
 | A project's environment variables make asink's Python run other code | `-I` stops most. The rest work only once the tool treats the project as trusted. | Partly |
 | A cloned repository adds or changes one of your hooks | Hooks come only from `~/.asink/`, and the command names no project | Mitigated |
-| **A project's settings switch your hooks off** | In Antigravity, asink's hook gets a group of its own, with a random name (proposed). Nothing stops it in Claude Code, or in a Codex project you trust. | Partly |
+| **A project's settings switch your hooks off** | In Antigravity, asink's hook gets a group of its own, with a random name (decided, and waiting for one test in the real tool). Nothing stops it in Claude Code, or in a Codex project you trust. | Partly |
 | A changed, added or missing hook runs, or opens the gate, under an old approval | asink compares every hook and script with what you approved, and blocks on any difference | Mitigated |
 | A session's environment points asink at another record of approvals | Your home folder comes from the system's account database. If `HOME` disagrees, asink blocks. | Mitigated |
 | The AI approves its own hook | `asink approve` needs a terminal, and refuses where an AI tool's variables are set. An AI that acts as you can get past both. | Partly |
@@ -111,9 +111,9 @@ The sync hooks are built. The rows about your own hooks are **Planned**: step 1 
 
 | Threat | Mitigation | Status |
 |---|---|---|
-| A pull request publishes a release or reads a secret | Tests get read access only, and there's no stored PyPI token. Publishing needs a `v*` tag on `main`. | Mitigated |
-| An action or build tool turns hostile | Actions are pinned to commits and `setuptools` to a version, and the jobs that run the tests and the build can't publish. A hostile build tool could still change the package that's then published. | Partly |
-| The maintainer's GitHub or PyPI account is taken over | Release tags can't be moved or deleted. A new one could still be published. | Open |
+| A pull request publishes a release or reads a secret | Tests get read access only, and there's no stored PyPI token. Publishing needs a `v*` tag on `main`, and the maintainer's approval. | Mitigated |
+| An action or build tool turns hostile | Actions are pinned to commits and `setuptools` to a version, and the jobs that run the tests and the build can't publish. A hostile build tool could still change the package, and approving a release wouldn't show that. | Partly |
+| The maintainer's GitHub or PyPI account is taken over | Release tags can't be moved or deleted, and each release waits for the maintainer's approval. Someone in the maintainer's account could give it. | Open |
 
 ## Accepted risks
 
@@ -124,8 +124,9 @@ The sync hooks are built. The rows about your own hooks are **Planned**: step 1 
 | Risk | Why | Accepted | Revisit when |
 |---|---|---|---|
 | A project's environment can take over asink's Python in a home hook | By then the tool trusts the project, which can run its own hooks anyway | Maintainer, 2026-12-23 | A tool applies a project's variables before you trust it, or while its hooks stay off |
-| A project's settings can switch your hooks off, without the tool saying so | The switch is the tool's, and asink's hook can't report that it didn't run | **Proposed** | A tool lets your own settings win, or hooks start in projects |
-| Antigravity lets a command through if asink can't start, as do older versions of Codex | The tool has no setting for it, or ignores it. The README and `check` say so. | **Proposed** | Antigravity adds one |
+| A project's settings can switch your hooks off, without the tool saying so | The switch is the tool's, and asink's hook can't report that it didn't run | Maintainer, 2026-12-23 | A tool lets your own settings win, or hooks start in projects |
+| Codex before 0.173.0 lets a command through if asink can't start | It ignores the setting that blocks. asink warns, and still adds the hook, which works as long as asink starts. | Maintainer, 2026-12-23 | Few people use those versions |
+| Antigravity lets a command through if asink can't start | It has no setting for it. The README and `check` say so. | **Proposed** | Antigravity adds one |
 | An AI with a shell can act as you: edit `~/.asink/`, or run `asink sync --global` | asink can't tell it from you. The tool's permissions can. | **Proposed** | A tool offers a way to tell them apart |
 | `asink approve` records a program's path, not its contents, nor what a script loads from elsewhere | It would block after every update of Python or Node | **Proposed** | Hooks start in projects |
 | A skill's `@path` after a quote or closing bracket can pass | Claude Code doesn't seem to read one there, though its docs don't say. A repository can commit `.claude/skills/` itself anyway. | **Proposed** | Claude Code documents where an `@path` counts |
@@ -147,7 +148,7 @@ The sync hooks are built. The rows about your own hooks are **Planned**: step 1 
 | Hooks switched off by a project (**Planned**) | The random group name in Antigravity, and the README's wording | A real run in each tool on each release |
 | Copies out of date | `asink check` in CI, or as a pre-commit hook | Your own project's setup |
 
-Not automated: no linter, secret scan or dependency scan runs in CI. Every row that depends on a tool's behaviour can go stale when that tool updates.
+Not automated: no linter or dependency scan runs in CI. GitHub scans the repository for secrets. Every row that depends on a tool's behaviour can go stale when that tool updates.
 
 ## Secrets handling
 
@@ -156,6 +157,7 @@ Not automated: no linter, secret scan or dependency scan runs in CI. Every row t
 - **The approval record** (**Planned**) is in `~/.local/state/asink/`, also private. It holds hashes and program paths, not scripts. It's outside `~/.asink/` so it doesn't travel with your dotfiles.
 - **Your hook scripts** (**Planned**) get the tool's environment, secrets included, as any hook does.
 - **Releases** use PyPI's trusted publishing, so no token is stored or rotated.
+- **This repository** has GitHub's secret scanning and push protection on. They catch known kinds of keys only.
 - **If a secret gets out,** rotate it first. Deleting it from a file doesn't take it back, and it stays in git's history.
 
 ## Supply chain
@@ -163,7 +165,7 @@ Not automated: no linter, secret scan or dependency scan runs in CI. Every row t
 - **One runtime dependency,** `questionary`, and what it needs. It loads only for the checkboxes in `init`, never in a hook. Users get the newest version that fits, not the one in `uv.lock`.
 - **Actions** are pinned to commits. Dependabot proposes updates weekly, a week after each comes out.
 - **CI permissions** start from none. Each job lists what it needs. Only the PyPI job can ask for a publishing identity, and only the GitHub Release job can write to the repository.
-- **Releases** run every test first, on macOS, Linux and Windows, then build without a cache.
+- **Releases** run every test first, on macOS, Linux and Windows, then build without a cache, and wait for the maintainer's approval before publishing.
 - **`main`** takes changes only through a pull request whose tests pass. It needs no second reviewer, since there's one maintainer.
 
 ## Deliberately not
