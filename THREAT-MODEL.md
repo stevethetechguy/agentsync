@@ -165,7 +165,7 @@ Your own hooks are in your home folder only. They run before a shell command, an
 | A skill's `@path` after a quote or closing bracket can pass | Claude Code doesn't seem to read one there, though its docs don't say. A repository can commit `.claude/skills/` itself anyway. | Maintainer, 2026-12-23 | Claude Code documents where an `@path` counts |
 | A skill's folder, swapped for a link and back while asink reads it, can bring in outside text | It needs a program already running as you | Maintainer, 2026-12-23 | Skills are read from anywhere but your own files |
 | A link swapped in between asink's check and its read is followed | It needs a program already running as you, or another account that can write to the project, at that moment | Maintainer, 2026-12-23 | Python can open a path without following any link on Windows |
-| A project's folder whose full path is on your `PATH` can hold a program that asink runs as uv, pipx, `claude` or `codex` | You, or a tool you use, put it there, and your own shell would run that program too | Not yet: proposed 2026-12-23 | asink runs one of these from a hook |
+| A project's folder whose full path is on your `PATH` can hold a program that asink runs as uv, pipx, `claude` or `codex` | You, or a tool you use, put it there, and your own shell would run that program too | Maintainer, 2026-12-23 | asink runs one of these from a hook |
 | A forged mark can delete a file in a skill's copy | Only one whose exact contents the attacker knows | Maintainer, 2026-12-23 | The mark's format changes |
 | A secret asink doesn't recognise in `url` or `args` is written, printed and passed to `claude` | No list of patterns is complete. The README says what it misses. | Maintainer, 2026-12-23 | A new kind of key is common |
 
@@ -185,7 +185,7 @@ Your own hooks are in your home folder only. They run before a shell command, an
 | Hooks switched off by a project | The random group name in Antigravity, and the README's wording | A real run in each tool on each release |
 | Copies out of date | `asink check` in CI, or as a pre-commit hook | Your own project's setup |
 
-Not automated: no linter or dependency scan runs in CI. GitHub scans the repository for secrets. Every row that depends on a tool's behaviour can go stale when that tool updates.
+Not automated: no linter or dependency scan runs in CI. GitHub scans the repository for secrets, its Python and workflows for known kinds of mistakes (CodeQL), and its dependencies for known vulnerabilities (Dependabot alerts). CodeQL and Dependabot only report: neither blocks a merge. Every row that depends on a tool's behaviour can go stale when that tool updates.
 
 ## Secrets handling
 
