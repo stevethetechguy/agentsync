@@ -1106,7 +1106,7 @@ One line in `agents.toml` would look like protection and mean five different thi
 **Known gaps, all in the README:**
 - **Gemini CLI:** a trusted project's `.gemini/settings.json` with `policyPaths` replaces every rule in your home folder.
 - **Grok Build:** `/import-claude` copies Claude Code's rules into `~/.grok/config.toml`. A rule asink removes later lives on there, and a new `allow` is ignored.
-- **Antigravity:** its CLI may drop asink's rules when it rewrites its settings file. Not known.
+- **Antigravity:** its CLI may drop asink's rules when it saves a setting itself. Not tested. Starting and quitting it leaves them.
 - **Windows:** nothing was run on it.
 
 In the cases tried, a project couldn't loosen an `ask` or `deny` from your home folder in Claude Code, Codex, Grok Build's Terminal UI or Antigravity's CLI.
@@ -1138,7 +1138,7 @@ Run on 2026-12-23 in the real tools, as far as one Mac allows: Claude Code 2.1.3
 | PT3 | **Answered.** Gemini CLI loads `asink.toml` beside another file, and it beats the built-in rules. But a trusted project's `policyPaths` replaces all the rules in your home folder. On each asink release, run this too: with asink's `allow` for a command, your own lower-numbered `deny`, a `tools.exclude` of the shell tool, and plan mode must each still deny it, and with none of them it must be allowed. Checked at 0.71.1 with its own policy code, not in a session. |
 | PT4 | **Answered.** Grok Build's Terminal UI applies Claude Code's rules before and after `/import-claude`. `Bash(git status *)` doesn't match a bare `git status`, so it may ask. After an import, a new `allow` is ignored, and rules asink removes live on in Grok Build's own `config.toml`. |
 | PT5 | **Not run,** so `partial` stays. Does the Agents Window read any rule from `.claude/settings.json`? If it does, its gap closes. |
-| PT6 | **In part.** The CLI follows `allow` and `deny` on a bare command and one with arguments, and `ask` refuses with no one there to answer. The rules were given with `--settings`, not in its settings file. **Still open:** which file holds the App's rules, and which holds the Shared scope? If asink can write the Shared one, one file could cover the App and the CLI. Does the CLI keep our rules when it rewrites its file? |
+| PT6 | **In part.** The CLI follows `allow` and `deny` on a bare command and one with arguments, and `ask` refuses with no one there to answer. That was with `--settings`. Then, with its real settings file as asink writes it, it followed `ask` and `deny`, other commands weren't affected, and starting and quitting left the file unchanged. **Still open:** which file holds the App's rules, and which holds the Shared scope? If asink can write the Shared one, one file could cover the App and the CLI. Does the CLI keep our rules when it saves a setting itself? |
 | PT7 | **Not run.** Windows: every tool. Nothing here was run on it. |
 
 **First thing to break:** the matching rules. Five tools change how they read a command, and a deny could stop matching with no error. Each tool's row needs a test, re-run on each asink release.

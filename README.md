@@ -500,7 +500,7 @@ To stop a program, deny the program itself, not a wrapper around it such as `noh
 - **Grok Build keeps old rules after `/import-claude`.** The import copies them into its own `~/.grok/config.toml`. If asink takes one out later, take it out there by hand.
 - **Grok Build may still ask about an allowed command with nothing after it,** such as a bare `git status`. Its `ask` and `deny` cover a little more than you wrote: `git push` covers `git pushx` there too.
 - **Grok Build's Agents Window lets a project add its own `allow`,** and asink can't limit that. Its workspace trust is off by default, so turn it on.
-- **Antigravity: only partly tested.** Its CLI follows these rules, but we gave them to it another way, not through its settings file. When the CLI rewrites that file, it may drop asink's rules. We don't know. Run `asink check --global` now and then: it finds missing rules, and `asink sync --global` puts them back. With no one there to answer, `ask` refuses the command.
+- **Antigravity: run `asink check --global` after you change a setting in it.** Its CLI follows these rules, and starting and quitting it leaves them in its settings file. We haven't tested what happens when the CLI saves a setting there itself, which may drop them. `check` finds missing rules, and `asink sync --global` puts them back. With no one there to answer, `ask` refuses the command.
 - **Windows: not tested in any tool.** There, Antigravity gets a `regex:` rule. Try a rule with a harmless command before you count on it.
 
 ### What asink changes
