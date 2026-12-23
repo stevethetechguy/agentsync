@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import __version__
-from .entries import _check_hook_commands, _check_python, _hook_files, _hook_notice, _hook_problems, _sync_hooks, gate_notice, report_gates, review_codex, sync_gates
+from .entries import _check_hook_commands, _check_python, _hook_files, _hook_notice, _hook_problems, _sync_hooks, gate_notice, report_gates, review_codex, switched_off, sync_gates
 from .hooks import approve, hook_reply, run_hooks
 from .mcp import report_servers, server_notice, sync_servers
 from .paths import (
@@ -736,7 +736,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "check":
             lines, ok = report(root)
-            print("\n".join(lines))
+            print("\n".join([*lines, *(f"note   {note}" for note in switched_off())]))  # which leaves ok as it is
             if not ok:
                 return 1
         elif args.command == "approve":
@@ -772,7 +772,10 @@ def main(argv: list[str] | None = None) -> int:
                     print(shown(change, root))
                 for problem in problems:
                     failed(ValueError(shown(problem, root)))
-                return add_rest(changes) or (1 if problems else 0)
+                code = add_rest(changes) or (1 if problems else 0)
+                for note in switched_off():
+                    print(f"note: {note}")
+                return code
             elif is_home(root) and args.hook in ("SessionStart", "sessionStart") and (notice := "\n".join(filter(None, [_hook_notice(root), gate_notice(root), server_notice(root), permission_notice(root)]))):
                 # systemMessage, which these tools show you, not the AI. Antigravity has nothing like it, and the
                 # Agents Window shows nothing at a session's start, so they say nothing.

@@ -336,6 +336,14 @@ A hook catches mistakes, such as an AI running `git push --force`. It isn't a se
 
 If a project switches hooks off, run `asink sync --global` yourself after a change.
 
+When you run `asink sync` or `asink check` yourself, asink looks at the folder you're in, with `--global` too, and prints a note if a settings file there switches off your own hooks in Claude Code or Codex:
+
+```text
+note   Claude Code: this project's .claude/settings.json switches your own hooks off
+```
+
+The exit code stays the same. You get it only for a tool that has asink's hooks in your home folder. **No note doesn't mean your hooks are on.** asink doesn't see a setting given for one run, one an administrator makes, or every other case, and says nothing about a file it can't read safely.
+
 Hooks need `asink init --global` first, as in [Agents for every project](#agents-for-every-project). Then define one in `~/.asink/agents.toml`:
 
 ```toml

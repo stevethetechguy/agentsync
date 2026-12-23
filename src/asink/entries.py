@@ -9,8 +9,10 @@ import os
 import re
 import shlex
 import site
+import stat
 import subprocess
 import sys
+import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,10 +23,10 @@ from .hooks import (
     by_hand, check_hooks, check_scripts, load_hooks, own_terminal, read_scripts,
 )
 from .paths import (
-    FLAT_HOOK_FILE, GROUPED_HOOK_FILE, HOOK_FILES, HOOK_GROUP, TOOLS, _apply, _at, _check_way, _command, _find_program, _from_home,
-    _message, _named, _read, _reason, escaped, is_home, project_here, shown,
+    FLAT_HOOK_FILE, GROUPED_HOOK_FILE, HOOK_FILES, HOOK_GROUP, TOOLS, _apply, _at, _check_way, _command, _contents, _find_program, _from_home,
+    _inside, _message, _named, _read, _reason, escaped, is_home, project_here, shown,
 )
-from .source import CONFIG, load_config
+from .source import CONFIG, MOST_SOURCE, load_config
 
 # In a project, each hook runs "asink sync --hook <event>": plain words, so it runs the same in sh, bash,
 # cmd and PowerShell. In your home folder, it runs asink's Python by its full path (_hook_command).
@@ -663,3 +665,132 @@ def gate_notice(root: Path) -> str | None:
     if any(gate.change for gate in gates.values()):
         return "asink: your hooks aren't in every tool as ~/.asink/agents.toml has them. Run asink sync --global in a terminal to update them."
     return None
+
+
+# What switches your hooks off in the folder you're in.
+
+MOST_SETTINGS = 64 * 1024  # bytes in a project's file. A TOML key with thousands of dots takes seconds to read past this.
+CLAUDE_LOCAL, CLAUDE_SHARED, CODEX_CONFIG = ".claude/settings.local.json", ".claude/settings.json", ".codex/config.toml"
+
+
+def switched_off() -> list[str]:
+    """A note for each tool whose hooks in your home folder a setting of the project you're in switches off, for sync and check run by
+    hand. Only for a tool with a hook of asink's there. It never says that hooks are on, and where asink can't tell, or can't read a
+    file safely, it says nothing: these are a project's files, so nothing in them may stop a command."""
+    notes = []
+    for setting, find in ((CLAUDE_SHARED, _claude_switch), (".codex/hooks.json", _codex_switch)):
+        try:
+            folder, home = Path.cwd().resolve(), Path.home().resolve()
+            settings = _settings(_setting_text(home, home, setting, MOST_SOURCE) or "{}", setting)
+            if folder == home or not _has_asinks(settings):
+                continue
+            top = next((above for above in (folder, *folder.parents) if _has_git(above)), folder)
+            if found := find(folder, top, home, settings):
+                # From the project's folder, but for a file outside it, in a worktree's main checkout, or in your home folder.
+                inside = top != home and found.is_relative_to(top)
+                where = f"this project's {_named(found.relative_to(top).as_posix())}" if inside else _named(_from_home(found))
+                notes.append(escaped(f"{TOOLS[GATES[setting][0]][0]}: {where} switches your own hooks off"))
+        except (OSError, ValueError, RecursionError):
+            continue
+    return notes
+
+
+def _claude_switch(folder: Path, top: Path, home: Path, settings: dict, windows: bool = os.name == "nt") -> Path | None:
+    """The file that switches your hooks off in Claude Code, or None, as Claude Code 2.1.357 did. The first local file with
+    disableAllHooks decides, either way: the one at the top, or in a worktree, the main checkout's, then this folder's. Then this
+    folder's shared file, never one above. On Windows, by its docs, only this folder's local file counts."""
+    if settings.get("disableAllHooks") is True:
+        return None
+    places = [(top, folder, CLAUDE_LOCAL), (top, folder, CLAUDE_SHARED)]
+    if not windows:
+        main = _main_checkout(top)
+        places.insert(0, (main, main, CLAUDE_LOCAL))
+    for root, place, rel in places:
+        text = _setting_text(root, place, rel)
+        try:
+            value = _settings(text or "{}", rel).get("disableAllHooks")
+        except ValueError:  # which Claude Code skips
+            continue
+        if isinstance(value, bool):
+            return place / rel if value else None
+    return None
+
+
+def _codex_switch(folder: Path, top: Path, home: Path, settings: dict) -> Path | None:
+    """The file that switches your hooks off in Codex, or None, as Codex 0.180.0 did. Your own config.toml comes first, then each
+    one from the top down to this folder, where you trust that folder. The nearest to set hooks decides, or if none does, the
+    nearest to set codex_hooks, its older name."""
+    config = tomllib.loads(_setting_text(home, home, CODEX_CONFIG, MOST_SOURCE) or "")
+    if "project_root_markers" in config:  # so the top may be another folder
+        return None
+    trust = {os.path.normcase(place): entry.get("trust_level") for place, entry in _table(config, "projects").items() if isinstance(entry, dict)}
+    level = lambda place: trust.get(os.path.normcase(place))
+    found = _codex_flags(config, home / CODEX_CONFIG)
+    if _codex_off(found):
+        return None
+    fallback = level(top) or level(_main_checkout(top))
+    for place in reversed([place for place in (folder, *folder.parents) if place.is_relative_to(top)]):
+        if place != home and (level(place) or fallback) == "trusted":
+            found |= _codex_flags(tomllib.loads(_setting_text(top, place, CODEX_CONFIG) or ""), place / CODEX_CONFIG)
+    return _codex_off(found)
+
+
+def _codex_flags(config: dict, path: Path) -> dict[str, tuple[bool, Path]]:
+    """What a config.toml sets for hooks, by each name it has, and the file. An error for a value Codex wouldn't start with."""
+    flags = {name: value for name, value in _table(config, "features").items() if name in ("hooks", "codex_hooks")}
+    if not all(isinstance(value, bool) for value in flags.values()):
+        raise ValueError("hooks must be true or false")
+    return {name: (value, path) for name, value in flags.items()}
+
+
+def _codex_off(found: dict[str, tuple[bool, Path]]) -> Path | None:
+    on, path = found.get("hooks") or found.get("codex_hooks") or (True, None)
+    return None if on else path
+
+
+def _table(config: dict, name: str) -> dict:
+    table = config.get(name, {})
+    if not isinstance(table, dict):
+        raise ValueError(f"{name} must be a table")
+    return table
+
+
+def _has_asinks(settings: dict) -> bool:
+    """Whether a settings file in your home folder has a hook of asink's, for a sync or for your own hooks."""
+    events = settings.get("hooks")
+    ours = lambda command, event: _ours(command, event) or _is_gate(command, event)
+    return isinstance(events, dict) and any(_asinks_hooks(entries, event, ours) for event, entries in events.items())
+
+
+def _has_git(folder: Path) -> bool:
+    """Whether folder has a .git, as the tools look for one: any, whoever owns it, and in your home folder too, unlike find_root."""
+    _check_way(folder, ".git")
+    return os.path.exists(folder / ".git")
+
+
+def _main_checkout(top: Path) -> Path:
+    """The main checkout's folder, if top is a git worktree, or else top. It's worked out from the text of top's .git file alone,
+    which a project can forge, so this opens nothing that names. On Windows, where it could be a network path, never open it."""
+    path = top / ".git"
+    if not os.path.lexists(path) or not stat.S_ISREG(os.lstat(path).st_mode):
+        return top
+    text = _limited(path, MOST_SETTINGS)
+    place = Path(os.path.normpath(top / text.removeprefix("gitdir:").strip()))
+    return place.parents[2] if text.startswith("gitdir:") and place.parts[-3:-1] == (".git", "worktrees") else top
+
+
+def _setting_text(root: Path, folder: Path, rel: str, most: int = MOST_SETTINGS) -> str | None:
+    """A settings file's text, or None if it isn't there. An error if a link takes it out of root, or it's too big, or no plain file."""
+    if is_home(root):  # which _inside lets links out of, so where your home folder is a git repository, a folder in it is checked on its own
+        root = folder
+    try:
+        return _limited(_inside(root, (folder / rel).relative_to(root).as_posix()), most)
+    except FileNotFoundError:
+        return None
+
+
+def _limited(path: Path, most: int) -> str:
+    data, _ = _contents(path, most)
+    if len(data) > most:
+        raise ValueError(f"{path.name} is too big")
+    return data.decode("utf-8-sig")
