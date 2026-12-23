@@ -14,13 +14,14 @@ package "source.py" {
 package "entries.py" {
   [Settings code\n_hook_files, _without_asink,\n_hook_rewrites, _sync_hooks] as settings
   [Global entry command\n_hook_command, _shell_word,\n_check_python (0.15.1)] as command #DDF3DD
-  [Hook entries\n_settings, in plan()\n(Hooks)] as entries #DDEEFF
+  [Hook entries\nsync_gates, report_gates\n(Hooks)] as entries #DDEEFF
 }
-package "hooks.py (Hooks, not built)" {
+package "hooks.py" {
   [Hook fingerprint\nhook_fingerprint\n(Hooks)] as fingerprint #DDEEFF
   [Hook table\nevents, matchers, input keys,\nanswers per tool (Hooks)] as table #DDEEFF
   [Approval\nasink approve, and its record\n(Hooks)] as approval #DDEEFF
   [Hook runner\nrun_hooks: asink hook,\nto a deadline, one writer\n(Hooks)] as runner #DDEEFF
+  [Hook reply\nhook_reply] as reply
   [Program resolver\nfind_program: absolute\nPATH entries only (Hooks)] as resolver #DDEEFF
 }
 package "cli.py" {
@@ -29,7 +30,6 @@ package "cli.py" {
   [Renderers\nrender_markdown, render_codex] as render
   [Ownership check\ngenerated, edited_by_hand] as owner
   [Hook installer\ninit, ask_tools] as init
-  [Hook reply\nhook_reply] as reply
   [Reporter\nreport, check] as report
   [Watcher\nwatch] as watch
   [Upgrader\nupgrade, _release] as upgrade
@@ -71,7 +71,7 @@ plan --> standins : first
 plan --> limits : before rendering
 plan --> links : before any write
 links --> guard
-plan ..> entries : each tool's settings
+main ..> entries : sync ~-~-global, by hand
 render --> grants
 entries ..> table
 entries ..> command : global hook entries
@@ -90,8 +90,6 @@ fingerprint ..> guard : .asink/hooks/
 note bottom of limits
   Green: added in 0.15.1, tagged at cf87f89.
   Grey: added in 0.16.0, released on 2026-12-22.
-  Blue, dotted arrows: hooks, approved 2026-12-21, not built.
-  The settings code becomes Hook entries
-  (hooks D2), and Hook reply moves to hooks.py.
+  Blue, dotted arrows: hooks, approved 2026-12-21. Step 1 is built.
 end note
 @enduml

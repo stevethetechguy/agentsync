@@ -2958,7 +2958,7 @@ def test_every_write_and_removal_goes_through_the_symlink_check():
         r"|\bos\.(replace|remove|unlink|rename|renames|rmdir|removedirs|mkdir|makedirs|symlink|link|truncate)\("
         r"|\bshutil\.(copy\w*|move|rmtree)\(|\bopen\("
     )
-    allowed = inspect.getsource(paths._write) + inspect.getsource(paths._remove) + inspect.getsource(paths._contents)  # which only reads
+    allowed = inspect.getsource(paths._write) + inspect.getsource(paths._remove) + inspect.getsource(paths._contents) + inspect.getsource(paths._start)  # which only read
     for module in Path(cli.__file__).parent.glob("*.py"):
         for line in module.read_text(encoding="utf-8").splitlines():
             if writes.search(line):
@@ -3297,7 +3297,7 @@ def pypi(tmp_path, monkeypatch):
     """asink 0.12.0 installed with uv, and PyPI with 0.12.0 and 0.13.0. The commands upgrade
     runs are collected instead of run."""
     releases = {"info": {"version": "0.13.0"}, "releases": {"0.12.0": [], "0.13.0": []}}
-    monkeypatch.setattr(cli.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(json.dumps(releases).encode()))
+    monkeypatch.setattr("urllib.request.urlopen", lambda url, timeout: io.BytesIO(json.dumps(releases).encode()))
     ran = []
     monkeypatch.setattr(cli.subprocess, "run", lambda command: ran.append(command) or subprocess.CompletedProcess(command, 0))
     monkeypatch.setattr(cli.shutil, "which", lambda name: name)

@@ -1,5 +1,5 @@
 @startuml
-title MCP servers (approved 2026-12-23, not built): asink sync --global, with its error branches
+title MCP servers (approved 2026-12-23, built): asink sync --global, with its error branches
 
 actor "You" as you
 participant "asink sync --global" as asink

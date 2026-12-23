@@ -6,10 +6,10 @@ It describes:
 - asink 0.16.0, as built on `main` at `cc92b00`, apart from what [Drift](#drift) lists. Its code was split into four modules in `src/asink/` afterwards, at `c454c64` ([#42](https://github.com/stevethetechguy/asink-cli/pull/42)), and this document describes them. Most of it is 0.15.0, released on 2026-12-22 from `df419a8`. Two later versions, both released the same day on PyPI and GitHub, are marked where they add something:
   - **0.15.1:** the Windows fix for asink's own global sync entries ([#33](https://github.com/stevethetechguy/asink-cli/pull/33), [#36](https://github.com/stevethetechguy/asink-cli/pull/36), [#37](https://github.com/stevethetechguy/asink-cli/pull/37) and [#39](https://github.com/stevethetechguy/asink-cli/pull/39)). It's tagged `v0.15.1` at `cf87f89`. [#38](https://github.com/stevethetechguy/asink-cli/pull/38), in the same tag, runs one macOS test job on a pull request, and all three on `main` and for a release.
   - **0.16.0:** the per-agent fields `can`, `mcp` and `model`, the limits check and the link check ([#35](https://github.com/stevethetechguy/asink-cli/pull/35)).
-- Hooks you write once for every tool, **approved on 2026-12-21 but not built yet**. On 2026-12-23 the owner asked to go ahead with them. The [split of `cli.py`](#splitting-clipy) that prepares for them was merged that day. Their parts are marked **Hooks**. This is the design's third revision, after two security reviews and tests in the real tools. The owner decided all seven of its decisions (hooks D1 to D7), each as recommended, and they're in the [Decision record](#decision-record). On 2026-12-22 the owner amended D2 and D3, and settled the form of global entries. T9 to T14 were partly answered in the real tools on 2026-12-23. What they change was approved that day too, as H1 to H5, and H1 after a security review: [What the tests changed](#what-the-tests-changed).
+- Hooks you write once for every tool, **approved on 2026-12-21. [Step 1](#a-smaller-phase-1) is built, on 2026-12-23, and the rest isn't**. On 2026-12-23 the owner asked to go ahead with them. The [split of `cli.py`](#splitting-clipy) that prepares for them was merged that day. Their parts are marked **Hooks**. This is the design's third revision, after two security reviews and tests in the real tools. The owner decided all seven of its decisions (hooks D1 to D7), each as recommended, and they're in the [Decision record](#decision-record). On 2026-12-22 the owner amended D2 and D3, and settled the form of global entries. T9 to T14 were partly answered in the real tools on 2026-12-23. What they change was approved that day too, as H1 to H5, and H1 after a security review: [What the tests changed](#what-the-tests-changed).
 - Permission rules for each tool's main AI, **approved on 2026-12-23 but not built yet**. The owner decided P1 to P9, each as recommended. It's all in one section, [Permissions](#permissions). Seven checks in the real tools (PT1 to PT7) are still open.
-- MCP servers you define once for every tool, **approved on 2026-12-23, built, and in review** in [#46](https://github.com/stevethetechguy/asink-cli/pull/46). The owner decided M1 to M8, each as recommended. It's all in one section, [MCP servers](#mcp-servers). MT1 and MT3 are answered, and MT4 in part. MT2, MT5, MT6 and MT7 are still open.
-- What else the tools share, **approved on 2026-12-23**. Skills are built, and in review in [#47](https://github.com/stevethetechguy/asink-cli/pull/47). It covers skills, slash commands, ignore files, project instructions, and the rules every synced thing must keep. It's all in one section, [Skills and the rest](#skills-and-the-rest). The owner decided S1 to S6, each as recommended. ST1 is answered, and ST2 to ST4 are still open.
+- MCP servers you define once for every tool, **approved on 2026-12-23, and built** in [#46](https://github.com/stevethetechguy/asink-cli/pull/46), with a follow-up in [#49](https://github.com/stevethetechguy/asink-cli/pull/49). The owner decided M1 to M8, each as recommended. It's all in one section, [MCP servers](#mcp-servers). MT1 and MT3 are answered, and MT4 in part. MT2, MT5, MT6 and MT7 are still open.
+- What else the tools share, **approved on 2026-12-23**. Skills are built, in [#47](https://github.com/stevethetechguy/asink-cli/pull/47). It covers skills, slash commands, ignore files, project instructions, and the rules every synced thing must keep. It's all in one section, [Skills and the rest](#skills-and-the-rest). The owner decided S1 to S6, each as recommended. ST1 is answered, and ST2 to ST4 are still open.
 
 **Release order, decided by the owner:** 0.15.1 first, then 0.16.0, both released, then MCP servers, then skills, then hooks, then packages (sharing agents between projects, with a lock file). MCP servers (M8) and skills (S6) went ahead of hooks on 2026-12-23. Permissions come after hooks (P9), before or after packages. 0.15.1 makes asink's own global sync entries name its Python by an absolute path, as the hooks design worked out, ahead of hooks; the owner chose to release 0.15.0 as it was and fix this there. Hooks use the same form. The hooks design builds on 0.16.0's `can` words and its strict rule, which are in the code now. Packages bring no hooks in their first release.
 
@@ -32,9 +32,9 @@ For whoever picks this up next. As of 2026-12-23, in build order:
 |---|---|---|---|---|
 | 1 | Agents, 0.16.0 | Built and released | [Components](#components), [Contracts](#contracts) | The checks marked "on each asink release" in [Open questions](#open-questions) |
 | 2 | The split of `cli.py` | Built, merged | [Splitting cli.py](#splitting-clipy) | None |
-| 3 | MCP servers at home | Built, in review ([#46](https://github.com/stevethetechguy/asink-cli/pull/46)) | [MCP servers](#mcp-servers) | MT2, MT5, MT6, MT7, and the rest of MT4 |
-| 4 | Skills | Built, in review ([#47](https://github.com/stevethetechguy/asink-cli/pull/47)) | [Skills](#skills) | ST2, ST3 |
-| 5 | Hooks, step 1: at home, block a shell command | Approved, not started | [A smaller phase 1](#a-smaller-phase-1), [Approving hooks](#approving-hooks-h1), then the rest of [Hooks](#hooks) | T16, an older Codex, and a 600-second timeout in Grok Build and Antigravity |
+| 3 | MCP servers at home | Built, not released ([#46](https://github.com/stevethetechguy/asink-cli/pull/46), [#49](https://github.com/stevethetechguy/asink-cli/pull/49)) | [MCP servers](#mcp-servers) | MT2, MT5, MT6, MT7, and the rest of MT4 |
+| 4 | Skills | Built, not released ([#47](https://github.com/stevethetechguy/asink-cli/pull/47)) | [Skills](#skills) | ST2, ST3 |
+| 5 | Hooks, step 1: at home, block a shell command | Built, not released, macOS and Linux only | [A smaller phase 1](#a-smaller-phase-1), [Approving hooks](#approving-hooks-h1), then the rest of [Hooks](#hooks) | The rest of T16, for Antigravity. T17, before Windows. |
 | 6 | Hooks, steps 2 to 4 | Approved, not started | The same | For step 4, the three points in [Approving hooks](#approving-hooks-h1) |
 | 7 | Permissions at home, then in projects | Approved, not started | [Permissions](#permissions) | PT1 to PT7 |
 | | Packages | Not designed. After hooks. | "Packages" in [Open questions](#open-questions) | |
@@ -107,13 +107,13 @@ The code is in `src/asink/`. Each module imports only from those above it in thi
 |---|---|
 | `paths.py` | Root finder, Path guard, Writer, Message guards |
 | `source.py` | Source reader |
-| `hooks.py` (Hooks, not built) | Hook table, Hook fingerprint, Approval, Program resolver, Hook runner, and the Hook reply, which moves. Hook entries go in `entries.py`. |
-| `entries.py` | Global entry command, and the Hook installer's settings code |
-| `cli.py` | The rest: Command line, Planner, Renderers, Ownership check, Hook installer, Hook reply, Reporter, Watcher, Upgrader, Stand-in check, Grant table, Limits table and check, Link check |
+| `hooks.py` | Hook table, Hook fingerprint, Approval, Program resolver, Hook runner, and Hook reply. It reads the `[hooks]` sections too. |
+| `entries.py` | Global entry command, the Hook installer's settings code, and Hook entries |
+| `cli.py` | The rest: Command line, Planner, Renderers, Ownership check, Hook installer, Reporter, Watcher, Upgrader, Stand-in check, Grant table, Limits table and check, Link check |
 
-Two more are in review: `mcp.py` for [MCP servers](#mcp-servers), below `entries.py`, and `skills.py` for [Skills](#skills), below `source.py`.
+Two more: `mcp.py` for [MCP servers](#mcp-servers), below `entries.py`, and `skills.py` for [Skills](#skills), below `source.py`.
 
-In `02-components.puml`, the 0.15.1 parts are green, the 0.16.0 parts grey, and the hooks parts, which aren't built, blue.
+In `02-components.puml`, the 0.15.1 parts are green, the 0.16.0 parts grey, and the hooks parts blue.
 
 | Component | Responsibility (one sentence) | Interface | Depends on | Data it owns | Failure mode |
 |---|---|---|---|---|---|
@@ -282,7 +282,7 @@ Every command finds the project with `find_root`: the nearest folder above with 
 
 ### Hooks
 
-Approved on 2026-12-21, with D1 to D7 decided as recommended. Not built. It comes after 0.16.0. This is revision 3. Revision 2 came after a security review, whose findings are cited here as F1 to F9. The review and the design's working notes aren't in this repository. Revision 3 came after tests in the real tools, and a second review: [What the tests changed](#what-the-tests-changed) and [Approving hooks](#approving-hooks-h1), approved on 2026-12-23 as H1 to H5.
+Approved on 2026-12-21, with D1 to D7 decided as recommended. **Only [step 1](#a-smaller-phase-1) is built:** at home, `before-tool`, `shell`, and one answer, block. What this section says of other events and actions, and of projects, isn't. This is revision 3. Revision 2 came after a security review, whose findings are cited here as F1 to F9. The review and the design's working notes aren't in this repository. Revision 3 came after tests in the real tools, and a second review: [What the tests changed](#what-the-tests-changed) and [Approving hooks](#approving-hooks-h1), approved on 2026-12-23 as H1 to H5.
 
 **Example:**
 
@@ -334,7 +334,7 @@ tools = ["claude-code", "codex"]
 
 #### Where `cwd` comes from
 
-Approved by the owner on 2026-12-23. Not built. It changes the contract approved on 2026-12-21, which took `cwd` from asink's own working folder.
+Approved by the owner on 2026-12-23, and built for step 1's four tools. It changes the contract approved on 2026-12-21, which took `cwd` from asink's own working folder.
 
 **The problem.** Antigravity 1.6.1 ran a global hook in `~/.gemini/config`, not in the project (tested on 2026-12-23). So a guard that reads `cwd` would see the wrong folder there. Antigravity's docs say the same: the `cwd` in its input is "not the hook process's working directory".
 
@@ -399,7 +399,7 @@ What each tool does with a gate when asink can't run (D3), as the security revie
 | Grok Build, both forms | blocked (`failClosed: true`) | blocked |
 | Gemini CLI, macOS and Linux | blocked: the shell's exit 127 or 126, with text, reads as a deny (read in its source; T13) | goes ahead |
 | Gemini CLI, Windows | goes ahead: PowerShell reports a missing command as exit 1 | goes ahead |
-| Codex | blocked with `onFailure: "block"` (tested on 0.180.0; in its source from 0.174.0 at the latest). Older versions: goes ahead, with a failed-hook notice. | the same |
+| Codex | blocked with `onFailure: "block"` (tested on 0.180.0; 0.173.0 works too). 0.170.0 ignores it: goes ahead, with a failed-hook notice. | the same |
 | Antigravity | goes ahead, silently | goes ahead |
 
 **The deadline, and the other bounds (F5).** One instant command, `truncate -s 4G .asink/hooks/pad`, once made asink hash for about 12 seconds, past the tool's timeout, which opens three tools. So:
@@ -533,7 +533,7 @@ $ asink check
 ok     .asink/agents.toml: 2 agents, 2 hooks
 ok     .asink/config.toml: claude-code, codex, grok-build
 ok     hook no-force-push: before-tool (shell) runs ["python3", "-B", ".asink/hooks/no_force_push.py"]
-note   hook no-force-push: Codex before 0.174.0 lets the call through if asink can't run
+note   Codex before 0.173.0 may let a command through if asink can't run. The last version tested is 0.180.0. ...
 ok     hook tests-pass: turn-end runs ["python3", "-B", ".asink/hooks/tests_pass.py"], in claude-code and codex
 ok     The 2 hooks and 3 files in .asink/hooks/ are the ones you approved
 ok     The copies, and asink's entries in each tool's settings, are up to date.
@@ -568,7 +568,7 @@ ok     The copies, and asink's entries in each tool's settings, are up to date.
 
 #### What the tests changed
 
-**Approved on 2026-12-23, with H1 to H5 decided as recommended. Not built.** T9 to T14 were run that day, as far as one Mac allows: Claude Code 2.1.357, Codex 0.180.0, Grok Build's Terminal UI 2.0.25 and Antigravity CLI 1.6.3, all headless, with hooks in a project. Gemini CLI was only read in its source, and the Agents Window wasn't run. The facts below are now in the tables of this section. The decisions are [H1 to H5](#decisions-h1-to-h5).
+**Approved on 2026-12-23, with H1 to H5 decided as recommended. Built as far as step 1 goes.** T9 to T14 were run that day, as far as one Mac allows: Claude Code 2.1.357, Codex 0.180.0, Grok Build's Terminal UI 2.0.25 and Antigravity CLI 1.6.3, all headless, with hooks in a project. Gemini CLI was only read in its source, and the Agents Window wasn't run. The facts below are now in the tables of this section. The decisions are [H1 to H5](#decisions-h1-to-h5).
 
 **What held:** the four events, the matchers, the blocks with their reasons, "nothing to say", the after-tool context, and one extra turn at most, in all four. A subagent's calls are gated too.
 
@@ -681,7 +681,7 @@ Decided by the owner on 2026-12-23, each as recommended. H1 was approved subject
 | # | Decision | Options | Chosen |
 |---|---|---|---|
 | H1 | How does asink notice that a hook changed? | (a) A steady command. asink keeps a hash of what you approved, and blocks a changed hook until you approve it. (b) As approved in D6: the fingerprint in each command. | **(a).** With (b), every edit to a hook switches it off in Codex until you review it. Cost: you approve each change once on each machine. It also replaces F4's way of finding a project, which reads the fingerprint in the command, with the table of folders above. |
-| H2 | Do we use Codex's `onFailure` now? | (a) Yes. (b) Wait until its docs describe it, as D3 said. | **(a).** It worked in every test. In its source, it's there from 0.174.0 at the latest, and older versions ignore it. Cost: Codex could change it without notice. |
+| H2 | Do we use Codex's `onFailure` now? | (a) Yes. (b) Wait until its docs describe it, as D3 said. | **(a).** It worked in every test. It works in 0.173.0, and 0.170.0 ignores it. Cost: Codex could change it without notice. |
 | H3 | Where do hooks start? | (a) Your home folder first, projects later. (b) Projects first. (c) Both at once. | **(a).** It's smaller and safer, and most guards belong there. Cost: a team can't share a hook yet. |
 | H4 | What about tools we couldn't test? | (a) Gemini CLI is an error until a real run. Grok Build goes ahead, with a `note` for the Agents Window until it's tested. (b) Write them all, with a `note`. | **(a).** A guard that may not work is worse than none. Cost: a hook needs a `tools` list if you use Gemini CLI. |
 | H5 | What's in the first release of hooks? | (a) Step 1 only. (b) Steps 1 to 3. (c) All of phase 1. | **(a).** You get a working guard soon, and learn from it. Cost: more releases. |
@@ -690,10 +690,20 @@ Decided by the owner on 2026-12-23, each as recommended. H1 was approved subject
 - asink writes `"onFailure": "block"` on `before-tool` entries only. A test pins that.
 - `check` names the last Codex version tested, and the README states the risk. Both are updated after a test on each Codex release.
 
+**Settled while building step 1:**
+- **`hooks.py` reads the `[hooks.<name>]` sections,** as `mcp.py` does its own.
+- **A problem with a hook stops the entries but not the agents' copies,** as for MCP servers. `sync --global` exits 1 for as long as the hooks aren't approved.
+- **The record** is `~/.local/state/asink/home-hooks.json`. asink refuses it if any folder on the way there is a link, since a dotfiles tool can link a whole folder. `sync` keeps Codex's last place in a file of its own beside it, so that only `approve` writes the record.
+- **An entry is all asink's.** `sync` takes out a field you added, since one such as `async` would open the gate.
+- **`run`'s files.** An argument that names a file in your home folder outside `.asink/hooks/` is refused, whether or not it's a script. So is a first item that's a script given by its path. One found by name on PATH gets a `note`.
+- **Grok Build's `toolInputTruncated`** blocks when it's true, since a script would see only part of the command. So do its two forms of input when they disagree.
+- **Not on Windows.** A `[hooks]` section there is an error, until T17.
+- **`__version__` is looked up only when asked for,** since that takes longer than the rest of asink's start.
+- **Time:** asink adds about 29 ms to a script's own, of which Python's start is 14 (medians of 30 runs, on one Mac).
+
 **Before step 1 is released:**
-- T16: blocks from the home file, in each tool, with a real review in Codex's `/hooks`.
-- One run on a Codex version older than 0.174.0.
-- Grok Build and Antigravity with a 600-second timeout.
+- T16: blocks from the home file, with a 600-second timeout. **Answered** on 2026-12-23 for Claude Code 2.1.357, Codex 0.180.0, after a review in `/hooks`, and Grok Build 2.0.25. **Still open:** Antigravity's home file.
+- **Answered:** `onFailure` works in Codex 0.173.0. 0.170.0 ignores it. An entry reviewed on an older Codex can need a new review after an upgrade.
 
 ### Errors
 
@@ -870,7 +880,7 @@ Two things have been seen in the real tools, both on 2026-12-23: Gemini CLI ran 
 | A hook crashes or times out | goes ahead | goes ahead | goes ahead, except that exit 3 or more with text (a missing program's 127, for one) is read as a deny, in its source | goes ahead | goes ahead | goes ahead, silently |
 | Maximum timeout | not documented | not documented | not documented | not documented (600 s for SDK gates) | not documented | not documented |
 | A malformed answer | goes ahead | goes ahead | goes ahead | goes ahead | **blocked**, for permission hooks | goes ahead |
-| Setting to block on failure | `onFailure: "block"`, 2.1.295+ (not for `Stop`) | `onFailure: "block"`, not in its docs. In its source from 0.174.0 at the latest; tested on 0.180.0. | none | `failClosed: true` (`PreToolUse` and prompts) | `failClosed: true` | none |
+| Setting to block on failure | `onFailure: "block"`, 2.1.295+ (not for `Stop`) | `onFailure: "block"`, not in its docs. Tested on 0.180.0 and 0.173.0; 0.170.0 ignores it. | none | `failClosed: true` (`PreToolUse` and prompts) | `failClosed: true` | none |
 | Default timeout | 600 s | 600 s | 60 s, set in ms | **5 s**, and 600 s for `PostToolUse` and `Stop` | not documented | 30 s |
 | Exit 2 before a tool | blocks | blocks, if stderr isn't empty. On Windows, only from 0.174.0: PowerShell turns it into 1 before that, and the call goes ahead. | blocks | blocks | blocks | **a failure: goes ahead** |
 | Turn-end limit | 8 in a row | not documented | not documented | 8 | `loop_limit`, 5 | 10 |
@@ -1108,7 +1118,7 @@ Each needs the real tool, and most need a session:
 
 ## MCP servers
 
-**Approved on 2026-12-23, with M1 to M8 decided as recommended. Built, and in review in [#46](https://github.com/stevethetechguy/asink-cli/pull/46).** 0.16.0 only names servers you've set up yourself. The owner reopened that on 2026-12-23 (hooks D1, P8). This design lets you define a server once, and asink writes it to all five tools. The decisions are [M1 to M8](#decisions-m1-to-m8).
+**Approved on 2026-12-23, with M1 to M8 decided as recommended. Built, in [#46](https://github.com/stevethetechguy/asink-cli/pull/46).** 0.16.0 only names servers you've set up yourself. The owner reopened that on 2026-12-23 (hooks D1, P8). This design lets you define a server once, and asink writes it to all five tools. The decisions are [M1 to M8](#decisions-m1-to-m8).
 
 ### The smallest first version
 
@@ -1280,7 +1290,7 @@ Decided by the owner on 2026-12-23, each as recommended.
 
 ## Skills and the rest
 
-**Approved on 2026-12-23, with S1 to S6 decided as recommended. Skills are built, and in review in [#47](https://github.com/stevethetechguy/asink-cli/pull/47).** What else should asink keep in step? The test: at least four of the five tools have it, and they don't already share one file. The decisions are [S1 to S6](#decisions-s1-to-s6).
+**Approved on 2026-12-23, with S1 to S6 decided as recommended. Skills are built, in [#47](https://github.com/stevethetechguy/asink-cli/pull/47).** What else should asink keep in step? The test: at least four of the five tools have it, and they don't already share one file. The decisions are [S1 to S6](#decisions-s1-to-s6).
 
 | | Who has it | Answer |
 |---|---|---|
@@ -1706,9 +1716,9 @@ So F1 holds for a project's **folder**, not for its environment once a tool appl
 |---|---|---|
 | `paths.py` | The root finder, path guard, message guards and writer (`_apply` and `_copy_folders` too), and the shared tables of tools, their folders and their hook files | 192 |
 | `source.py` | `Agent`, reading and checking `agents.toml` and `config.toml`. Later the `[hooks]` sections. | 178 |
-| `hooks.py` (Hooks, not built) | The hook reply, which moves, and the new hook table, fingerprint, program resolver and hook runner | about 200 |
+| `hooks.py` (added with hooks step 1) | The hook reply, which moved, and the new hook table, fingerprint, approval, program resolver and hook runner | |
 | `entries.py` | asink's entries in each tool's settings: finding, writing and updating them, and the global entry command with its shells and checks. Later the hook entries. | 343 |
-| `cli.py` | The commands, and the planner with its renderers, limits and link check. `hook_reply` stays here until `hooks.py` exists. | 590 |
+| `cli.py` | The commands, and the planner with its renderers, limits and link check. `hook_reply` was here until `hooks.py` came. | 590 |
 
 Lines are non-blank and non-comment, at `c454c64`. The size of `hooks.py` is the old estimate, not redone.
 
@@ -1719,14 +1729,11 @@ Lines are non-blank and non-comment, at `c454c64`. The size of `hooks.py` is the
 ## Drift
 
 - There was no earlier architecture document, so there's no drift against one.
-- **This document is ahead of the code for hooks and [permissions](#permissions),** on purpose, and every such part is marked.
+- **This document is ahead of the code for [permissions](#permissions), and for hooks past [step 1](#a-smaller-phase-1),** on purpose, and every such part is marked.
 - **0.15.1 goes beyond the hooks design in two ways** that hooks phase 1 has to fit in:
-  - `init` keeps fields you add to asink's entries, such as a `timeout`. In the hooks design, asink sets a hook entry's `timeout` itself.
+  - `init` keeps fields you add to asink's sync entries, such as a `timeout`. An entry for your hooks keeps none.
   - The check for a program named asink looks in the project's folder, `.asink/` and `.agents/`, in `sync`, `check` and `init` alike. It covers the extensions in Windows' default `PATHEXT`, `.py`, `.pyw` and `.ps1`, and on Windows your own `PATHEXT`. The hooks design has `check` walk the whole project and `sync` look at the root and `.asink/`, for five extensions.
-- **Until hooks are built:**
-  - There's no `asink hook`, and no `[hooks]` section.
-  - Only `init` writes settings files. From 0.15.1, `sync --global` run by hand also rewrites asink's entries in your home folder.
-  - Agents files have no size limit.
+- **Until hooks are built in projects,** only `init` writes a project's settings files. In your home folder, `sync --global` run by hand also rewrites asink's sync entries, and adds, updates and removes your hooks' entries.
 - **Codex's shell on Windows** (found on 2026-12-22): this document said Codex runs hooks through cmd.exe. In its source, at 0.160.1 and 0.179.0 alike, it's PowerShell, and cmd.exe only where it finds none. Not run on Windows. The statements above are corrected, and D3 is amended for it.
 - **Gemini CLI's folder trust** (found on 2026-12-22): this document said it's off by default. In its source, at 0.71.1, it's on. The table of gates is corrected.
 - **The hooks design calls its function for asink's entries `_settings`,** a name the code now uses for reading one settings file. Phase 1 needs another name for one of them.
