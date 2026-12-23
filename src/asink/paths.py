@@ -19,6 +19,7 @@ MARKDOWN_FOLDERS = {
     "antigravity": ".agents/agents",
 }
 CODEX_FOLDER = ".codex/agents"
+SKILL_COPIES = ".claude/skills"  # each a folder, where the other tools read .agents/skills/ itself
 # Each tool, as named in config.toml: its name on screen, the formats it reads agents in
 # (a key of MARKDOWN_FOLDERS, or "codex"), and the settings files that hold its hooks. Grok Build
 # comes as a Terminal UI, which reads .grok/, and an Agents Window, the former Cursor, which reads .cursor/.
@@ -109,20 +110,20 @@ def _copy_folders(root: Path) -> tuple[str, ...]:
     return (*(_at(root, folder) for folder in MARKDOWN_FOLDERS.values()), CODEX_FOLDER)
 
 
-def _apply(root: Path, changes: dict[str, str | None]) -> list[str]:
+def _apply(root: Path, changes: dict[str, str | None], modes: dict[str, int] | None = None) -> list[str]:
     """Make the changes plan() checked, and say what they were. Old files go first, so removing
     Reviewer.md can't take the reviewer.md written in its place. A copy is written whole, and a
-    file of yours, such as .gitignore, updated."""
-    copies = _copy_folders(root)
+    file of yours, such as .gitignore, updated. modes has the mode of each file in a skill's copy."""
+    copies, modes = _copy_folders(root), modes or {}
     said = [
-        f"{'removed' if text is None else 'updated' if rel.rpartition('/')[0] not in copies and (root / rel).exists() else 'wrote'} {_named(rel)}"
+        f"{'removed' if text is None else 'updated' if rel not in modes and rel.rpartition('/')[0] not in copies and (root / rel).exists() else 'wrote'} {_named(rel)}"
         for rel, text in changes.items()
     ]
     for rel in [rel for rel, text in changes.items() if text is None]:
         _remove(root, rel)
     for rel, text in changes.items():
         if text is not None:
-            _write(root, rel, text)
+            _write(root, rel, text, modes.get(rel))
     return said
 
 
@@ -219,19 +220,22 @@ def _inside(root: Path, rel: str) -> Path:
     return place
 
 
-def _write(root: Path, rel: str, text: str) -> None:
+def _write(root: Path, rel: str, text: str, mode: int | None = None) -> None:
     """Write a new file beside the old one, then move it into place, so asink running in another
-    hook never reads half a file. A symlink is followed, and stays one, as dotfiles need."""
+    hook never reads half a file. A symlink is followed, and stays one, as dotfiles need.
+    The file gets the mode given, or else keeps its own."""
     place = _inside(root, rel)
     place.parent.mkdir(parents=True, exist_ok=True)
     new = place.with_name(f".{place.name}.{os.urandom(4).hex()}.tmp")  # starts with a dot, so plan() skips it
-    mode = place.stat().st_mode & 0o777 if place.exists() else 0o666  # yours, so a file you keep private stays so
+    given, mode = mode, mode if mode is not None else place.stat().st_mode & 0o777 if place.exists() else 0o666  # yours, so a file you keep private stays so
     try:
         # "x" never opens a symlink left there. surrogateescape writes back bytes that weren't UTF-8.
         made = lambda path, flags: os.open(path, flags, mode)  # private from the start, before it holds any text
         with open(new, "x", encoding="utf-8", errors="surrogateescape", newline="\n", opener=made) as file:
             file.write(text)
-        if place.exists():
+        if given is not None:
+            os.chmod(new, given)
+        elif place.exists():
             shutil.copymode(place, new)  # exactly, as your umask may have left out some of it
         for wait in (0.05, 0.1, 0.2, 0.4):  # Windows can't replace a file another hook has open, so wait a moment
             try:
@@ -245,6 +249,13 @@ def _write(root: Path, rel: str, text: str) -> None:
 
 def _remove(root: Path, rel: str) -> None:
     """Remove a file from the folder it's really in, and if it's a symlink, the link itself, not
-    the file it leads to, which would leave a link to nothing in the way of a new copy."""
+    the file it leads to, which would leave a link to nothing in the way of a new copy. A skill's copy is
+    a folder, so its folders go too, once they're empty."""
     folder, _, name = rel.rpartition("/")
     (_inside(root, folder) / name).unlink(missing_ok=True)  # missing_ok: a hook running at the same time may have removed it
+    while folder.startswith(f"{SKILL_COPIES}/"):
+        try:
+            _inside(root, folder).rmdir()
+        except OSError:  # not empty, or a hook running at the same time has removed it
+            break
+        folder = folder.rpartition("/")[0]

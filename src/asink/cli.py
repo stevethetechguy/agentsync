@@ -23,6 +23,7 @@ from .paths import (
     CODEX_FOLDER, FLAT_HOOK_FILE, HOOK_FILES, MARKDOWN_FOLDERS, TOOLS, _apply, _at, _command, _copy_folders,
     _from_home, _inside, _message, _named, _read, _real, find_root, is_home, shown,
 )
+from .skills import plan_skills, report_skills, start_copies, watched_skills
 from .source import CONFIG, LOCAL, LOCAL_SOURCE, SOURCE, Agent, check_tools, load_agents, load_config, read_agents
 
 GITIGNORE_HEADER = "# asink: local agents and their copies"
@@ -236,7 +237,7 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
     # The .gitignore lines go before the copies, so git never sees a local agent's. init adds them before there is one.
     if not is_home(root) and (files is not None or (root / LOCAL_SOURCE).is_file()) and (ignored := ignore_local(root)):
         changes[".gitignore"] = ignored
-    changes |= writes | dict.fromkeys(stale)
+    changes |= writes | dict.fromkeys(stale) | plan_skills(root, tools)
     for rel in changes:
         _inside(root, rel)
     _check_reach(root, tools, limited, stale, [agent.name for agent in agents if agent.limited])
@@ -469,7 +470,11 @@ def _stand_ins(windows: bool = os.name == "nt") -> set[str]:
 
 
 def sync(root: Path) -> list[str]:
-    return _apply(root, plan(root))
+    return _make(root, plan(root))
+
+
+def _make(root: Path, changes: dict[str, str | None]) -> list[str]:
+    return _apply(root, changes, start_copies(root, changes))
 
 
 def check(root: Path) -> list[str]:
@@ -497,6 +502,8 @@ def report(root: Path) -> tuple[list[str], bool]:
     if (root / LOCAL_SOURCE).is_file() and not is_home(root):
         lines.append(status(lambda: f"{LOCAL_SOURCE}: {count(read_agents(root, local=True), 'local ')}"))
     lines.append(status(lambda: f"{CONFIG}: {', '.join(load_config(root))}"))
+    if not any(line.startswith("error") for line in lines):
+        lines += report_skills(root, load_config(root))
     if any(line.startswith("error") for line in lines):
         return lines + ["       The copies are checked once the errors above are fixed."], False
     try:
@@ -510,13 +517,13 @@ def report(root: Path) -> tuple[list[str], bool]:
 
 
 def watch(root: Path, interval: float = 0.5, should_stop: Callable[[], bool] = lambda: False) -> None:
-    """Sync whenever .asink/agents.toml or .asink/agents.local.toml changes. Errors are printed, and the next save retries."""
+    """Sync whenever .asink/agents.toml, .asink/agents.local.toml or, with [skills], a skill changes. Errors are printed, and the next save retries."""
     last = None
     while not should_stop():
         try:
             # Compare contents, not timestamps: Windows updates a file's timestamp only
             # every ~16 ms, so a second quick save can keep the same one.
-            current = [_read(root / name) for name in (SOURCE, LOCAL_SOURCE)]
+            current = [_read(root / name) for name in (SOURCE, LOCAL_SOURCE)] + [watched_skills(root)]
             if current != last:
                 last = current
                 for change in sync(root):
@@ -581,7 +588,7 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
     if not (root / SOURCE).exists():
         files[SOURCE] = STARTER.format(sync=_command(root, "sync"))  # which has no agents
     # With the .gitignore lines and the copies, all checked, so a problem stops init before it changes any file.
-    return _apply(root, plan(root, tools, files))
+    return _make(root, plan(root, tools, files))
 
 
 def hook_reply(event: str, error: Exception) -> str:

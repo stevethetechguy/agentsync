@@ -68,13 +68,16 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list
     except (tomllib.TOMLDecodeError, RecursionError) as error:
         raise ValueError(f"{filename}: {_reason(error)}") from None
     for key in data:
+        if key == "skills":
+            _check_skills(data[key], filename, local)
+            continue
         if key == "mcp":
             raise ValueError(
                 f"{filename}: unknown section 'mcp'. asink doesn't set up MCP servers: "
                 "add them in each tool's own settings, and list their names in an agent's mcp."
             )
         if key != "agents":
-            raise ValueError(f"{filename}: unknown section {_named(key, "'")}. Agents go in [agents.<name>] sections.")
+            raise ValueError(f"{filename}: unknown section {_named(key, "'")}. Agents go in [agents.<name>] sections, and [skills] turns on copying skills.")
     sections = data.get("agents", {})
     if not isinstance(sections, dict):
         raise ValueError(f"{filename}: agents must be [agents.<name>] sections")
@@ -118,6 +121,16 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list
             model=fields.get("model", {}),
         ))
     return agents
+
+
+def _check_skills(skills: object, filename: str, local: bool) -> None:
+    if local:
+        raise ValueError(f"{filename}: skills can't be local, since their copies are committed. Put [skills] in {SOURCE}.")
+    for key in skills if isinstance(skills, dict) else ():
+        if key != "copy":
+            raise ValueError(f"{filename}: [skills]: unknown field {_named(key, "'")}. The only field is copy.")
+    if not isinstance(skills, dict) or not isinstance(skills.get("copy"), bool):
+        raise ValueError(f"{filename}: [skills]: needs copy = true, to copy the skills in .agents/skills to Claude Code, or copy = false.")
 
 
 def _check_can(can: object, where: str) -> None:
