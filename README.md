@@ -342,7 +342,7 @@ When you run `asink sync` or `asink check` yourself, asink looks at the folder y
 note   Claude Code: this project's .claude/settings.json switches your own hooks off
 ```
 
-The exit code stays the same. You get it only for a tool that has asink's hooks in your home folder. **No note doesn't mean your hooks are on.** asink doesn't see a setting given for one run, one an administrator makes, or every other case, and says nothing about a file it can't read safely.
+The exit code stays the same. You get it only for a tool that has asink's hooks in your home folder. **No note doesn't mean your hooks are on.** asink doesn't see a setting given for one run, one an administrator makes, or every other case, and says nothing about a file it can't read safely. A note can be wrong too: Claude Code ignores a settings file with some other mistakes in it, which asink doesn't look for.
 
 Hooks need `asink init --global` first, as in [Agents for every project](#agents-for-every-project). Then define one in `~/.asink/agents.toml`:
 

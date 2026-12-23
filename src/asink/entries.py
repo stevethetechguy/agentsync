@@ -12,7 +12,6 @@ import site
 import stat
 import subprocess
 import sys
-import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +25,7 @@ from .paths import (
     FLAT_HOOK_FILE, GROUPED_HOOK_FILE, HOOK_FILES, HOOK_GROUP, TOOLS, _apply, _at, _check_way, _command, _contents, _find_program, _from_home,
     _inside, _message, _named, _read, _reason, escaped, is_home, project_here, shown,
 )
-from .source import CONFIG, MOST_SOURCE, load_config
+from .source import CONFIG, MOST_SOURCE, load_config, load_toml
 
 # In a project, each hook runs "asink sync --hook <event>": plain words, so it runs the same in sh, bash,
 # cmd and PowerShell. In your home folder, it runs asink's Python by its full path (_hook_command).
@@ -669,7 +668,6 @@ def gate_notice(root: Path) -> str | None:
 
 # What switches your hooks off in the folder you're in.
 
-MOST_SETTINGS = 64 * 1024  # bytes in a project's file. A TOML key with thousands of dots takes seconds to read past this.
 CLAUDE_LOCAL, CLAUDE_SHARED, CODEX_CONFIG = ".claude/settings.local.json", ".claude/settings.json", ".codex/config.toml"
 
 
@@ -681,7 +679,7 @@ def switched_off() -> list[str]:
     for setting, find in ((CLAUDE_SHARED, _claude_switch), (".codex/hooks.json", _codex_switch)):
         try:
             folder, home = Path.cwd().resolve(), Path.home().resolve()
-            settings = _settings(_setting_text(home, home, setting, MOST_SOURCE) or "{}", setting)
+            settings = _settings(_setting_text(home, home, setting) or "{}", setting)
             if folder == home or not _has_asinks(settings):
                 continue
             top = next((above for above in (folder, *folder.parents) if _has_git(above)), folder)
@@ -690,7 +688,7 @@ def switched_off() -> list[str]:
                 inside = top != home and found.is_relative_to(top)
                 where = f"this project's {_named(found.relative_to(top).as_posix())}" if inside else _named(_from_home(found))
                 notes.append(escaped(f"{TOOLS[GATES[setting][0]][0]}: {where} switches your own hooks off"))
-        except (OSError, ValueError, RecursionError):
+        except (OSError, ValueError):
             continue
     return notes
 
@@ -720,7 +718,7 @@ def _codex_switch(folder: Path, top: Path, home: Path, settings: dict) -> Path |
     """The file that switches your hooks off in Codex, or None, as Codex 0.180.0 did. Your own config.toml comes first, then each
     one from the top down to this folder, where you trust that folder. The nearest to set hooks decides, or if none does, the
     nearest to set codex_hooks, its older name."""
-    config = tomllib.loads(_setting_text(home, home, CODEX_CONFIG, MOST_SOURCE) or "")
+    config = load_toml(_setting_text(home, home, CODEX_CONFIG) or "")
     if "project_root_markers" in config:  # so the top may be another folder
         return None
     trust = {os.path.normcase(place): entry.get("trust_level") for place, entry in _table(config, "projects").items() if isinstance(entry, dict)}
@@ -731,7 +729,7 @@ def _codex_switch(folder: Path, top: Path, home: Path, settings: dict) -> Path |
     fallback = level(top) or level(_main_checkout(top))
     for place in reversed([place for place in (folder, *folder.parents) if place.is_relative_to(top)]):
         if place != home and (level(place) or fallback) == "trusted":
-            found |= _codex_flags(tomllib.loads(_setting_text(top, place, CODEX_CONFIG) or ""), place / CODEX_CONFIG)
+            found |= _codex_flags(load_toml(_setting_text(top, place, CODEX_CONFIG) or ""), place / CODEX_CONFIG)
     return _codex_off(found)
 
 
@@ -768,29 +766,37 @@ def _has_git(folder: Path) -> bool:
     return os.path.exists(folder / ".git")
 
 
-def _main_checkout(top: Path) -> Path:
-    """The main checkout's folder, if top is a git worktree, or else top. It's worked out from the text of top's .git file alone,
-    which a project can forge, so this opens nothing that names. On Windows, where it could be a network path, never open it."""
+def _main_checkout(top: Path, windows: bool = os.name == "nt") -> Path:
+    """The main checkout's folder, if top is a git worktree, or else top. A project can forge the .git file that names it, so it counts
+    only if git's own file there, .git/worktrees/<name>/gitdir, names this .git back. That opens the path the .git file gives, and
+    _claude_switch then reads its local file. Never on Windows, where the path could be a network one, so there it's always top."""
     path = top / ".git"
-    if not os.path.lexists(path) or not stat.S_ISREG(os.lstat(path).st_mode):
+    try:
+        if windows or not stat.S_ISREG(os.lstat(path).st_mode):
+            return top
+        named = _limited(path)
+        place = Path(os.path.normpath(top / named.removeprefix("gitdir:").strip()))
+        if not named.startswith("gitdir:") or place.parts[-3:-1] != (".git", "worktrees"):
+            return top  # such as a submodule
+        back = os.path.normpath(place / _limited(place / "gitdir").strip())  # either may be a relative path
+    except (OSError, ValueError):
         return top
-    text = _limited(path, MOST_SETTINGS)
-    place = Path(os.path.normpath(top / text.removeprefix("gitdir:").strip()))
-    return place.parents[2] if text.startswith("gitdir:") and place.parts[-3:-1] == (".git", "worktrees") else top
+    return place.parents[2] if back == str(path) else top
 
 
-def _setting_text(root: Path, folder: Path, rel: str, most: int = MOST_SETTINGS) -> str | None:
+def _setting_text(root: Path, folder: Path, rel: str) -> str | None:
     """A settings file's text, or None if it isn't there. An error if a link takes it out of root, or it's too big, or no plain file."""
     if is_home(root):  # which _inside lets links out of, so where your home folder is a git repository, a folder in it is checked on its own
         root = folder
     try:
-        return _limited(_inside(root, (folder / rel).relative_to(root).as_posix()), most)
+        return _limited(_inside(root, (folder / rel).relative_to(root).as_posix()))
     except FileNotFoundError:
         return None
 
 
-def _limited(path: Path, most: int) -> str:
-    data, _ = _contents(path, most)
-    if len(data) > most:
-        raise ValueError(f"{path.name} is too big")
+def _limited(path: Path) -> str:
+    """The text of a plain file, or an error if it's over 1 MiB."""
+    data, _ = _contents(path, MOST_SOURCE)
+    if len(data) > MOST_SOURCE:
+        raise ValueError(f"{path.name} is over 1 MiB")
     return data.decode("utf-8-sig")

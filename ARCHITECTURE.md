@@ -109,7 +109,7 @@ The code is in `src/asink/`. Each module imports only from those above it in thi
 | `paths.py` | Root finder, Path guard, Writer, Message guards |
 | `source.py` | Source reader |
 | `hooks.py` | Hook table, Hook fingerprint, Approval, Program resolver, Hook runner, and Hook reply. It reads the `[hooks]` sections too. |
-| `entries.py` | Global entry command, the Hook installer's settings code, and Hook entries |
+| `entries.py` | Global entry command, the Hook installer's settings code, Hook entries, and the note when a project switches your hooks off |
 | `cli.py` | The rest: Command line, Planner, Renderers, Ownership check, Hook installer, Reporter, Watcher, Upgrader, Stand-in check, Grant table, Limits table and check, Link check |
 
 Two more: `mcp.py` for [MCP servers](#mcp-servers), below `entries.py`, and `skills.py` for [Skills](#skills), below `source.py`. `permissions.py`, for [Permissions](#permissions), comes after `mcp.py`.
@@ -1582,7 +1582,7 @@ The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by o
 - Define hooks that run its code. That's the baseline: it can write the same entries directly, and they run after the same gate.
 - Make a review in Codex's `/hooks` show only `asink hook codex before-tool`, not the program behind it, unless T12 shows a `statusMessage` works there. `asink check` lists what each hook runs, and the README says to read it before trusting asink's entries in a project you didn't write.
 - Steer what your global hooks get, through the AI, and the environment they run in, through Gemini CLI's `.env` or Claude Code's settings `env`.
-- Switch your global hooks off, with its own settings, in Claude Code, Codex and Antigravity, and the tool may not tell you. For Claude Code and Codex, `switched_off` in `entries.py` looks for `disableAllHooks`, and for `hooks` or `codex_hooks` under `[features]`, in the files each tool reads for the folder you're in. `sync` and `check` print what it finds as a note, only when you run them, never from a hook. It follows what Claude Code 2.1.357 and Codex 0.180.0 did, so an update can make it wrong. It doesn't see a setting for one run or an administrator's, and gives no note where Codex's `project_root_markers` is set, or where it can't read a file safely. It works out a worktree's main checkout from the text of its `.git` file, without running git.
+- Switch your global hooks off, with its own settings, in Claude Code, Codex and Antigravity, and the tool may not tell you. For Claude Code and Codex, `switched_off` in `entries.py` looks for `disableAllHooks`, and for `hooks` or `codex_hooks` under `[features]`, in the files each tool reads for the folder you're in. `sync` and `check` print what it finds as a note, only when you run them, never from a hook. It follows what Claude Code 2.1.357 and Codex 0.180.0 did, so an update can make it wrong. Claude Code also ignores a whole settings file with a value of the wrong type under some other keys, which asink doesn't check, so a note can be wrong there. It doesn't see a setting for one run or an administrator's, and gives no note where Codex's `project_root_markers` is set, or where it can't read a file safely. It finds a worktree's main checkout from its `.git` file, without running git, and only if git's `.git/worktrees/<name>/gitdir` there names that `.git` back. On Windows it never looks there.
 - Change what a hook does through files it reaches outside `.asink/hooks/`, which the fingerprint doesn't cover.
 
 **What it can't do with hooks:**

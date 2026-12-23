@@ -1,7 +1,6 @@
 """Hooks: [hooks.<name>] in ~/.asink/agents.toml, asink approve, the entries sync --global adds, and asink hook, which runs them.
 Everything runs in a throwaway home folder, which stands in for the account's."""
 
-import contextlib
 import json
 import os
 import re
@@ -17,6 +16,7 @@ import pytest
 
 from asink import cli, entries, hooks, paths
 from asink.hooks import parse_hooks
+from asink.source import MOST_SOURCE
 from test_asink import away, opens_of, plain_link, symlink  # noqa: F401, away is a fixture
 
 on_windows = pytest.mark.skipif(os.name != "nt", reason="hooks are an error only on Windows")
@@ -1307,7 +1307,7 @@ def worktree(app, tmp_path, monkeypatch):
     """A worktree of app, as git lays one out, which you're in."""
     tree = (tmp_path / "tree").resolve()
     write(tree / ".git", f"gitdir: {app / '.git/worktrees/tree'}\n")
-    (app / ".git/worktrees/tree").mkdir(parents=True)
+    write(app / ".git/worktrees/tree/gitdir", f"{tree / '.git'}\n")
     monkeypatch.chdir(tree)
     return tree
 
@@ -1455,6 +1455,7 @@ def test_codex_reads_only_folders_you_trust(app, home, monkeypatch, trusted, unt
     assert entries.switched_off() == in_codex(*[f"this project's {by}"] if by else [])
 
 
+@not_on_windows
 def test_codex_trusts_a_worktree_as_it_does_the_main_checkout(app, home, tmp_path, monkeypatch):
     tree = worktree(app, tmp_path, monkeypatch)
     write(tree / CONFIG, TOML_OFF)
@@ -1535,6 +1536,14 @@ def test_a_home_folder_in_git_is_named_from_your_home_folder(app, home, monkeypa
     assert entries.switched_off() == in_claude(f"~/{LOCAL}")
 
 
+def test_a_link_out_of_a_folder_is_refused_where_your_home_folder_is_in_git(app, home, tmp_path, monkeypatch):
+    (home / ".git").mkdir()
+    write(tmp_path / "outside", OFF)
+    symlink(home / "notes" / SHARED, tmp_path / "outside")
+    monkeypatch.chdir(home / "notes")
+    assert entries.switched_off() == []
+
+
 @pytest.mark.parametrize("rel, off", [(SHARED, OFF), (LOCAL, OFF), (CONFIG, TOML_OFF)])
 def test_a_file_asink_cant_read_safely_gives_no_note(app, home, tmp_path, monkeypatch, rel, off):
     trust(home, app)
@@ -1542,7 +1551,9 @@ def test_a_file_asink_cant_read_safely_gives_no_note(app, home, tmp_path, monkey
     write(path, off)
     assert len(entries.switched_off()) == 1
 
-    padded = off + ("\n" if rel == CONFIG else " ") * entries.MOST_SETTINGS
+    write(path, off + ("\n" if rel == CONFIG else " ") * (MOST_SOURCE - 100))  # padded, which the tools still read
+    assert len(entries.switched_off()) == 1
+    padded = off + ("\n" if rel == CONFIG else " ") * MOST_SOURCE
     write(path, padded)  # too big
     assert entries.switched_off() == []
     path.write_bytes(off.encode() + b"\n# \xff")  # not UTF-8
@@ -1594,27 +1605,77 @@ def test_a_link_to_a_network_path_is_never_opened(app, home, monkeypatch, capsys
 
 @pytest.mark.parametrize("target", [
     "//server/share/app/.git/worktrees/tree", r"\\server\share\app\.git\worktrees\tree", r"\\?\UNC\server\share\app\.git\worktrees\tree",
-    "/net/server/app/.git/worktrees/tree", "../../../../..", "\0", "", "x" * 100_000,
+    "/net/server/app/.git/worktrees/tree", "../../../../..", "\0", "",
 ])
 def test_a_forged_git_file_never_makes_asink_open_what_it_names_on_windows(app, home, monkeypatch, target):
-    """Only its text is read. On Windows, that's all that's done with it: Claude Code's rule there doesn't use the main checkout."""
+    monkeypatch.setattr(entries._main_checkout, "__defaults__", (True,))
     (app / ".git").rmdir()
     write(app / ".git", f"gitdir: {target}\n")
     write(app / SHARED, OFF)
     write(app / CONFIG, TOML_OFF)
-    trust(home, "/somewhere/else")
+    trust(home, "/somewhere/else")  # so the main checkout's trust is asked for
     opened = []
     for module, name in ((os, "lstat"), (os, "stat"), (os, "open"), (os, "readlink")):
         real = getattr(module, name)
         monkeypatch.setattr(module, name, lambda path, *args, real=real, **kwargs: opened.append(str(path)) or real(path, *args, **kwargs))
-    settings = {}
-    if len(target) < 1000:
-        assert entries._claude_switch(app, app, home.resolve(), settings, True) == app / SHARED
-        with contextlib.suppress(ValueError):
-            entries._codex_switch(app, app, home.resolve(), settings)
-    else:
-        assert entries.switched_off() == (in_claude(f"this project's {SHARED}") if os.name == "nt" else [])
+    assert entries._claude_switch(app, app, home.resolve(), {}, True) == app / SHARED
+    assert entries._codex_switch(app, app, home.resolve(), {}) is None
+    assert str(app / ".git") not in opened
     assert not [path for path in opened if "server" in path]
+
+
+def forge(app, other, back=None):
+    """Make app's .git a file that names a worktree of other, which has one unless back is None, that names back."""
+    (app / ".git").rmdir()
+    write(app / ".git", f"gitdir: {other / '.git/worktrees/tree'}\n")
+    if back:
+        write(other / ".git/worktrees/tree/gitdir", f"{back}\n")
+
+
+@pytest.mark.parametrize("back", [None, "/another/tree/.git", "", "\0"])
+def test_a_forged_git_file_cant_borrow_another_folders_settings_or_trust(app, home, tmp_path, back):
+    other = (tmp_path / "other").resolve()
+    forge(app, other, back)
+    write(other / LOCAL, OFF)
+    write(app / CONFIG, TOML_OFF)
+    trust(home, other)
+    assert entries.switched_off() == []  # not from the other folder's hooks being off, nor from your trust in it
+    write(other / LOCAL, ON)
+    write(app / SHARED, OFF)
+    assert entries.switched_off() == in_claude(f"this project's {SHARED}")  # and its hooks being on hide nothing
+
+
+@not_on_windows
+@pytest.mark.parametrize("back", [False, True])
+def test_what_a_git_file_can_make_asink_open(app, home, tmp_path, monkeypatch, back):
+    other = (tmp_path / "other").resolve()
+    forge(app, other, app / ".git" if back else "/another/tree/.git")
+    write(other / LOCAL, OFF)
+    write(other / SHARED, OFF)
+    write(other / CONFIG, TOML_OFF)
+    trust(home, app)
+    opened, real = set(), os.open
+    monkeypatch.setattr(os, "open", lambda path, *args, **kwargs: opened.add(str(path)) or real(path, *args, **kwargs))
+    entries.switched_off()
+    assert {path for path in opened if path.startswith(str(other))} == {str(other / ".git/worktrees/tree/gitdir"), *([str(other / LOCAL)] if back else [])}
+
+
+@not_on_windows
+@pytest.mark.parametrize("relative", [False, True])
+def test_a_worktree_git_made_is_known(app, home, tmp_path, monkeypatch, relative):
+    git = lambda *args: subprocess.run(["git", "-C", str(app), "-c", "user.name=x", "-c", "user.email=x@example.com", *args], check=True, capture_output=True)
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "x")
+    git("worktree", "add", "-q", str(tmp_path / "tree"))
+    tree = (tmp_path / "tree").resolve()
+    if relative:  # as newer versions of git can write both
+        write(tree / ".git", "gitdir: ../app/.git/worktrees/tree\n")
+        write(app / ".git/worktrees/tree/gitdir", "../../../../tree/.git\n")
+    write(app / LOCAL, OFF)
+    write(tree / CONFIG, TOML_OFF)
+    trust(home, app)
+    monkeypatch.chdir(tree)
+    assert entries.switched_off() == in_claude(paths._named((app / LOCAL).as_posix())) + in_codex(f"this project's {CONFIG}")
 
 
 def test_a_git_file_that_is_no_worktrees_leaves_the_project_as_it_is(app, tmp_path):
