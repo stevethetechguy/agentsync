@@ -606,8 +606,9 @@ def test_a_bad_section_stops_only_the_permissions(home, capsys, bad):
     assert code == 1 and "ok     The copies in each tool's folder are up to date." in out and "ok     The MCP servers" in out and len([line for line in out.splitlines() if line.startswith("error") and "[permissions" in line]) == 1
 
 
-def test_a_bad_server_doesnt_stop_the_permissions(home, capsys):
-    define(home, "[mcp.x]\nnope = 1\n", PUSH)
+@pytest.mark.parametrize("bad", ["[mcp.x]\nnope = 1\n", "[hooks.x]\nnope = 1\n"])
+def test_a_bad_server_or_hook_doesnt_stop_the_permissions(home, capsys, bad):
+    define(home, bad, PUSH)
     code, out, err = run(capsys, "sync")
     assert code == 1 and out.count("added rule") == 4 and err.count("asink: ") == 1
 

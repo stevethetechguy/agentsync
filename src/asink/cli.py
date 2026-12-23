@@ -13,16 +13,16 @@ import shutil
 import subprocess
 import sys
 import time
-import urllib.request
 from pathlib import Path
 from typing import Callable
 
 from . import __version__
-from .entries import _check_hook_commands, _check_python, _hook_files, _hook_notice, _hook_problems, _sync_hooks
+from .entries import _check_hook_commands, _check_python, _hook_files, _hook_notice, _hook_problems, _sync_hooks, gate_notice, report_gates, sync_gates
+from .hooks import approve, hook_reply, run_hooks
 from .mcp import report_servers, server_notice, sync_servers
 from .paths import (
-    CODEX_FOLDER, FLAT_HOOK_FILE, HOOK_FILES, MARKDOWN_FOLDERS, TOOLS, _at, _command, _copy_folders,
-    _from_home, _inside, _message, _named, _read, _real, escaped, find_root, is_home, shown,
+    CODEX_FOLDER, HOOK_FILES, MARKDOWN_FOLDERS, TOOLS, _at, _command, _copy_folders,
+    _from_home, _inside, _message, _named, _read, _real, check_version, escaped, find_root, is_home, shown,
 )
 from .permissions import permission_notice, report_permissions, sync_permissions
 from .skills import make_changes, plan_skills, report_skills, watched_skills
@@ -513,12 +513,13 @@ def report(root: Path) -> tuple[list[str], bool]:
         return ready([*lines, f"error  {_message(error)}"]), False
     hooks = _hook_problems(root) if is_home(root) else []
     servers, servers_ok = report_servers(root) if is_home(root) else ([], True)
+    gates, gates_ok = report_gates(root) if is_home(root) else ([], True)
     permissions, permissions_ok = report_permissions(root) if is_home(root) else ([], True)
     if problems:
         copies = [*(f"error  {problem}" for problem in problems), f"       Run {_command(root, 'sync')} to update them."]
     else:
         copies = ["ok     The copies in each tool's folder are up to date."]
-    return ready([*lines, *copies, *hooks, *servers]) + permissions, not problems and not hooks and servers_ok and permissions_ok
+    return ready([*lines, *copies, *hooks]) + gates + ready(servers) + permissions, not problems and not hooks and gates_ok and servers_ok and permissions_ok
 
 
 def watch(root: Path, interval: float = 0.5, should_stop: Callable[[], bool] = lambda: False) -> None:
@@ -596,28 +597,6 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
     return make_changes(root, plan(root, tools, files))
 
 
-def hook_reply(event: str, error: Exception) -> str:
-    """What asink sync --hook prints when it can't sync: the problem, for the AI, which can fix
-    it, and for you. The hook still succeeds, so nothing is blocked."""
-    if event == "antigravity":  # each Antigravity hook runs --hook antigravity, and is told its event on stdin
-        try:
-            given = {} if sys.stdin.isatty() else json.load(sys.stdin.buffer)  # bytes, which json reads as UTF-8, not in Windows' code page
-        except Exception:  # no input, not JSON, nested too deeply to read, or no stdin at all
-            given = {}
-        message = f"asink couldn't update the agent copies: {error}"
-        if isinstance(given, dict) and given.get("hookEventName") == "PostToolUse" and isinstance(given.get("result"), str):
-            # After an edit, its AI reads only the tool's output, which a hook can replace: so the output, then the problem.
-            return json.dumps({"overwriteResult": f"{given['result']}\n\n{message}" if given["result"] else message})
-        return json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": message}}]})  # read when a session starts
-    reply = {
-        "systemMessage": f"asink: {error}",
-        "hookSpecificOutput": {"hookEventName": event, "additionalContext": f"asink couldn't update the agent copies: {error}"},
-    }
-    if event in HOOK_FILES[FLAT_HOOK_FILE]:  # Grok Build's: its Agents Window reads additional_context, and its Terminal UI the rest
-        reply["additional_context"] = reply["hookSpecificOutput"]["additionalContext"]
-    return json.dumps(reply)
-
-
 # Upgrading asink itself, with the tool that installed it, as uv self update does.
 PYPI = "https://pypi.org/pypi/asink-cli/json"
 
@@ -625,6 +604,8 @@ PYPI = "https://pypi.org/pypi/asink-cli/json"
 def upgrade(version: str | None = None) -> None:
     """Install the newest asink, or the version named. A version PyPI doesn't have is an
     error, and nothing changes."""
+    import urllib.request  # only here, since it takes longer to load than most of asink
+
     try:
         with urllib.request.urlopen(PYPI, timeout=30) as response:
             pypi = json.load(response)
@@ -663,6 +644,9 @@ def _release(version: str) -> tuple[tuple[int, ...], int]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["hook"]:  # run by the tools' entries, not by you, so it isn't in the help
+        run_hooks(argv[1:])
     for stream in (sys.stdout, sys.stderr):  # a character the output can't hold, as cp1252 in a pipe on Windows, is escaped
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
@@ -680,6 +664,7 @@ def main(argv: list[str] | None = None) -> int:
     sync_command.add_argument("--hook", metavar="EVENT", help="for the tools' hooks, with the tool's event or antigravity: print nothing, or a problem as JSON for the AI and you, and exit 0")
     commands.add_parser("check", parents=[home], help="report on asink's files and the copies, and exit 1 if anything is wrong")
     commands.add_parser("watch", parents=[home], help="sync on every change to .asink/agents.toml, or to a skill it copies, until Ctrl+C")
+    commands.add_parser("approve", parents=[home], help="approve the hooks in ~/.asink/agents.toml, after showing what changed")
     upgrade_command = commands.add_parser("upgrade", help="upgrade asink to the newest version, or to VERSION")
     upgrade_command.add_argument("version", nargs="?", metavar="VERSION", help="such as 0.12.0")
     commands.add_parser("help", help="show this help")
@@ -696,30 +681,32 @@ def main(argv: list[str] | None = None) -> int:
         print(f"asink: {error}", file=sys.stderr)
         return 1
 
-    # Every command follows symlinks with os.path.ALLOW_MISSING. uv, which reads only the lowest version in
-    # requires-python, installs asink on Python 3.13.0 to 3.13.3 too, which lack it. Every 3.14 has it, and uv
-    # downloads one if you have none, where "--python 3.13" would take a 3.13.3 already there.
-    if not hasattr(os.path, "ALLOW_MISSING"):
-        return failed(ValueError(
-            f"this is Python {'.'.join(map(str, sys.version_info[:3]))}, and asink needs 3.12.11 or later, but not 3.13.0 to 3.13.3. "
-            "Reinstall asink on a newer Python: uv tool install --python 3.14 --reinstall asink-cli, or pipx reinstall --python 3.14 asink-cli."
-        ))
+    try:
+        check_version()
+    except ValueError as error:
+        return failed(error)
 
     def add_rest() -> int:
-        """Update your MCP servers, then your permission rules, in your home folder only, and say what changed. By hand only, never from a hook."""
+        """Update the entries that run your hooks, then your MCP servers, then your permission rules, in your home folder only,
+        and say what changed. By hand only, never from a hook."""
         if not is_home(root):
             return 0
+        lines, wrong = sync_gates(root)
+        for line in lines:
+            print(shown(line, root))
+        for problem in wrong:
+            failed(ValueError(shown(problem, root)))
         changes, problems = sync_servers(root)
         for change in changes:
             print(escaped(change))  # not shown(), which would write ~/ before an argument such as .config
         for problem in problems:
             failed(ValueError(shown(problem, root)))
-        changes, wrong = sync_permissions(root)
+        changes, refused = sync_permissions(root)
         for change in changes:
             print(change)
-        for problem in wrong:
+        for problem in refused:
             failed(ValueError(problem))
-        return 1 if problems or wrong else 0
+        return 1 if problems or wrong or refused else 0
 
     root = Path.home() if getattr(args, "home", False) else find_root(Path.cwd())
     try:
@@ -728,6 +715,10 @@ def main(argv: list[str] | None = None) -> int:
             print("\n".join(lines))
             if not ok:
                 return 1
+        elif args.command == "approve":
+            if not is_home(root):
+                raise ValueError("hooks go only in your home folder for now. Run asink approve --global.")
+            return approve()
         elif args.command == "watch":
             print(shown(f"Watching {SOURCE}. Press Ctrl+C to stop.", root), flush=True)
             watch(root)
@@ -754,7 +745,7 @@ def main(argv: list[str] | None = None) -> int:
                 for problem in problems:
                     failed(ValueError(shown(problem, root)))
                 return add_rest() or (1 if problems else 0)
-            elif is_home(root) and args.hook in ("SessionStart", "sessionStart") and (notice := "\n".join(filter(None, [_hook_notice(root), server_notice(root), permission_notice(root)]))):
+            elif is_home(root) and args.hook in ("SessionStart", "sessionStart") and (notice := "\n".join(filter(None, [_hook_notice(root), gate_notice(root), server_notice(root), permission_notice(root)]))):
                 # systemMessage, which these tools show you, not the AI. Antigravity has nothing like it, and the
                 # Agents Window shows nothing at a session's start, so they say nothing.
                 print(json.dumps({"systemMessage": notice}))

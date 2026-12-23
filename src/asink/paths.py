@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 import time
 from collections.abc import Collection
 from pathlib import Path
@@ -51,6 +52,17 @@ HOOK_FILES = {
 GROUPED_HOOK_FILE, HOOK_GROUP = ".agents/hooks.json", "asink"
 # The Agents Window's file has a version, and one command in each entry, with no "hooks" list around it.
 FLAT_HOOK_FILE = ".cursor/hooks.json"
+
+
+def check_version() -> None:
+    """An error on a Python without os.path.ALLOW_MISSING, which every command follows symlinks with. uv, which reads only the lowest
+    version in requires-python, installs asink on Python 3.13.0 to 3.13.3 too, which lack it. Every 3.14 has it, and uv downloads one
+    if you have none, where "--python 3.13" would take a 3.13.3 already there."""
+    if not hasattr(os.path, "ALLOW_MISSING"):
+        raise ValueError(
+            f"this is Python {'.'.join(map(str, sys.version_info[:3]))}, and asink needs 3.12.11 or later, but not 3.13.0 to 3.13.3. "
+            "Reinstall asink on a newer Python: uv tool install --python 3.14 --reinstall asink-cli, or pipx reinstall --python 3.14 asink-cli."
+        )
 
 
 def find_root(start: Path) -> Path:
@@ -188,6 +200,12 @@ def _contents(path: Path, most: int) -> tuple[bytes, int]:
             if os.path.samestat(seen, opened):
                 return file.read(most + 1), opened.st_mode
     raise OSError(errno.EBUSY, "This changed while asink read it", str(path))
+
+
+def _start(path: Path | str, most: int) -> bytes:
+    """The start of a file, up to most bytes, wherever a link leads."""
+    with open(path, "rb") as file:
+        return file.read(most)
 
 
 def _real(path: Path) -> Path:
