@@ -15,9 +15,10 @@ tool -> runner : project: asink hook <tool> before-tool h<64 hex>\nglobal: <pyth
 alt asink can't start, or Python takes past the entry's margin to start
   runner --> tool : no answer
   note right of tool
-    Blocked: Claude Code (onFailure), Grok Build (failClosed),
+    Blocked: Claude Code (onFailure), Codex (onFailure,
+    proposed as H2), Grok Build (failClosed),
     Gemini CLI on macOS and Linux (exit 127 or 126 with text).
-    Goes ahead: Codex (with a notice), Antigravity (silently),
+    Goes ahead: older Codex (with a notice), Antigravity (silently),
     Gemini CLI on Windows.
   end note
 else asink runs
