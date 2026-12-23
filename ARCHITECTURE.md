@@ -1551,7 +1551,7 @@ The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by o
 - the AI in a session, mistaken or steered, against your own guard hooks;
 - a package author, once packages exist.
 
-There's no `THREAT-MODEL.md` yet. This section, the security review behind 0.15.0, and the hooks security review are its inputs.
+[THREAT-MODEL.md](THREAT-MODEL.md) is the security document: the threats, what stops each one, and the risks the maintainer accepted. This section says how the parts work, and where the two differ, that file wins. Its boundaries have numbers of their own.
 
 | Boundary | What crosses it | Controls |
 |---|---|---|
@@ -1598,7 +1598,7 @@ So global hooks guard your own sessions against mistakes, not against the projec
 
 **A hook isn't a boundary against the AI in the same session.** The AI can edit `.asink/` and the tools' settings files, unless your gates stop it, and phase 1's edit gates can't see the path. In Codex, `write_stdin` feeds a shell an earlier gated command started, without running `PreToolUse` again (tested on 0.180.0). Codex's own docs call hooks "a useful guardrail, not a complete enforcement boundary". Each tool's own permission rules are the place for a boundary.
 
-**Accepted risks (Hooks),** for a `THREAT-MODEL.md`:
+**Accepted risks (Hooks),** as designed. [THREAT-MODEL.md](THREAT-MODEL.md#accepted-risks) has the current list:
 - A gate in Codex, Antigravity, or Gemini CLI on Windows lets the call through if asink can't start (D3).
 - Codex's review is blind to what changed, unless `statusMessage` works.
 - A hook isn't a boundary against the AI.
@@ -1695,7 +1695,7 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 | S1 to S6 | Whether and how asink syncs [skills](#skills-and-the-rest) | Answered on 2026-12-23: the owner approved [S1 to S6](#decisions-s1-to-s6). | Nothing more |
 | ST2 to ST4 | The [checks in the real tools](#before-skills-are-built) for skills and `AGENTS.md` | Before skills are released. ST1 was answered on 2026-12-23, and ST3 for two tools. | Where skills reach, and the README |
 | R6 | A `skills` list per agent | Parked | One more list field, like `mcp`. Nothing in the schema blocks it. |
-| | A `THREAT-MODEL.md` | `security-engineer`, before hooks ship | The Security section. Hooks add B5 to B9 and the accepted risks above. |
+| | A `THREAT-MODEL.md` | Answered on 2026-12-23: [THREAT-MODEL.md](THREAT-MODEL.md) | Nothing more |
 | T9 | **Answered in the Terminal UI** (2.0.25): each hook ran once per event, and Claude Code's entry gets a top-level camelCase `hookEventName` string there. `.cursor` entries are off by default there, and each is reported as a load error. **Still open:** the Agents Window, and a broken pipe on stdin. | Before `grok-build` hooks drop their `note` | How Claude Code's entry stands aside |
 | T10 | **Answered in the Terminal UI:** the entries match shell, edit and MCP calls and no near miss, block with the reason, and block on every failure with `failClosed`. **Still open:** all of it in the Agents Window; a broken pipe; an older version and `failClosed`; the maximum timeout. | Before `grok-build` hooks drop their `note` | Grok Build's rows in the hook table |
 | T11 | **Answered** (Claude Code 2.1.357): the four events, `onFailure`, subagents' calls, a changed entry, the folder after a `cd`, no Grok mark in the input (re-run on each release), and a timeout over 600 s. **Still open:** a version before 2.1.295 and `onFailure`; settings `env` reaching hooks; `disableAllHooks`. | Before phase 1 | Claude Code's rows |
