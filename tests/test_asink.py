@@ -3074,9 +3074,9 @@ def calls_into(target):
             yield (Entry(entry, look) for entry in inside)
 
     with pytest.MonkeyPatch.context() as patch:
-        for module, names in ((os, ("stat", "open", "access", "listdir", "lstat", "readlink", "unlink", "mkdir")), (io, ("open",)), (builtins, ("open",)), (os.path, ("realpath", "exists", "isfile", "isdir"))):
+        for module, names in ((os, ("stat", "open", "access", "listdir", "lstat", "readlink", "unlink", "mkdir")), (io, ("open",)), (builtins, ("open",)), (os.path, ("realpath", "exists", "isfile", "isdir", "lexists", "islink", "isjunction"))):
             for name in names:
-                patch.setattr(module, name, watched(getattr(module, name), name in ("lstat", "readlink", "unlink", "mkdir")))
+                patch.setattr(module, name, watched(getattr(module, name), name in ("lstat", "lexists", "islink", "isjunction", "readlink", "unlink", "mkdir")))
         patch.setattr(os, "scandir", listed)
         AUDITED.append(look)
         try:
@@ -3222,7 +3222,8 @@ def test_links_are_checked_before_they_are_opened(tmp_path, monkeypatch, capsys,
 
 @pytest.mark.parametrize("shape", ["a folder's link", "through a junction"])
 @pytest.mark.parametrize("place", [place for place in LINKED_PLACES if not Path(place).suffix and place != ".gitignore"])
-def test_a_folders_link_isnt_opened_either(tmp_path, monkeypatch, capsys, away, place, shape):
+@pytest.mark.usefixtures("away")
+def test_a_folders_link_isnt_opened_either(tmp_path, monkeypatch, capsys, place, shape):
     # To a real folder, which on Windows is given with no drive, as asink refuses too. With the check, and then without it.
     folder = tmp_path / "outside/away"
     for name in ("agents.toml", "config.toml", "agents/x.md", "one/x.md"):
