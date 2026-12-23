@@ -416,7 +416,7 @@ def test_instructions_get_a_final_newline():
         ("readonly = false\ncan = []", "has both readonly and can. Use one: readonly = true, or can with the words it needs."),
         ("can = []\nmcp = 'github'", 'mcp must be a list of MCP server names, such as ["github"]'),
         ("can = []\nmcp = [1]", 'mcp must be a list of MCP server names, such as ["github"]'),
-        *((f"can = []\n{mcp}", "mcp has a server definition. asink doesn't set up MCP servers: add the server in each tool's own settings, then list its name here.")
+        *((f"can = []\n{mcp}", "mcp has a server definition. Define the server in an [mcp.<name>] section in ~/.asink/agents.toml, or in each tool's own settings, then list its name here.")
           for mcp in ("mcp = [{ command = 'npx' }]", "mcp = { github = { command = 'npx' } }", "[agents.x.mcp.github]\ncommand = 'npx'")),
         *((f"can = []\nmcp = ['{name}']", f"\"{name}\" isn't an MCP server name asink can use. Names are letters, digits, hyphens and single underscores between them.")
           for name in ("linear tools", "a__b", "_a", "github_", "*", "a, Bash", "")),
@@ -430,8 +430,8 @@ def test_instructions_get_a_final_newline():
         *((f"model = {{ claude-code = {name} }}", "model for claude-code can't start or end with a space") for name in ("' opus '", "'opus '", "' opus'")),
         *((f"model = {{ antigravity = {name} }}", "model for antigravity must be inherit, flash or pro") for name in ("'gemini-3-pro'", "['pro']")),
     ]),
-    ("[mcp.github]\ncommand = 'npx'\n", r"^\.asink/agents\.toml: unknown section 'mcp'\. asink doesn't set up MCP servers: "
-     r"add them in each tool's own settings, and list their names in an agent's mcp\.$"),
+    ("[mcp.github]\ncommand = 'npx'\n", r"^\.asink/agents\.toml: MCP servers can't be defined in a project, since a definition starts a program, and a cloned repository "
+     r"could bring one\. Define them in \[mcp\.<name>\] sections in ~/\.asink/agents\.toml, then run asink sync --global\.$"),
     ("[agent.x]\ndescription = 'd'\n", "unknown section 'agent'"),
     ("agents = 'x'\n", r"agents must be \[agents\.<name>\] sections"),
     ("[agents]\nx = 'd'\n", "must be a section"),
@@ -2964,7 +2964,7 @@ def test_every_write_and_removal_goes_through_the_symlink_check():
         r"|\bos\.(replace|remove|unlink|rename|renames|rmdir|removedirs|mkdir|makedirs|symlink|link|truncate)\("
         r"|\bshutil\.(copy\w*|move|rmtree)\(|\bopen\("
     )
-    allowed = inspect.getsource(paths._write) + inspect.getsource(paths._remove)
+    allowed = inspect.getsource(paths._write) + inspect.getsource(paths._remove) + inspect.getsource(paths._contents) + inspect.getsource(paths._start)  # which only read
     for module in Path(cli.__file__).parent.glob("*.py"):
         for line in module.read_text(encoding="utf-8").splitlines():
             if writes.search(line):
@@ -3659,7 +3659,7 @@ def pypi(tmp_path, monkeypatch):
     """asink 0.12.0 installed with uv, and PyPI with 0.12.0 and 0.13.0. The commands upgrade
     runs are collected instead of run."""
     releases = {"info": {"version": "0.13.0"}, "releases": {"0.12.0": [], "0.13.0": []}}
-    monkeypatch.setattr(cli.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(json.dumps(releases).encode()))
+    monkeypatch.setattr("urllib.request.urlopen", lambda url, timeout: io.BytesIO(json.dumps(releases).encode()))
     ran = []
     monkeypatch.setattr(cli.subprocess, "run", lambda command: ran.append(command) or subprocess.CompletedProcess(command, 0))
     monkeypatch.setattr(cli, "_find_program", lambda name: name)

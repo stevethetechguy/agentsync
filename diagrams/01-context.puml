@@ -6,7 +6,7 @@ skinparam rectangleBorderColor #444444
 actor "You" as you
 actor "CI" as ci
 actor "A hostile cloned repository" as hostile
-rectangle "asink\none command-line program\n(src/asink/cli.py)" as asink
+rectangle "asink\none command-line program\n(src/asink/)" as asink
 rectangle "Coding tools\nClaude Code, Codex, Gemini CLI,\nGrok Build (Terminal UI, Agents Window),\nAntigravity" as tools
 actor "The AI in a tool" as ai
 database "Project (a git repository)\n.asink/agents.toml, agents.local.toml, config.toml,\nthe copies in each tool's agents folder,\nthe tools' hook settings, .gitignore" as project
@@ -19,7 +19,7 @@ you --> asink : init, sync, check, watch, upgrade
 ci --> asink : asink check\n(exit 1 if anything is wrong)
 tools --> asink : hook: asink sync ~-~-hook <event>\nat session start, after an AI edit
 asink --> tools : hook reply: nothing,\nor the problem as JSON
-tools --> asink : Hooks: asink hook <tool> <event> <fingerprint>,\nwith the tool's own JSON on stdin
+tools --> asink : Hooks: asink hook <tool> <event>,\nwith the tool's own JSON on stdin
 asink --> scripts : Hooks: runs the hooks that match,\nwith one JSON shape for every tool
 asink --> tools : Hooks: the scripts' answer in the tool's format:\nnothing, block, context, or keep working
 tools --> ai : shows the problem,\nwhich the AI can fix
@@ -31,7 +31,7 @@ asink --> installer : upgrade only: reinstall asink
 hostile ..> project : supplies every file in it,\nsymlinks and hook scripts included
 
 note bottom of scripts
-  Blue: hooks, approved 2026-12-21, not built.
+  Blue: hooks, approved 2026-12-21. Step 1 is built.
   asink never runs a hook itself:
   only a tool's entry, through asink hook, does.
 end note

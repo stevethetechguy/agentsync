@@ -13,7 +13,10 @@ The code is in `src/asink/`. Each of these modules imports only from those above
 
 - `paths.py`: finding the project's folder, reading and writing files without following a symlink out of it, showing names and paths in messages, and the tables of tools, their folders and their hooks.
 - `source.py`: reading and checking `agents.toml`, `agents.local.toml` and `config.toml`.
-- `entries.py`: asink's hooks in each tool's settings, and the command your global hooks run.
+- `skills.py`: checking the skills in `.agents/skills/`, and working out Claude Code's copies in `.claude/skills/`.
+- `hooks.py`: the hooks in `~/.asink/agents.toml`: reading and checking them, `asink approve`, and `asink hook`, which runs them. `asink hook` runs before every shell command, so it loads only this module and those above it but `skills.py`. Its tests are in `tests/test_hooks.py`. Never try it against your real home folder.
+- `entries.py`: asink's entries in each tool's settings, for its sync hooks and for your hooks, and the command the global ones run.
+- `mcp.py`: the MCP servers in `~/.asink/agents.toml`: reading and checking them, and adding them to each tool's settings. Its tests, in `tests/test_mcp.py`, use a fake `claude`. Never try it against your real home folder: set `HOME` to an empty one.
 - `cli.py`: the commands, and working out and checking each tool's copies.
 
 It uses only the Python standard library and questionary, for the checkboxes in `asink init`. Please don't add other dependencies.

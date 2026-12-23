@@ -1,32 +1,42 @@
 @startuml
-title asink: components inside src/asink/cli.py
+title asink: components in src/asink/, by module
 skinparam componentStyle rectangle
 
-package "src/asink/cli.py" {
-  [Command line\nmain] as main
+package "paths.py" {
   [Root finder\nfind_root, is_home, _at] as root
+  [Path guard\n_inside, _real] as guard
+  [Writer\n_apply, _write, _remove] as writer
+  [Message guards\n_named, shown] as msg
+}
+package "source.py" {
   [Source reader\nread_agents, load_agents,\nload_config, parse_agents] as reader
+}
+package "entries.py" {
+  [Settings code\n_hook_files, _without_asink,\n_hook_rewrites, _sync_hooks] as settings
+  [Global entry command\n_hook_command, _shell_word,\n_check_python (0.15.1)] as command #DDF3DD
+  [Hook entries\nsync_gates, report_gates\n(Hooks)] as entries #DDEEFF
+}
+package "hooks.py" {
+  [Hook fingerprint\nhook_fingerprint\n(Hooks)] as fingerprint #DDEEFF
+  [Hook table\nevents, matchers, input keys,\nanswers per tool (Hooks)] as table #DDEEFF
+  [Approval\nasink approve, and its record\n(Hooks)] as approval #DDEEFF
+  [Hook runner\nrun_hooks: asink hook,\nto a deadline, one writer\n(Hooks)] as runner #DDEEFF
+  [Hook reply\nhook_reply] as reply
+  [Program resolver\nfind_program: absolute\nPATH entries only (Hooks)] as resolver #DDEEFF
+}
+package "cli.py" {
+  [Command line\nmain] as main
   [Planner\nplan] as plan
   [Renderers\nrender_markdown, render_codex] as render
   [Ownership check\ngenerated, edited_by_hand] as owner
-  [Path guard\n_inside, _real] as guard
-  [Writer\n_apply, _write, _remove] as writer
-  [Hook installer\ninit, ask_tools, _without_asink] as init
-  [Hook reply\nhook_reply] as reply
+  [Hook installer\ninit, ask_tools] as init
   [Reporter\nreport, check] as report
   [Watcher\nwatch] as watch
   [Upgrader\nupgrade, _release] as upgrade
-  [Message guards\n_named, shown] as msg
-  [Global entry command\n_hook_command, _shell_word,\n_check_python (0.15.1)] as command #DDF3DD
   [Stand-in check\n_no_stand_ins (0.15.1)] as standins #DDF3DD
   [Grant table\nGRANTS (0.16.0)] as grants #EEEEEE
   [Limits table and check\nLIMITS, ASKS, _check_limits\n(0.16.0)] as limits #EEEEEE
   [Link check\n_check_links, _check_reach\n(0.16.0)] as links #EEEEEE
-  [Hook entries\n_settings, in plan()\n(Hooks)] as entries #DDEEFF
-  [Hook fingerprint\nhook_fingerprint\n(Hooks)] as fingerprint #DDEEFF
-  [Hook table\nevents, matchers, input keys,\nanswers per tool (Hooks)] as table #DDEEFF
-  [Hook runner\nrun_hooks: asink hook,\nto a deadline, one writer\n(Hooks)] as runner #DDEEFF
-  [Program resolver\nfind_program: absolute\nPATH entries only (Hooks)] as resolver #DDEEFF
 }
 
 main --> root
@@ -41,15 +51,18 @@ main --> msg : every line printed
 main ..> runner : asink hook
 init --> plan : with init's own files
 init --> writer
-init --> command : global sync entries
-main --> command : sync ~-~-global, by hand:\nrewrite outdated entries
+init --> settings
+settings --> command : global sync entries
+settings --> reader : load_config
+settings --> guard
+main --> settings : sync ~-~-global, by hand:\nrewrite outdated entries
 watch --> plan
 watch --> writer
 report --> reader
 report --> plan
 report --> standins
-report --> init : check ~-~-global: entries\ninit would change
-report ..> fingerprint : the fingerprint line
+report --> settings : check ~-~-global: entries\ninit would change
+report ..> approval : approved or not
 plan --> reader
 plan --> render
 plan --> owner
@@ -58,10 +71,9 @@ plan --> standins : first
 plan --> limits : before rendering
 plan --> links : before any write
 links --> guard
-plan ..> entries : each tool's settings
+main ..> entries : sync ~-~-global, by hand
 render --> grants
 entries ..> table
-entries ..> fingerprint
 entries ..> command : global hook entries
 reader --> guard : never through a symlink\nout of the project
 writer --> guard
@@ -69,14 +81,15 @@ runner ..> reader : the [hooks] sections only
 runner ..> fingerprint : checked before\nany script runs
 runner ..> table : read the tool's input,\nwrite its answer
 runner ..> reply : report a failure where\nnothing can be blocked
-runner ..> resolver : run[0]
+main ..> approval : asink approve
+approval ..> fingerprint
+approval ..> resolver : run[0]
+runner ..> approval : is this set approved?
 fingerprint ..> guard : .asink/hooks/
 
 note bottom of limits
   Green: added in 0.15.1, tagged at cf87f89.
-  Grey: added in 0.16.0, built and merged, not released yet.
-  Blue, dotted arrows: hooks, approved 2026-12-21, not built.
-  The Hook installer's settings code moves
-  into Hook entries (hooks D2).
+  Grey: added in 0.16.0, released on 2026-12-22.
+  Blue, dotted arrows: hooks, approved 2026-12-21. Step 1 is built.
 end note
 @enduml

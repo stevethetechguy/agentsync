@@ -7,7 +7,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .paths import TOOLS, _command, _from_home, _inside, _named, _reason, _short, is_home
+from .paths import TOOLS, _command, _from_home, _inside, _named, _reason, _short, _start, is_home
 
 SOURCE = ".asink/agents.toml"
 # Agents in .asink/agents.local.toml are synced like the others, with .local in each
@@ -15,6 +15,7 @@ SOURCE = ".asink/agents.toml"
 LOCAL_SOURCE = ".asink/agents.local.toml"
 LOCAL = ".local"
 CONFIG = ".asink/config.toml"
+MOST_SOURCE = 1024 * 1024  # bytes in any of them, since asink hook reads agents.toml before every shell command
 # The fields an [agents.<name>] section can have, and their types.
 FIELDS = {  # in the order an agent lists them
     "description": str, "readonly": bool, "can": list, "mcp": list, "model": dict, "tools": list, "instructions": str,
@@ -33,6 +34,49 @@ SERVER = re.compile(r"[A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*")
 # Git's <<<<<<< and >>>>>>> lines. "=======" alone is left out: Markdown uses it under headings.
 # Inside an instructions block, these lines would still be valid TOML, so they're checked first.
 CONFLICT_MARKER = re.compile(r"^(<{7}|>{7})( |$)", re.MULTILINE)
+
+# How keys that services give out start. No list can be complete.
+KEY = re.compile(
+    r"(?<![A-Za-z0-9])(?:gh[opusr]_[A-Za-z0-9]{8}|github_pat_\w{8}|glpat-[\w-]{8}|xox[a-z]-[\w-]{8}|shp(?:at|ca|pa|ss)_[A-Za-z0-9]{8}"
+    r"|(?:AKIA|ASIA)(?=[A-Z]*\d)[A-Z0-9]{16}(?![A-Za-z0-9])|AIza[\w-]{8}|ya29\.[\w-]{8}|SG\.[\w-]{16,}\.[\w-]{16}|eyJ[\w-]{8})|-----BEGIN"
+)
+# Starts that are also how ordinary names begin, as in sk-learn and npm_config_registry, so what follows must look random too, or be about as
+# long as a key with no break in it.
+KEY_OR_WORD = re.compile(r"(?<![A-Za-z0-9])(?:sk|npm|hf|gsk|pypi|xai|xapp|tvly|figd|ntn|glsa|dop_v1|lin_api|whsec|[srp]k_(?:live|test))[_-]([\w-]+)")
+_LONG = re.compile(r"(?=[A-Za-z]*\d)[A-Za-z0-9]{24}")
+UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+
+
+# Keys pasted where a name belongs.
+
+NOT_SHOWN = "What's there isn't shown, in case it's a secret."
+
+
+def random_looking(text: str, least: int = 20) -> bool:
+    """Whether text has a long run of letters and digits that switches between capitals, small letters and digits as often as
+    a random key does: every 2 or 3 characters. In words, such as OAUTH2CLIENTCREDENTIALS, a run of one kind is longer."""
+    runs = re.findall(rf"[A-Za-z0-9]{{{least},}}", text)
+    return any(re.search(r"\d", run) and len(run) < 4 * len(re.findall(r"[A-Z]?[a-z]+|[A-Z]+|\d+", run)) for run in runs)
+
+
+def has_key(text: str) -> bool:
+    return bool(KEY.search(text)) or any(random_looking(rest, 16) or _LONG.search(rest) for rest in KEY_OR_WORD.findall(text))
+
+
+def _safe(name: str, quote: str = "") -> str:
+    """A name from asink's own files, for a message, as _named gives it, unless it could be a key. Hiding a name costs less than
+    refusing one, so any long run of letters and digits counts."""
+    hidden = has_key(name) or UUID.search(name) or re.search(r"(?=[A-Za-z]*\d)[A-Za-z0-9]{16}", name)
+    return "(not shown, in case it's a key)" if hidden else _named(name, quote)
+
+
+def toml_reason(error: Exception) -> str:
+    """What's wrong with TOML, which can name a key you wrote twice. If that looks like a secret, only where it is."""
+    reason = _reason(error)
+    if _safe(reason) == _named(reason):
+        return reason
+    where = re.search(r"\(at [^()]*\)$", reason)
+    return f"a mistake {where.group() if where else 'in it'}, not shown, in case it's a key"
 
 
 # Reading .asink/agents.toml.
@@ -59,29 +103,49 @@ class Agent:
         return f"{self.name}{LOCAL}" if self.local else self.name
 
 
-def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list[Agent]:
+def parse_sections(text: str, filename: str) -> dict:
+    """An agents file's TOML, or an error that says what's wrong with it."""
     text = text.replace("\r\n", "\n")
     if CONFLICT_MARKER.search(text):
         raise ValueError(f"{filename}: has merge conflict markers. Resolve the conflict, then run asink sync.")
     try:
-        data = tomllib.loads(text)
+        return tomllib.loads(text)
     except (tomllib.TOMLDecodeError, RecursionError) as error:
-        raise ValueError(f"{filename}: {_reason(error)}") from None
+        raise ValueError(f"{filename}: {toml_reason(error)}") from None
+
+
+def parse_agents(text: str, filename: str = SOURCE, local: bool = False, home: bool = False) -> list[Agent]:
+    """The agents in an agents file. Only the one in your home folder can have [mcp.<name>] and
+    [hooks.<name>] sections too, which mcp.py and hooks.py read."""
+    data = parse_sections(text, filename)
     for key in data:
+        if key == "skills":
+            _check_skills(data[key], filename, local)
+            continue
+        if key in ("mcp", "hooks") and home:
+            continue
         if key == "mcp":
             raise ValueError(
-                f"{filename}: unknown section 'mcp'. asink doesn't set up MCP servers: "
-                "add them in each tool's own settings, and list their names in an agent's mcp."
+                f"{filename}: MCP servers can't be defined in a project, since a definition starts a program, and a cloned repository could "
+                "bring one. Define them in [mcp.<name>] sections in ~/.asink/agents.toml, then run asink sync --global."
+            )
+        if key == "hooks":
+            raise ValueError(
+                f"{filename}: hooks can't be defined in a project yet. Define them in [hooks.<name>] sections in ~/.asink/agents.toml, "
+                "then run asink sync --global."
             )
         if key != "agents":
-            raise ValueError(f"{filename}: unknown section {_named(key, "'")}. Agents go in [agents.<name>] sections.")
+            raise ValueError(
+                f"{filename}: unknown section {_safe(key, "'")}. Agents go in [agents.<name>] sections, [skills] turns on copying skills, "
+                "and MCP servers and hooks go in [mcp.<name>] and [hooks.<name>] sections in ~/.asink/agents.toml."
+            )
     sections = data.get("agents", {})
     if not isinstance(sections, dict):
         raise ValueError(f"{filename}: agents must be [agents.<name>] sections")
 
     agents = []
     for name, fields in sections.items():
-        where = f"{filename}: [agents.{_named(_short(name))}]"
+        where = f"{filename}: [agents.{_safe(_short(name))}]"
         if not NAME.fullmatch(name):
             raise ValueError(f"{where}: a name is lowercase letters, digits and hyphens")
         if WINDOWS_DEVICE.fullmatch(name):
@@ -90,7 +154,7 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list
             raise ValueError(f"{where}: must be a section, with fields on the lines below it")
         for key, value in fields.items():
             if key not in FIELDS:
-                raise ValueError(f"{where}: unknown field {_named(key, "'")}. The fields are {', '.join(FIELDS)}.")
+                raise ValueError(f"{where}: unknown field {_safe(key, "'")}. The fields are {', '.join(FIELDS)}.")
             if key == "tools":
                 check_tools(value, where)
             elif key in FIELD_CHECKS:
@@ -120,25 +184,37 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False) -> list
     return agents
 
 
+def _check_skills(skills: object, filename: str, local: bool) -> None:
+    if local:
+        raise ValueError(f"{filename}: skills can't be local, since their copies are committed. Put [skills] in {SOURCE}.")
+    for key in skills if isinstance(skills, dict) else ():
+        if key != "copy":
+            raise ValueError(f"{filename}: [skills]: unknown field {_safe(key, "'")}. The only field is copy.")
+    if not isinstance(skills, dict) or not isinstance(skills.get("copy"), bool):
+        raise ValueError(f"{filename}: [skills]: needs copy = true, to copy the skills in .agents/skills to Claude Code, or copy = false.")
+
+
 def _check_can(can: object, where: str) -> None:
     if not isinstance(can, list) or not all(isinstance(word, str) for word in can):
         raise ValueError(f'{where}: can must be a list of words, such as ["edit", "shell"]')
     for word in can:
         if word not in (*WORDS, "read"):  # read is what every agent can do, so listing it changes nothing
-            raise ValueError(f"{where}: can has {_named(word, '"')}. The words are edit, shell and web, and reading is always allowed.")
+            raise ValueError(f"{where}: can has {_safe(word, '"')}. The words are edit, shell and web, and reading is always allowed.")
 
 
 def _check_mcp(mcp: object, where: str) -> None:
     if isinstance(mcp, dict) or isinstance(mcp, list) and any(isinstance(server, dict) for server in mcp):
         raise ValueError(
-            f"{where}: mcp has a server definition. asink doesn't set up MCP servers: "
-            "add the server in each tool's own settings, then list its name here."
+            f"{where}: mcp has a server definition. Define the server in an [mcp.<name>] section in ~/.asink/agents.toml, "
+            "or in each tool's own settings, then list its name here."
         )
     if not isinstance(mcp, list) or not all(isinstance(server, str) for server in mcp):
         raise ValueError(f'{where}: mcp must be a list of MCP server names, such as ["github"]')
     for server in mcp:
+        if has_key(server) or random_looking(server):
+            raise ValueError(f"{where}: mcp has what looks like a key where a server's name goes. {NOT_SHOWN}")
         if not SERVER.fullmatch(server):
-            raise ValueError(f"{where}: {_named(server, '"')} isn't an MCP server name asink can use. Names are letters, digits, hyphens and single underscores between them.")
+            raise ValueError(f"{where}: {_safe(server, '"')} isn't an MCP server name asink can use. Names are letters, digits, hyphens and single underscores between them.")
 
 
 def _check_model(model: object, where: str) -> None:
@@ -146,7 +222,7 @@ def _check_model(model: object, where: str) -> None:
         raise ValueError(f'{where}: model must be a table of tools and models, such as model = {{ claude-code = "haiku", codex = "gpt-6-luna" }}')
     for tool, name in model.items():
         if tool not in TOOLS:
-            raise ValueError(f"{where}: model has unknown tool {_named(tool, "'")}. The tools are {', '.join(TOOLS)}.")
+            raise ValueError(f"{where}: model has unknown tool {_safe(tool, "'")}. The tools are {', '.join(TOOLS)}.")
         if tool == "antigravity":
             if name not in ANTIGRAVITY_MODELS:
                 raise ValueError(f"{where}: model for antigravity must be inherit, flash or pro")
@@ -168,7 +244,7 @@ def read_agents(root: Path, local: bool = False, missing_ok: bool = False) -> li
         return []
     if text is None:
         raise FileNotFoundError(f"no {SOURCE} in {_from_home(root)}. Run {_command(root, 'init')} first.")
-    return parse_agents(text, rel, local)
+    return parse_agents(text, rel, local, is_home(root))
 
 
 def load_agents(root: Path, missing_ok: bool = False) -> list[Agent]:
@@ -191,10 +267,10 @@ def load_config(root: Path, missing_ok: bool = False) -> list[str]:
     try:
         settings = tomllib.loads(text.replace("\r\n", "\n"))
     except (tomllib.TOMLDecodeError, RecursionError) as error:
-        raise ValueError(f"{CONFIG}: {_reason(error)}") from None
+        raise ValueError(f"{CONFIG}: {toml_reason(error)}") from None
     for key in settings:
         if key != "tools":
-            raise ValueError(f"{CONFIG}: unknown setting {_named(key, "'")}. The only setting is tools.")
+            raise ValueError(f"{CONFIG}: unknown setting {_safe(key, "'")}. The only setting is tools.")
     if "tools" not in settings:
         raise ValueError(f'{CONFIG}: needs tools, such as tools = ["claude-code", "codex"]')
     return check_tools(settings["tools"], CONFIG)
@@ -205,7 +281,7 @@ def check_tools(tools: object, where: str) -> list[str]:
         raise ValueError(f'{where}: tools must be a list of names, such as ["claude-code", "codex"]')
     for tool in tools:
         if tool not in TOOLS:
-            raise ValueError(f"{where}: unknown tool {_named(tool, "'")}. The tools are {', '.join(TOOLS)}.")
+            raise ValueError(f"{where}: unknown tool {_safe(tool, "'")}. The tools are {', '.join(TOOLS)}.")
     if not tools:
         raise ValueError(f"{where}: choose at least one tool")
     return tools
@@ -218,7 +294,10 @@ def _read_source(root: Path, rel: str) -> str | None:
     path = _inside(root, rel)
     if not path.is_file():
         return None
+    data = _start(path, MOST_SOURCE + 1)
+    if len(data) > MOST_SOURCE:
+        raise ValueError(f"{rel} is over 1 MiB, more than asink reads.")
     try:
-        return path.read_bytes().decode("utf-8-sig")
+        return data.decode("utf-8-sig")
     except UnicodeDecodeError as error:
         raise ValueError(f"{rel} isn't UTF-8 text, at byte {error.start}. Save it as UTF-8.") from None

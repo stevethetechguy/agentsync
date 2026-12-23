@@ -12,16 +12,18 @@ import re
 import subprocess
 import sys
 import time
-import urllib.request
 from pathlib import Path
 from typing import Callable
 
 from . import __version__
-from .entries import _check_hook_commands, _check_python, _hook_files, _hook_notice, _hook_problems, _sync_hooks
+from .entries import _check_hook_commands, _check_python, _hook_files, _hook_notice, _hook_problems, _sync_hooks, gate_notice, report_gates, review_codex, sync_gates
+from .hooks import approve, hook_reply, run_hooks
+from .mcp import report_servers, server_notice, sync_servers
 from .paths import (
-    CODEX_FOLDER, FLAT_HOOK_FILE, HOOK_FILES, MARKDOWN_FOLDERS, TOOLS, _apply, _at, _check_way, _command, _copy_folders,
-    _find_program, _from_home, _inside, _message, _named, _read, _real, _windows_order, find_root, is_home, shown,
+    CODEX_FOLDER, HOOK_FILES, MARKDOWN_FOLDERS, TOOLS, _at, _check_way, _command, _copy_folders, _find_program,
+    _from_home, _inside, _message, _named, _read, _real, _windows_order, check_version, escaped, find_root, is_home, shown,
 )
+from .skills import make_changes, plan_skills, report_skills, watched_skills
 from .source import CONFIG, LOCAL, LOCAL_SOURCE, SOURCE, Agent, check_tools, load_agents, load_config, read_agents
 
 GITIGNORE_HEADER = "# asink: local agents and their copies"
@@ -246,7 +248,7 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
     # The .gitignore lines go before the copies, so git never sees a local agent's. init adds them before there is one.
     if not is_home(root) and (files is not None or (root / LOCAL_SOURCE).is_file()) and (ignored := ignore_local(root)):
         changes[".gitignore"] = ignored
-    changes |= writes | dict.fromkeys(stale)
+    changes |= writes | dict.fromkeys(stale) | plan_skills(root, tools)
     for rel in changes:
         _inside(root, rel)
     _check_reach(root, tools, limited, stale, [agent.name for agent in agents if agent.limited])
@@ -482,7 +484,7 @@ def _stand_ins(windows: bool = os.name == "nt") -> set[str]:
 
 
 def sync(root: Path) -> list[str]:
-    return _apply(root, plan(root))
+    return make_changes(root, plan(root))
 
 
 def check(root: Path) -> list[str]:
@@ -492,6 +494,9 @@ def check(root: Path) -> list[str]:
 def report(root: Path) -> tuple[list[str], bool]:
     """What asink check prints: a line for each of asink's files, then the copies, and whether
     all is well. Each file is checked on its own, so you see every problem at once."""
+    def ready(lines: list[str]) -> list[str]:
+        return [shown(line, root) for line in lines]
+
     def status(describe: Callable[[], str]) -> str:
         try:
             return f"ok     {describe()}"
@@ -505,7 +510,7 @@ def report(root: Path) -> tuple[list[str], bool]:
     try:
         _check_ways(root)
     except ValueError as error:
-        return [f"error  {_message(error)}"], False
+        return ready([f"error  {_message(error)}"]), False
     try:
         _no_stand_ins(root)  # whether or not asink's files are fine, since it's about what a hook runs
     except ValueError as error:
@@ -514,20 +519,26 @@ def report(root: Path) -> tuple[list[str], bool]:
     if (root / LOCAL_SOURCE).is_file() and not is_home(root):
         lines.append(status(lambda: f"{LOCAL_SOURCE}: {count(read_agents(root, local=True), 'local ')}"))
     lines.append(status(lambda: f"{CONFIG}: {', '.join(load_config(root))}"))
+    if not any(line.startswith("error") for line in lines):
+        lines += report_skills(root, load_config(root))
     if any(line.startswith("error") for line in lines):
-        return lines + ["       The copies are checked once the errors above are fixed."], False
+        return ready([*lines, "       The copies are checked once the errors above are fixed."]), False
     try:
         problems = check(root)
     except (OSError, ValueError) as error:
-        return lines + [f"error  {_message(error)}"], False
+        return ready([*lines, f"error  {_message(error)}"]), False
     hooks = _hook_problems(root) if is_home(root) else []
+    servers, servers_ok = report_servers(root) if is_home(root) else ([], True)
+    gates, gates_ok = report_gates(root) if is_home(root) else ([], True)
     if problems:
-        return lines + [f"error  {problem}" for problem in problems] + [f"       Run {_command(root, 'sync')} to update them."] + hooks, False
-    return lines + ["ok     The copies in each tool's folder are up to date."] + hooks, not hooks
+        copies = [*(f"error  {problem}" for problem in problems), f"       Run {_command(root, 'sync')} to update them."]
+    else:
+        copies = ["ok     The copies in each tool's folder are up to date."]
+    return ready([*lines, *copies, *hooks]) + gates + ready(servers), not problems and not hooks and gates_ok and servers_ok
 
 
 def watch(root: Path, interval: float = 0.5, should_stop: Callable[[], bool] = lambda: False) -> None:
-    """Sync whenever .asink/agents.toml or .asink/agents.local.toml changes. Errors are printed, and the next save retries."""
+    """Sync whenever .asink/agents.toml, .asink/agents.local.toml or, with [skills], a skill changes. Errors are printed, and the next save retries."""
     last = None
     while not should_stop():
         try:
@@ -535,7 +546,7 @@ def watch(root: Path, interval: float = 0.5, should_stop: Callable[[], bool] = l
             # every ~16 ms, so a second quick save can keep the same one.
             try:
                 _check_ways(root)  # each time, as a git pull can add a link
-                current = [_read(root / name) for name in (SOURCE, LOCAL_SOURCE)]
+                current = [_read(root / name) for name in (SOURCE, LOCAL_SOURCE)] + [watched_skills(root)]
             except ValueError as error:
                 current = str(error)  # which sync gives below, once, not on every turn
             if current != last:
@@ -603,29 +614,7 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
     if not (root / SOURCE).exists():
         files[SOURCE] = STARTER.format(sync=_command(root, "sync"))  # which has no agents
     # With the .gitignore lines and the copies, all checked, so a problem stops init before it changes any file.
-    return _apply(root, plan(root, tools, files))
-
-
-def hook_reply(event: str, error: Exception) -> str:
-    """What asink sync --hook prints when it can't sync: the problem, for the AI, which can fix
-    it, and for you. The hook still succeeds, so nothing is blocked."""
-    if event == "antigravity":  # each Antigravity hook runs --hook antigravity, and is told its event on stdin
-        try:
-            given = {} if sys.stdin.isatty() else json.load(sys.stdin.buffer)  # bytes, which json reads as UTF-8, not in Windows' code page
-        except Exception:  # no input, not JSON, nested too deeply to read, or no stdin at all
-            given = {}
-        message = f"asink couldn't update the agent copies: {error}"
-        if isinstance(given, dict) and given.get("hookEventName") == "PostToolUse" and isinstance(given.get("result"), str):
-            # After an edit, its AI reads only the tool's output, which a hook can replace: so the output, then the problem.
-            return json.dumps({"overwriteResult": f"{given['result']}\n\n{message}" if given["result"] else message})
-        return json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": message}}]})  # read when a session starts
-    reply = {
-        "systemMessage": f"asink: {error}",
-        "hookSpecificOutput": {"hookEventName": event, "additionalContext": f"asink couldn't update the agent copies: {error}"},
-    }
-    if event in HOOK_FILES[FLAT_HOOK_FILE]:  # Grok Build's: its Agents Window reads additional_context, and its Terminal UI the rest
-        reply["additional_context"] = reply["hookSpecificOutput"]["additionalContext"]
-    return json.dumps(reply)
+    return make_changes(root, plan(root, tools, files))
 
 
 # Upgrading asink itself, with the tool that installed it, as uv self update does.
@@ -635,6 +624,8 @@ PYPI = "https://pypi.org/pypi/asink-cli/json"
 def upgrade(version: str | None = None) -> None:
     """Install the newest asink, or the version named. A version PyPI doesn't have is an
     error, and nothing changes."""
+    import urllib.request  # only here, since it takes longer to load than most of asink
+
     try:
         with urllib.request.urlopen(PYPI, timeout=30) as response:
             pypi = json.load(response)
@@ -674,6 +665,9 @@ def _release(version: str) -> tuple[tuple[int, ...], int]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["hook"]:  # run by the tools' entries, not by you, so it isn't in the help
+        run_hooks(argv[1:])
     for stream in (sys.stdout, sys.stderr):  # a character the output can't hold, as cp1252 in a pipe on Windows, is escaped
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
@@ -690,7 +684,8 @@ def main(argv: list[str] | None = None) -> int:
     sync_command = commands.add_parser("sync", parents=[home], help="copy the agents in .asink/agents.toml into each tool's folder")
     sync_command.add_argument("--hook", metavar="EVENT", help="for the tools' hooks, with the tool's event or antigravity: print nothing, or a problem as JSON for the AI and you, and exit 0")
     commands.add_parser("check", parents=[home], help="report on asink's files and the copies, and exit 1 if anything is wrong")
-    commands.add_parser("watch", parents=[home], help="sync on every change to .asink/agents.toml until Ctrl+C")
+    commands.add_parser("watch", parents=[home], help="sync on every change to .asink/agents.toml, or to a skill it copies, until Ctrl+C")
+    commands.add_parser("approve", parents=[home], help="approve the hooks in ~/.asink/agents.toml, after showing what changed")
     upgrade_command = commands.add_parser("upgrade", help="upgrade asink to the newest version, or to VERSION")
     upgrade_command.add_argument("version", nargs="?", metavar="VERSION", help="such as 0.12.0")
     commands.add_parser("help", help="show this help")
@@ -707,22 +702,43 @@ def main(argv: list[str] | None = None) -> int:
         print(f"asink: {error}", file=sys.stderr)
         return 1
 
-    # Every command follows symlinks with os.path.ALLOW_MISSING. uv, which reads only the lowest version in
-    # requires-python, installs asink on Python 3.13.0 to 3.13.3 too, which lack it. Every 3.14 has it, and uv
-    # downloads one if you have none, where "--python 3.13" would take a 3.13.3 already there.
-    if not hasattr(os.path, "ALLOW_MISSING"):
-        return failed(ValueError(
-            f"this is Python {'.'.join(map(str, sys.version_info[:3]))}, and asink needs 3.12.11 or later, but not 3.13.0 to 3.13.3. "
-            "Reinstall asink on a newer Python: uv tool install --python 3.14 --reinstall asink-cli, or pipx reinstall --python 3.14 asink-cli."
-        ))
+    try:
+        check_version()
+    except ValueError as error:
+        return failed(error)
+
+    def add_rest(said: list[str]) -> int:
+        """Update the entries that run your hooks, then your MCP servers, in your home folder only, and say what changed, but for a file
+        already said to be updated. By hand only, never from a hook."""
+        if not is_home(root):
+            return 0
+        lines, wrong = sync_gates(root)
+        for line in lines:
+            if not line.startswith("updated ") or not {line, line.replace("updated", "wrote", 1)} & set(said):
+                print(shown(line, root))
+        for problem in wrong:
+            failed(ValueError(shown(problem, root)))
+        changes, problems = sync_servers(root)
+        for change in changes:
+            print(escaped(change))  # not shown(), which would write ~/ before an argument such as .config
+        for problem in problems:
+            failed(ValueError(shown(problem, root)))
+        return 1 if problems or wrong else 0
 
     root = Path.home() if getattr(args, "home", False) else find_root(Path.cwd())
     try:
         if args.command == "check":
             lines, ok = report(root)
-            print("\n".join(shown(line, root) for line in lines))
+            print("\n".join(lines))
             if not ok:
                 return 1
+        elif args.command == "approve":
+            if not is_home(root):
+                raise ValueError("hooks go only in your home folder for now. Run asink approve --global.")
+            code = approve()
+            if not code:
+                review_codex(root)
+            return code
         elif args.command == "watch":
             print(shown(f"Watching {SOURCE}. Press Ctrl+C to stop.", root), flush=True)
             watch(root)
@@ -735,8 +751,10 @@ def main(argv: list[str] | None = None) -> int:
                 tools = ask_tools(load_config(root, missing_ok=True))
             else:
                 tools = None  # not in a terminal, as in CI: keep config.toml as it is
-            for change in init(root, tools):
+            changes = init(root, tools)
+            for change in changes:
                 print(shown(change, root))
+            return add_rest(changes)
         else:
             changes = sync(root)
             if not args.hook:  # a hook prints only JSON, which some tools insist on
@@ -747,8 +765,8 @@ def main(argv: list[str] | None = None) -> int:
                     print(shown(change, root))
                 for problem in problems:
                     failed(ValueError(shown(problem, root)))
-                return 1 if problems else 0
-            elif is_home(root) and args.hook in ("SessionStart", "sessionStart") and (notice := _hook_notice(root)):
+                return add_rest(changes) or (1 if problems else 0)
+            elif is_home(root) and args.hook in ("SessionStart", "sessionStart") and (notice := "\n".join(filter(None, [_hook_notice(root), gate_notice(root), server_notice(root)]))):
                 # systemMessage, which these tools show you, not the AI. Antigravity has nothing like it, and the
                 # Agents Window shows nothing at a session's start, so they say nothing.
                 print(json.dumps({"systemMessage": notice}))

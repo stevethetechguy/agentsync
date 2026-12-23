@@ -101,7 +101,7 @@ instructions = '''
 - `readonly = true` is each tool's read-only mode: no edits, no commands that change anything, and no MCP servers except those in `mcp`. Whether the agent can use the web differs: it can in Grok Build's Terminal UI, and can't in Claude Code or Gemini CLI.
 - `can` lists what the agent can do beyond reading: `edit` files, run commands with `shell`, and search and fetch from the `web`. The tools for anything it doesn't list are withheld, and so is every MCP server `mcp` doesn't name. `can = []` leaves only reading.
 - `shell` reaches further than its name. A command can change files, as `sed -i` does, and reach the network, as `curl` does. So `shell` without `edit` or `web` takes away only the tools for those, and doesn't stop the agent doing either. To keep an agent from changing files, leave out `shell` too.
-- `mcp` names servers you've set up in each tool's own settings. asink never sets one up, so no copy it writes can start a program. A name is letters, digits, hyphens and single underscores between them.
+- `mcp` names servers you've set up, in each tool's own settings or [with asink](#mcp-servers). It never defines one, so no copy asink writes can start a program. A name is letters, digits, hyphens and single underscores between them.
 - Write a server's name as it appears in the names of its tools. Claude Code turns any other character, such as a space or `.`, into `_`, so `my.server` is `my_server` there. It gives a plugin's server a longer name, such as `plugin_my-plugin_github`, and a claude.ai connector one that starts with `claude_ai_`. Gemini CLI can't take a name with `_`, so for an agent that goes to both, name the server `my-server` in each tool's settings.
 
 In Claude Code and Gemini CLI, a limited agent gets an exact list of tools:
@@ -183,6 +183,37 @@ instructions = '''
 
 A tool in an agent's list that isn't in `config.toml` is skipped. So taking a tool off an agent's list, or dropping it from `config.toml`, removes that agent's copy from the tool's folder on the next sync.
 
+## Skills
+
+A skill is a folder with a `SKILL.md`: a name, a description, instructions, and any files they need. By their docs, Codex, Gemini CLI, Grok Build and Antigravity read skills from `.agents/skills/`, some only once you trust the folder. Claude Code reads only `.claude/skills/`. So keep yours in `.agents/skills/<name>/`, and asink copies them for Claude Code once you add this to `.asink/agents.toml`:
+
+```toml
+[skills]
+copy = true
+```
+
+`asink sync` and the hooks then keep `.claude/skills/` up to date, and `asink check` reports on it. Commit the copies too. With `--global`, asink copies from `~/.agents/skills/` to `~/.claude/skills/`. Every asink used in the project must be new enough to know `[skills]`, since an older one stops at a section it doesn't know.
+
+A `SKILL.md` starts like this, and can also have `license`, `compatibility` and `metadata`:
+
+```markdown
+---
+name: release-notes
+description: "Writes release notes. Use when: a version is ready."
+---
+```
+
+- **Write each field on one line,** in double quotes if it has a colon or another symbol YAML reads. Only the lines of `metadata` go below it, indented. The name is the folder's: lowercase letters, digits and hyphens.
+- **Any other field is an error.** Some give a skill power: `allowed-tools` lets it use tools without asking, and `hooks` runs commands. The rest, such as `model`, work in only some tools.
+- **Anything else that could run a command by itself is an error too:** `` !`command` `` and a block that starts with ` ```! `, which Claude Code runs as it loads the skill, and a `.claude-plugin` or `.claude` folder, which can bring hooks or more skills. In a command, the `!` starts a line or follows a space, so `println!` is fine. asink also looks for one that `$1`, `$ARGUMENTS` or `${CLAUDE_...}` would complete, since Claude Code fills those in first.
+- **An `@path` to a file outside the skill is an error,** such as `@~/.ssh/config`, `@../notes.md` or `@.env`, since Claude Code can put that file into the skill's text. One in the skill, such as `@references/style.md`, is fine. asink can't tell `@README.md` from a name such as `@pytest.fixture`, or a path with no file ending, such as `@docs/setup`, from a package such as `@types/node`, so it lets them all through. Nor does it catch every `@path` right after a quote, backquote or closing bracket.
+- **To use any of these,** keep the skill only in `.claude/skills/`, where asink leaves it alone.
+- **Your own skills stay yours.** asink changes and removes only the copies it made, which it knows by a line at the top of their `SKILL.md`. If a skill of yours in `.claude/skills/` has the same name, or someone edited a copy or added a file to it, asink stops with an error that names it. If you linked `.claude/skills/<name>` to the skill yourself, remove only the link. `.claude/skills` itself can be a link, but only to a folder that holds nothing but skills, and never to `.agents/skills`.
+- **A skill can't have links in it,** or be one, or have a file whose name some system can't hold, or that has more than plain letters, such as `café.md`. All of `.agents/skills/` can have up to 1,000 files and folders, and 16 MiB.
+- **Leave files that git ignores out of a skill.** They'd be in your copy but not in anyone else's, so `asink check` would fail for them. asink itself leaves out `__pycache__`, `.DS_Store`, `Thumbs.db`, and names that end in `.swp` or `~`.
+
+To stop, set `copy = false` or take the section out, and the next sync removes the copies.
+
 ## Agents for every project
 
 Agents you want in every project go in your home folder:
@@ -213,6 +244,192 @@ A hook never rewrites them, since in a session, the asink that runs could be a p
 
 Run `asink init --global` and `asink sync --global` with asink installed by uv or pipx, as in [Installation](#installation), or with pip in a virtualenv of its own, outside any project. They don't work with `pip install --user`: the hooks run Python with `-I`, which leaves out packages installed that way, since a project could change where Python looks for them. `init` then stops with an error before it changes any file, `sync` leaves the hooks as they are, and `asink check --global` says so too. Before `init` changes any file, or `sync` rewrites a hook, each stops with an error if asink is running from uv's cache, as `uvx` and `uv run --with` run it, since uv deletes that when it cleans its cache or sooner, or from pipx's cache, as `pipx run` runs it, since pipx deletes that after 14 days or sooner, or on a Python inside the project you're in, such as the project's `.venv`, since that project's code would then run in every project. It also runs the command once, as `<python> -I -m asink --version`, and stops if that doesn't print its own version.
 
+## MCP servers
+
+Define an MCP server once, in `~/.asink/agents.toml`, and asink adds it to every tool:
+
+```toml
+[mcp.github]
+url = "https://api.githubcopilot.com/mcp/"
+bearer = "GITHUB_TOKEN"
+tools = ["claude-code", "codex", "gemini-cli", "grok-build"]
+
+[mcp.files]
+command = "/usr/local/bin/mcp-server-filesystem"
+args = ["/srv/docs"]
+env = ["FILES_TOKEN"]
+```
+
+For `command`, install the program and give its full path. With `npx -y <package>`, a project's `node_modules` or `.npmrc` can decide what runs, if a tool starts the server in that project's folder.
+
+Then run this in a terminal:
+
+```sh
+asink sync --global
+```
+
+It prints each server it adds, updates or removes, with what it runs. `asink init --global` does the same. `asink check --global` says what's out of date, and changes nothing.
+
+| Field | | |
+|---|---|---|
+| `command` | this or `url` | A program on your machine. |
+| `args` | optional, with `command` | The program's arguments, as a list. |
+| `env` | optional, with `command` | The **names** of the variables the program needs. |
+| `url` | this or `command` | A remote server's address, over Streamable HTTP. It starts with `https://`, or `http://` for your own machine. |
+| `bearer` | optional, with `url` | The **name** of the variable that holds the token. It's sent as `Authorization: Bearer <value>`. |
+| `headers` | optional, with `url` | Other headers, each with the **name** of the variable that holds its value, such as `{ X-Api-Key = "SEARCH_KEY" }`. |
+| `tools` | optional | The tools that get the server. Without it, every tool in `~/.asink/config.toml`. |
+
+A server's name is letters, digits, hyphens and single underscores between them, and starts with a letter. Gemini CLI misreads a name with `_`, so that's an error there. A server that signs you in with OAuth needs only `url`: sign in once in each tool.
+
+### Where each server goes
+
+| Tool | File | How asink changes it |
+|---|---|---|
+| Claude Code | `~/.claude.json` | With `claude mcp`, so `claude` must be on your PATH |
+| Codex | `~/.codex/config.toml` | As text, so the rest stays as it is, your comments too. A comment on one of asink's own lines is lost when asink changes or removes that line. |
+| Gemini CLI | `~/.gemini/settings.json` | As JSON |
+| Grok Build | `~/.cursor/mcp.json` | As JSON |
+| Antigravity | `~/.gemini/config/mcp_config.json` | As JSON |
+
+These are always the files in your home folder. asink doesn't follow `CLAUDE_CONFIG_DIR` or `CODEX_HOME`.
+
+### Secrets
+
+Write the name of a variable, never the secret itself. asink writes only that name into each tool's settings.
+
+- **A pasted key is an error.** asink looks for known kinds of keys, for passwords in an address, for values given to names such as `token` or `--api-key`, and in a `url`, for long random-looking parts. The error doesn't repeat what you pasted.
+- **It can't recognise every secret,** so check `url` and `args` yourself. It misses a UUID, a short key and one with no digits, unless something else gives them away, and now and then another random key. In `args`, it accepts what follows `--key` and `--auth`, which is often a plain word, and doesn't look for random-looking text, or inside JSON. It also misses a header such as `Api-Key:<value>`, with no space and no `--header` or `-H`, since ordinary arguments look the same. A secret it misses is written to every tool's settings, printed by `asink sync`, and given to `claude` on its command line.
+- **`$` in `command`, `args` or `url` is an error,** since the tools read it differently.
+- **List every variable a server needs in `env`.** Codex passes on no others. Nor does Grok Build, in a session run with `grok -p`. There, `grok mcp doctor` and `grok mcp list-tools` pass on all your variables, so they can work where a session fails. Grok Build's interactive screen wasn't tested.
+- **Set the variable where you start the tool.** An app you open from the Dock may not have your shell's variables. A confusing 401 usually means the variable isn't set there. Claude Code and Grok Build then send its name, as in `${GITHUB_TOKEN}`. Codex leaves out the variable or header, and doesn't start a server whose `bearer` variable isn't set.
+- **Antigravity can't read variables from its settings.** `bearer` and `headers` are an error there, so leave Antigravity out with `tools`. `env` works only for variables that are set where you start Antigravity, and asink prints a note that says so.
+- **Claude Code sends some variables as empty** to remote servers, such as `ANTHROPIC_API_KEY` and `NPM_TOKEN`. Use another name for those.
+
+### Limits
+
+- **Only in your home folder.** `[mcp.<name>]` in a project is an error, since a definition starts a program, and a cloned repository could bring one.
+- **Only by hand.** A hook, or `asink watch`, never changes servers. If they're out of date as a session starts, a hook tells you, in the tools that can show you a line.
+- **Your own servers stay yours.** If you already have a server with the same name, asink stops with an error. If it's identical, asink leaves it alone.
+- **A server changed by hand is an error,** as for an agent's copy. Settings you or the tool add, such as `enabled` in Codex, stay.
+- **Changing a server from `command` to `url`, or back, takes out added settings that may not fit,** such as `env` in Codex, which wouldn't start with it. Codex's approvals go too, since it's really a new server. asink prints the names of what it takes out.
+- **Codex merges its settings files.** If a project's `.codex/config.toml`, or a profile, has a server with the same name but of the other kind, `command` or `url`, Codex doesn't start there. asink doesn't look at those files, so rename one of the two.
+- **Any of these problems stops the servers in every tool** before one is changed. Your agents are still synced. If something fails later, such as `claude`, the other tools are still updated. Run `asink sync --global` again to finish.
+- **Updating a server in Claude Code removes it and adds it back.** You may have to sign in to it again, and restart open sessions. asink does this only when the server changed.
+- **On Windows, asink needs `claude.exe`.** It can't use `claude.cmd`, since cmd.exe would misread what it's given.
+- **Grok Build's Terminal UI also reads Claude Code's servers,** so one that goes only to Claude Code turns up there too.
+- **No fixed `env` values, working folder, timeouts or OAuth settings yet,** and not the older SSE servers.
+
+### Removing a server
+
+Delete its section and run `asink sync --global`. asink removes it from every tool. Taking a tool out of the server's `tools`, or out of `~/.asink/config.toml`, removes it from that tool.
+
+asink keeps a list of what it added in `~/.asink/mcp.json`. It names variables, never their values, but it holds each `url` and `args` as you wrote them, so only you can read the file. Don't delete it: without it, asink takes every server for yours, and never removes one.
+
+## Hooks
+
+A hook is a script of yours that runs before the AI's shell commands, and can block one. Write it once, and asink runs it in Claude Code, Codex, Grok Build and Antigravity, in every project. It needs macOS or Linux. On Windows, a `[hooks.<name>]` section is an error for now, and everything else asink does there still works.
+
+A hook catches mistakes, such as an AI running `git push --force`. It isn't a security boundary. A project's own settings can switch your hooks off in Claude Code, Codex and Antigravity, and the tool may not tell you. The AI can also get around a hook. In a project you don't trust, use the tool's own permissions and sandbox.
+
+If a project switches hooks off, run `asink sync --global` yourself after a change.
+
+Hooks need `asink init --global` first, as in [Agents for every project](#agents-for-every-project). Then define one in `~/.asink/agents.toml`:
+
+```toml
+[hooks.no-force-push]
+event = "before-tool"
+actions = ["shell"]
+run = ["python3", "-I", "-B", ".asink/hooks/no_force_push.py"]
+timeout = 5
+```
+
+Put the script in `~/.asink/hooks/no_force_push.py`:
+
+```python
+import json, re, sys
+
+call = json.load(sys.stdin)
+if re.search(r"\bpush\b[^;&|]*\s(-f|--force)(?![\w-])", call["command"]):
+    print(json.dumps({"block": "Don't force-push. Ask the user first."}))
+else:
+    print("{}")
+```
+
+It blocks `git push -f` and `git push --force`, and lets `git push --force-with-lease` through, since that refuses to overwrite commits you haven't fetched.
+
+**Always give Python `-I`.** Without it, Python also loads code from the folders in `PYTHONPATH`, which a project can set, so a file there named `json.py` could switch your hook off. With `-I`, a script can't import the files beside it, so keep each hook in one file.
+
+Then run these in a terminal:
+
+```sh
+asink approve --global   # shows what will run, and asks you
+asink sync --global      # adds an entry to each tool's settings
+```
+
+**If you use Codex,** open `/hooks` there and review the new entry, then run `asink approve --global` again, which asks whether you have. Until you review it, Codex skips it without a word. `sync` and `check` say so until you tell `approve` that you have.
+
+| Field | | |
+|---|---|---|
+| `event` | required | `before-tool`, the only one so far. |
+| `actions` | required | `["shell"]`, the only one so far. |
+| `run` | required | The program, then its arguments, as a list. There's no shell, so put a pipe or `&&` in a script. It runs in your home folder. |
+| `timeout` | optional | Seconds, from 1 to 590. Without it, 30. All the hooks for one tool can add up to 590. |
+| `tools` | optional | The tools that get the hook. Without it, every tool in `~/.asink/config.toml`. Gemini CLI is an error, since hooks haven't been tested there, so if you use it, list the others here. |
+
+### What a script gets, and what it can answer
+
+It gets one JSON object on stdin, the same in every tool:
+
+```json
+{"version": 1, "event": "before-tool", "hook": "no-force-push", "tool": "codex", "action": "shell", "command": "git push --force", "cwd": "/Users/sam/code/app"}
+```
+
+- **The AI chose `command`,** so treat it as text, and never hand it to a shell.
+- **`cwd` is the folder the tool names,** which isn't always where the command will run. It's left out if the tool names none.
+- **To say nothing,** print `{}`, as the script's last step, or nothing at all, and exit with 0. The tool's own rules and questions then decide. asink never approves a command.
+- **To block the command,** print `{"block": "why"}`, or exit with 2 and the reason on stderr. The AI gets the reason.
+- **Anything else blocks it too:** another exit code, any other output, or no answer in time.
+- **With more than one hook,** they run in order, and the first block wins.
+
+### Approving
+
+asink runs only what you approved. If a hook changes, or a file in `~/.asink/hooks/`, or either one is added or deleted, asink blocks every shell command in the tools that have its entry until you run `asink approve --global` again, after `asink sync --global` if you took a hook out. That includes deleting `~/.asink/` or a hook's section, so a missing hook never reads as "nothing to say".
+
+- **It asks you, not the AI.** It needs a terminal, and refuses if it finds a variable that an AI tool sets, such as `CLAUDECODE`. `asink sync` never approves.
+- **It's for one machine.** The approval is in `~/.local/state/asink/`, which holds only hashes, the path of each hook's program, and where asink's entry is in Codex's file. Don't sync that folder with your dotfiles: asink refuses it if it's a link.
+- **A program's path is settled as you approve,** from the full paths on your PATH. If the program goes, asink blocks until you approve again.
+- **Keep a Python hook in one file in `~/.asink/hooks/`,** and import only the standard library. asink can't tell when anything else changes, such as a package or the program itself. It doesn't recognize code named with `-m` or `--option=path` either, so `approve` prints a note about those. A script or other file that `run` names elsewhere in your home folder is an error, and one outside it gets a note.
+- **Start a script with `python3` in `run`,** not by its own path. A script that starts with `#!/usr/bin/env python3` finds Python on the PATH of the tool's session, not the one you approved.
+- **That folder can have up to 1,000 files and folders, and 16 MiB,** with no symlinks and no compiled Python. `-B` keeps Python from leaving any.
+- **`HOME` must be your account's own home folder,** or asink blocks.
+
+### If asink itself can't run
+
+| Tool | Entry in | If asink can't run |
+|---|---|---|
+| Claude Code | `~/.claude/settings.json` | The command is blocked from 2.1.295, by its docs. Before that, it goes ahead |
+| Codex | `~/.codex/hooks.json` | The command is blocked from 0.173.0. Before that, it may go ahead |
+| Grok Build | `~/.grok/hooks/asink.json` and `~/.cursor/hooks.json` | The command is blocked |
+| Antigravity | `~/.gemini/config/hooks.json`, in a group of its own | The command goes ahead, and nothing says so |
+
+- **Codex relies on a setting its docs don't describe,** `onFailure`. It was last tested in Codex 0.180.0.
+- **Codex trusts a hook by its place in the file.** If you add one before asink's, or remove one, `sync` and `check` say so until you open `/hooks`, review asink's, and run `asink approve --global`.
+- **After you update Codex, open `/hooks`.** It can skip a hook you reviewed before, without telling you. `sync` and `check` warn you if your Codex is older than 0.173.0, or your Claude Code older than 2.1.295.
+- **Grok Build's Agents Window hasn't been tested.** Its Terminal UI has. Without `grok-build` in `~/.asink/config.toml`, asink's hooks don't run in Grok Build, though it reads Claude Code's settings.
+
+### What a hook doesn't see
+
+- **Text sent to a shell that's already running,** in Codex, and in Antigravity by its docs (`manage_task` with `send_input`).
+- **A skill's `!` commands in Claude Code,** by its docs.
+- **Commands of Claude Code's Monitor tool before 2.1.314,** by its docs.
+
+### Removing a hook
+
+Delete its section, then run `asink sync --global` and `asink approve --global` in a terminal. `sync` takes an entry out only in a terminal, so an AI can't do it by running the command in the background. Restart the sessions you have open, since they may keep the old entry.
+
+If asink is gone or broken and every command is blocked, take the entries out by hand: in each file in the table above, delete the `PreToolUse` or `preToolUse` entry whose command ends in `asink hook --global <tool> before-tool`.
+
 ## What it writes
 
 | Tool | In `config.toml` | Agents | Hooks |
@@ -222,6 +439,8 @@ Run `asink init --global` and `asink sync --global` with asink installed by uv o
 | Gemini CLI | `gemini-cli` | `.gemini/agents/<name>.md` | `.gemini/settings.json` |
 | Grok Build | `grok-build` | `.cursor/agents/<name>.md` and `.grok/agents/<name>.md` | `.grok/hooks/asink.json` and `.cursor/hooks.json` |
 | Antigravity | `antigravity` | `.agents/agents/<name>.md` | `.agents/hooks.json`, in a group named `asink` |
+
+With `[skills]` on, Claude Code gets a copy of each skill too, in `.claude/skills/<name>/`. The other tools read `.agents/skills/` itself: see [Skills](#skills).
 
 Grok Build comes in two forms. Its Terminal UI, the `grok` command, reads `.grok/`, and its Agents Window, which was Cursor, reads `.cursor/`. The Terminal UI reads `.cursor/hooks.json` too, but runs asink's hook only once, since it's the same in both files. Grok Build loads a project's agents, and runs its hooks, only once you trust the folder.
 
@@ -243,7 +462,7 @@ On Windows, cmd.exe, which Antigravity runs hooks through, and Codex where it fi
 
 `asink sync`, `check` and `init` stop with an error that names a program named asink in the project's folder, `.asink/` or `.agents/`, in any case, with an extension Windows runs: one in its `PATHEXT` as it comes, such as `asink.cmd`, `asink.exe` or `asink.js`, or `asink.py`, `asink.pyw` or `asink.ps1`, and on Windows, one in your own `PATHEXT`. That only detects it, for a teammate, for `asink check` in CI, or when you run asink yourself. When a hook runs asink by name, cmd.exe runs the program instead, so asink never gets to. asink doesn't look in other folders, such as a subfolder you start a tool in.
 
-`asink init` adds hook entries that run `asink sync --hook <event>` to each settings file, or `asink sync --hook antigravity` for Antigravity, and keeps everything else in it, outside the group named `asink` in Antigravity's file. That group is asink's own, and `init` can remove hooks you add to it, so put yours in another group. In your home folder, they run asink's Python instead, as [Agents for every project](#agents-for-every-project) explains. It changes a settings file only to add or take out its hooks, and then keeps the file's indentation and characters, though not always its line breaks. It only ever takes out hooks whose command is exactly one it adds, or one an earlier asink added, such as one that runs another Python, so a hook of yours that also runs `asink sync` stays. A field you add to asink's own hook, such as `timeout`, stays too: only its command, and the tool calls it runs after, are asink's. Running it again changes nothing. If a settings file isn't valid JSON, or `.asink/agents.toml` or a copy has a problem, it stops with an error before it changes any file. So does a number in a settings file that JSON can't hold: `NaN`, `Infinity`, or one so big it can only be read as infinity, such as `1e400`. Since the hooks run asink, everyone who works in the project with these tools should install it, as with pre-commit. Without asink, the copies still work, but each tool reports a failed hook.
+`asink init` adds hook entries that run `asink sync --hook <event>` to each settings file, or `asink sync --hook antigravity` for Antigravity, and keeps everything else in it, outside the group named `asink` in Antigravity's file. That group is asink's own, and `init` can remove hooks you add to it, so put yours in another group. The entries that run [your own hooks](#hooks) are added by `sync --global`, and are all asink's: a field you add to one is taken out. In your home folder, they run asink's Python instead, as [Agents for every project](#agents-for-every-project) explains. It changes a settings file only to add or take out its hooks, and then keeps the file's indentation and characters, though not always its line breaks. It only ever takes out hooks whose command is exactly one it adds, or one an earlier asink added, such as one that runs another Python, so a hook of yours that also runs `asink sync` stays. A field you add to asink's own hook, such as `timeout`, stays too: only its command, and the tool calls it runs after, are asink's. Running it again changes nothing. If a settings file isn't valid JSON, or `.asink/agents.toml` or a copy has a problem, it stops with an error before it changes any file. So does a number in a settings file that JSON can't hold: `NaN`, `Infinity`, or one so big it can only be read as infinity, such as `1e400`. Since the hooks run asink, everyone who works in the project with these tools should install it, as with pre-commit. Without asink, the copies still work, but each tool reports a failed hook.
 
 ## When something's wrong
 
@@ -276,11 +495,12 @@ After an edit, Antigravity's AI sees the problem after the tool's own output, wh
 asink init      choose your tools, add sync hooks to their settings, then sync
 asink sync      copy the agents in .asink/agents.toml into each tool's folder
 asink check     report on asink's files and the copies, and exit 1 if anything is wrong
-asink watch     sync on every change to .asink/agents.toml until Ctrl+C
+asink watch     sync on every change to .asink/agents.toml, or to a skill it copies, until Ctrl+C
+asink approve   approve the hooks in ~/.asink/agents.toml, after showing what changed
 asink upgrade   upgrade asink to the newest version, or to VERSION
 ```
 
-Add `--global` to `init`, `sync`, `check` or `watch` for the agents in your home folder. `asink help`, `asink --help` or `-h` lists the commands, and `asink --version` or `-V` shows the version. Run the commands anywhere in the project. asink works from the nearest folder above with a `.git` or `.asink/` of yours, usually the root of the git repository. That's never your home folder, unless you're in it, so a `.git` there for your dotfiles doesn't turn a project's commands into `--global` ones. On macOS and Linux, a `.git` or `.asink/` another account owns doesn't count, as with git's `safe.directory`, so another user can't leave one in a shared folder such as `/tmp` for you to work under. `sync` prints nothing when everything is already in sync.
+Add `--global` to `init`, `sync`, `check` or `watch` for the agents in your home folder. `asink approve` is only for `--global`. `asink help`, `asink --help` or `-h` lists the commands, and `asink --version` or `-V` shows the version. Run the commands anywhere in the project. asink works from the nearest folder above with a `.git` or `.asink/` of yours, usually the root of the git repository. That's never your home folder, unless you're in it, so a `.git` there for your dotfiles doesn't turn a project's commands into `--global` ones. On macOS and Linux, a `.git` or `.asink/` another account owns doesn't count, as with git's `safe.directory`, so another user can't leave one in a shared folder such as `/tmp` for you to work under. `sync` prints nothing when everything is already in sync.
 
 ## CI and pre-commit
 
@@ -325,7 +545,7 @@ Do the same in `.asink/agents.local.toml` and `~/.asink/agents.toml`. Other agen
 
 If you ran `asink init --global` before 0.15.1, run `asink sync --global` or `asink init --global` in a terminal, outside any project, after upgrading, so your global hooks name asink's Python by its full path. Until they do, Claude Code, Codex, Gemini CLI and Grok Build's Terminal UI show you a line as a session starts, if they run your global hooks there. It says to update the hooks, or, if asink can't, how to see why. Antigravity and Grok Build's Agents Window show nothing, so if you use only those, run `asink check --global` to find out. [Agents for every project](#agents-for-every-project) has the details.
 
-[Releases](https://github.com/stevethetechguy/asink-cli/releases) lists what changed in each version. Before uninstalling, remove the `asink sync` hook entries from each tool's settings file. The copies are ordinary files, so every tool keeps its agents.
+[Releases](https://github.com/stevethetechguy/asink-cli/releases) lists what changed in each version. Before uninstalling, remove the `asink sync` hook entries from each tool's settings file. If you defined MCP servers or hooks, delete their sections and run `asink sync --global` in a terminal first. Otherwise the servers stay in each tool, and the hooks' entries block every shell command once asink is gone. The copies are ordinary files, so every tool keeps its agents.
 
 ## Contributing
 
