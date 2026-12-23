@@ -756,7 +756,7 @@ Each fact is marked **D** (read in the tool's docs), **S** (read in its source),
 | Codex | `.codex/rules/*.rules` (D, S) | `~/.codex/rules/*.rules` (D, S) | `allow`, `prompt`, `forbidden`, for commands only (D, T). "Experimental" (D). | none apply (D, S) |
 | Gemini CLI | **none**: `.gemini/policies/` is switched off in 0.71.1 (D, S) | `~/.gemini/policies/*.toml` (D, S) | `allow`, `ask_user`, `deny` (D) | none to apply |
 | Grok Build, Terminal UI | `.grok/config.toml`, `[permission]`, and `.claude/settings.json` (D) | `~/.grok/config.toml`, and `~/.claude/settings.json` (D) | all three (D) | They wait for trust, except that its daemon route applies `deny` and `ask` (D) |
-| Grok Build, Agents Window | `.cursor/permissions.json` (D) | `~/.cursor/permissions.json` (D) | **allow only** (D). Its `block_instructions` are "steering, not enforcement". | ? |
+| Grok Build, Agents Window | `.cursor/permissions.json` (D) | `~/.cursor/permissions.json` (D) | **allow only** (D). Its `block_instructions` are "steering, not enforcement". | Its workspace trust is off by default (D), so there's no such step unless you turn it on |
 | Antigravity CLI | **none in the repository** that its docs name. Its Project scope is kept in your home folder, under `~/.gemini/config/projects/` (from its changelog). | `~/.gemini/antigravity-cli/settings.json`, `permissions` (D) | all three (D) | none to apply |
 | Antigravity App | none that its docs name | Set in its settings screen (D). Which file: ? | all three (D) | none to apply |
 
@@ -870,6 +870,14 @@ Antigravity's CLI rewrites its settings file when it starts and when you change 
 - Writing anything that isn't a rule: a permission mode such as `bypassPermissions` or `always-approve`, a sandbox setting, or a folder's trust.
 
 A repository can still commit an `allow` straight into a tool's own settings. asink adds no new way to do it, and doesn't spread one file's `allow` to five tools.
+
+### Grok Build's Agents Window
+
+Added on 2026-12-23, from its docs. The first version writes no rules for it, and P1 to P9 don't change.
+
+- **asink's home rules can't limit what a project adds there.** The tool joins a project's `.cursor/permissions.json` to your own file (D), and it has no deny rule to set against it. Its workspace trust is off by default (D). The README should suggest turning it on.
+- **asink never writes `~/.cursor/permissions.json`.** An allowlist in that file replaces your in-app list of the same type, and makes that list read-only in the app (D). So asink would hide the list you built. `check --global` prints a `note` that `allow` doesn't reach the Agents Window.
+- **Runner-up: write it, with a note.** You'd have to copy your own list into `agents.toml` first, and could no longer add to it from the app. Choosing this later would be a new decision for the owner.
 
 ### Permissions and hooks
 
@@ -997,7 +1005,7 @@ All five take `command` and `args`, and all five support OAuth for remote server
 | Codex | also `:`, `@`, `/`, `.` (S) | You trust the project | ? |
 | Gemini CLI | avoid `_` (D) | You trust the folder. Until then no server connects, your own included. | asks (D) |
 | Grok Build, Terminal UI | starts with a letter or `_`, no `__`, no `_` at the end (D) | You trust the folder | ? |
-| Grok Build, Agents Window | ? | You approve each connection | asks (D) |
+| Grok Build, Agents Window | ? | You approve each connection. Its workspace trust is off by default. | asks (D) |
 | Antigravity | ? | You trust the workspace | asks (D) |
 
 **Grok Build reads Claude Code's file too.** The Terminal UI loads `~/.claude.json` by default, and expands `${VAR}` there (T). So a server sent only to Claude Code reaches the Terminal UI as well, and `check --global` prints a `note`. With both files, the Terminal UI uses Claude Code's entry (D), which is the same server.
@@ -1195,7 +1203,7 @@ There's no `THREAT-MODEL.md` yet. This section, the security review behind 0.15.
 | Codex | You trust the project, then each hook's hash in `/hooks`. A changed hook is skipped until you trust it again. | **even in untrusted projects** | yes | every change to a hook, or to a file in `.asink/hooks/`, is a changed hook to review |
 | Gemini CLI | Folder trust, unless you turn `security.folderTrust.enabled` off. It's on by default, and a project can't turn it off. | only in folders you trust, or with folder trust off, or with `--skip-trust`. In an untrusted folder, no global hook ran at all (seen on 2026-12-23). Nearly all of the project's `.env` is applied where they do run. | a one-time warning for each new name and command, after which it runs | every change warns again |
 | Grok Build, Terminal UI | `/hooks-trust` or `--trust`. Headless runs wait for it too. | in every session | no | nothing |
-| Grok Build, Agents Window | A trusted workspace. Its docs contradict themselves (T15). | in every session | no | nothing |
+| Grok Build, Agents Window | A trusted workspace. Workspace trust is off by default, and then every workspace counts as trusted (read in the app's code at 3.35.11, not tested: T15). | in every session | no | nothing |
 | Antigravity | The App's Restricted Mode, or the CLI's trust prompt at start | in every session | no | nothing |
 
 **asink keeps every tool behind its own gate for project entries, and adds no gate of its own** (D6). Its project entries are ordinary entries in each tool's project settings, so they wait for exactly what any hook written there waits for. A gate of asink's own wouldn't stop a hostile repository, which can write a direct entry instead. Global entries run with no project gate, except in Gemini CLI, and in Codex even in an untrusted project. That's why they must never be found through the project's folder (B7).
@@ -1322,7 +1330,7 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 | T12 | Codex: the four events, re-review of a changed entry, exit 2 with no stderr, and subagents' calls. Trust per project or per hash; `statusMessage` in `/hooks`; an older version and `onFailure`; the maximum timeout. On Windows: which shell runs hooks, and that exit 0 with a JSON deny blocks the call through it (D3); a planted `asink.cmd`, trusted and untrusted, with PowerShell and without; `commandWindows` with `NoDefaultCurrentDirectoryInExePath`; a forward-slash interpreter path (0.15.1's CI ran one through cmd.exe, but not through Codex). | Before phase 1 | Codex's rows |
 | T13 | Gemini CLI: the four events, subagents' calls (undocumented), timeouts in ms, and the warning on a changed command. Blocked with no asink (exit 127); goes ahead on a crash (exit 1); the maximum timeout; `PYTHONPATH` from a project `.env`. Answered on 2026-12-23: in an untrusted folder, no global hook ran. | Before phase 1, with an account Gemini CLI serves | Gemini CLI's rows. If subagents' calls skip `BeforeTool`, gates there become an error. |
 | T14 | Antigravity: the four events, deny at exit 0, and whether `Stop` fires for subagents. Partly answered on 2026-12-23: 1.6.1 runs a global hook in `~/.gemini/config`. Still to do: the folder a project's entry runs in, and the input's `cwd`; the maximum timeout; a broken pipe; on Windows, a planted `asink.cmd`. | Before phase 1 | Antigravity's rows. If a project's entry runs where asink can't find the project, its hooks become an error. |
-| T15 | Does the Agents Window run a project's `.cursor/hooks.json` before the workspace is trusted? | Before phase 1 | The Agents Window's row in the gates table, and the README |
+| T15 | Does the Agents Window run a project's `.cursor/hooks.json` before the workspace is trusted? Read in the app's code (3.35.11) on 2026-12-23, not tested: only a trusted workspace's file loads, and with workspace trust off, the default, every workspace counts as trusted. | Before phase 1 | The Agents Window's row in the gates table, and the README |
 | Codex `onFailure` | When a Codex release documents `onFailure: "block"` for project hooks, and T12 shows older versions ignore it | On each asink release | Codex gates fail closed even when asink can't start |
 | Packages | Packages bring **no hooks in their first release** (the hooks security review's recommendation). Later, only with: an opt-in by package and hook name in your own `agents.toml`; the lock file pinning each package's hooks and files by hash, inside the fingerprint; no automatic fetch or update; no `--global` hooks from a package; and the README saying a package hook runs as the project's own code. | With the packages design | Whether code from another repository can run through asink |
 | Module size | `cli.py` has 1,268 lines with 0.16.0, past the 990 this document set as the point to revisit one module. Hooks phase 1 would add about 270. A pull request splits it, along the modules [below](#splitting-clipy). | In review, in [#42](https://github.com/stevethetechguy/asink-cli/pull/42) | CONTRIBUTING.md's "All the code is in `src/asink/cli.py`", and the Program shape decision, once it's merged |
