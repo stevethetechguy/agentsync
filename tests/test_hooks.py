@@ -1053,7 +1053,7 @@ def test_code_asink_doesnt_recognize_gets_a_note(home, capsys, terminal, item, n
 
 @not_on_windows
 @pytest.mark.parametrize("tool", ["claude-code", "antigravity"])
-@pytest.mark.parametrize("number", [signal.SIGTERM] + ([signal.SIGHUP] if hasattr(signal, "SIGHUP") else []))
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT] + ([signal.SIGHUP] if hasattr(signal, "SIGHUP") else []))
 def test_a_tool_that_stops_asink_stops_the_script_too(home, capsys, terminal, tmp_path, number, tool):
     pid = tmp_path / "pid"
     define(home, guard=f"import os, time\nopen({str(pid)!r} + '~', 'w').write(str(os.getpid()))\nos.rename({str(pid)!r} + '~', {str(pid)!r})\ntime.sleep(60)\n")
@@ -1081,7 +1081,8 @@ def test_a_tool_that_stops_asink_stops_the_script_too(home, capsys, terminal, tm
 @not_on_windows
 @pytest.mark.parametrize("starts", [True, False])
 @pytest.mark.parametrize("tool", ["claude-code", "antigravity"])
-def test_a_signal_while_the_script_is_starting_stops_it_too(home, capsys, terminal, tmp_path, tool, starts):
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
+def test_a_signal_while_the_script_is_starting_stops_it_too(home, capsys, terminal, tmp_path, name, tool, starts):
     # The signal comes once the script has started, and before asink has its process, or knows that it couldn't start.
     pid = tmp_path / "pid"
     define(home, guard="import time\ntime.sleep(60)\n")
@@ -1092,7 +1093,7 @@ start = subprocess.Popen
 def popen(*given, **options):
     process = start(*given, **options) if {starts} else None
     open({str(pid)!r}, "w").write(str(process.pid if process else 0))
-    os.kill(os.getpid(), signal.SIGTERM)
+    os.kill(os.getpid(), signal.{name})
     for _ in range(1000):  # so that Python has run the handler
         pass
     if process is None:

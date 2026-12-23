@@ -362,7 +362,7 @@ Approved by the owner on 2026-12-23, and built for step 1's four tools. It chang
   - A bare name is looked up when you approve the hook, not at run time (H1), in PATH's **absolute** entries only, with `PATHEXT` on Windows. Empty entries, `.`, relative entries such as `node_modules/.bin`, and the current folder are never searched (F1). That's not `shutil.which`, which searches the current folder first on Windows.
   - The absolute path found is recorded, and is what's started. If it's gone, that's a failure.
 - **Its environment** is the tool's, plus `PYTHONDONTWRITEBYTECODE=1`.
-- **In its own process group,** with stdin, stdout and stderr through temporary files. At its timeout, or asink's deadline, asink stops the whole group, or the whole process tree on Windows. It does the same, and blocks, if the tool stops asink with SIGTERM or SIGHUP, since the group isn't the tool's.
+- **In its own process group,** with stdin, stdout and stderr through temporary files. At its timeout, or asink's deadline, asink stops the whole group, or the whole process tree on Windows. It does the same, and blocks, if the tool stops asink with SIGTERM, SIGHUP or SIGINT, since the group isn't the tool's.
 
 **How your script answers:**
 - **Nothing to say:** exit 0, with nothing on stdout, or `{}`. The README says a guard should print `{}` only as its last step.

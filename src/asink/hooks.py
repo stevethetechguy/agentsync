@@ -574,7 +574,7 @@ def run_hooks(args: list[str]) -> NoReturn:
     runner = Runner(next((arg for arg in args if arg in SHELL_TOOLS), None))
     try:  # the setup too: an error outside this would end asink with exit code 1, which lets the command through in some tools
         runner.allow(0)
-        for name in ("SIGTERM", "SIGHUP"):
+        for name in ("SIGTERM", "SIGHUP", "SIGINT"):
             if hasattr(signal, name):  # Windows has no SIGHUP
                 signal.signal(getattr(signal, name), runner.stopped)
         reason = runner.decide(args)
