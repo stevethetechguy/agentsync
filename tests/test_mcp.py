@@ -22,7 +22,8 @@ JSON_FILES = [".gemini/settings.json", ".cursor/mcp.json", ".gemini/config/mcp_c
 NOT_ANTIGRAVITY = ("claude-code", "codex", "gemini-cli", "grok-build")
 # Made up, and in two parts, so no scanner takes one for real.
 KEYS = ["ghp_" + "a1B2c3D4e5F6g7H8i9J0", "github_" + "pat_11ABCDEFG0abcdefghij", "xoxb-" + "123456789012-abc", "AKIA" + "ABCDEFGH12345678",
-        *(start + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4" for start in ("sk-", "sk-" + "proj-", "npm" + "_", "hf" + "_"))]
+        *(start + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4" for start in ("sk-", "sk-" + "proj-", "npm" + "_", "hf" + "_")),
+        "sk-" + "ant-api03-DUMMYdummy0123456789DUMMY"]
 
 # claude mcp, as 2.1.357 was seen to work: add-json refuses a name that's there, and keeps ${VAR} as written.
 FAKE_CLAUDE = '''
@@ -296,6 +297,7 @@ def test_a_plain_url_is_fine(url):
     )),
     ("url = 'https://x.example.com'\nbearer = 'Bearer hunter2'", "hunter2"),
     ("command = 'x'\nenv = { GITHUB_TOKEN = 'hunter2' }", "hunter2"),
+    ("url = 'https://x.example.com'\nheaders = { d3b07384d113edec49eaa6238ad5ff00 = 'T' }", "d3b07384d113edec49eaa6238ad5ff00"),
     ("url = 'https://x.example.com'\nbearer = 'd3b07384d113edec49eaa6238ad5ff00'", "d3b07384d113edec49eaa6238ad5ff00"),
 ])
 def test_a_secret_is_an_error_that_never_repeats_it(home, capsys, fields, secret):
@@ -307,6 +309,34 @@ def test_a_secret_is_an_error_that_never_repeats_it(home, capsys, fields, secret
     written = {path.relative_to(home).as_posix(): text for path, text in everything(home).items()}
     assert [rel for rel, text in written.items() if secret.encode() in text and rel != ".asink/agents.toml"] == []
     assert not {".claude.json", ".codex/config.toml", ".cursor/mcp.json", ".asink/mcp.json"} & set(written)
+
+
+UUID = "0dadd00d-1234-4abc-8def-0dadd00d0dad"
+
+
+@pytest.mark.parametrize("key", [*KEYS, UUID, "d00dfeed01234567", "DUMMYsec/ret+DUMMY0123456789abcdefXYZ0=="])
+@pytest.mark.parametrize("text", [
+    "[mcp.'KEY']\ncommand = 'x'\n", "[mcp.x]\ncommand = 'x'\n'KEY' = 'v'\n", "[mcp.x]\ncommand = 'x'\ntools = ['KEY']\n", "[mcp]\n'KEY' = 'v'\n",
+    "['KEY']\nx = 1\n", "[agents.'KEY']\n", "[agents.x]\n'KEY' = 'v'\n", "[agents.x]\ntools = ['KEY']\n", "[agents.x]\ncan = ['KEY']\n",
+    "[agents.x]\nmcp = ['KEY!']\n", "[agents.x]\nmodel = { 'KEY' = 'v' }\n", "[mcp.x]\ncommand = 'x'\n[mcp.x.'KEY']\n[mcp.x.'KEY']\n",
+])
+def test_a_key_where_a_name_goes_is_never_repeated_or_accepted(home, capsys, text, key):
+    if key not in KEYS and text.startswith("[mcp.'KEY']"):
+        pytest.skip("not known to be a key, so it's refused, if it is, for its characters")
+    define(home, text.replace("KEY", key), tools=NOT_ANTIGRAVITY)
+    for command in ("sync", "check", "init"):
+        code, out, err = run(capsys, command)
+        assert code == 1 and key not in out + err and "shown, in case it's a" in out + err
+    assert key not in hook(capsys)
+    assert not any(key.encode() in text for path, text in everything(home).items() if path.name != "agents.toml")
+
+
+def test_a_key_in_config_toml_isnt_repeated(home, capsys):
+    define(home)
+    for text in (f"tools = ['{KEYS[0]}']\n", f"'{KEYS[0]}' = 1\n"):
+        write(home / ".asink/config.toml", text)
+        code, out, err = run(capsys, "sync")
+        assert code == 1 and KEYS[0] not in out + err
 
 
 @pytest.mark.parametrize("args", [
@@ -361,6 +391,63 @@ def test_changing_a_server_updates_it_and_keeps_settings_you_added(home, capsys)
     entry = servers_in(home, ".codex/config.toml")["files"]
     assert entry["args"][-1] == "/srv/new" and entry["enabled"] is False and entry["tools"] == {"read": {"approval_mode": "approve"}}
     assert sync(capsys) == ""
+
+
+LOCAL_ONE, REMOTE_ONE = "[mcp.x]\ncommand = 'npx'\n", "[mcp.x]\nurl = 'https://x.example.com/mcp'\n"
+
+
+@pytest.mark.parametrize("before, after, misfits", [
+    # What Codex 0.180.0 refuses for the other kind, where it then doesn't start at all.
+    (LOCAL_ONE, REMOTE_ONE, 'env = { MODE = "hunter2" }\ncwd = "/tmp"\n'),
+    (REMOTE_ONE, LOCAL_ONE, 'http_headers = { X-Mode = "hunter2" }\noauth_resource = "hunter2"\nauth = "oauth"\n'),
+])
+def test_a_server_that_turns_local_or_remote_keeps_only_codex_settings_that_fit(home, capsys, before, after, misfits):
+    define(home, before, tools=["codex"])
+    sync(capsys)
+    path = home / ".codex/config.toml"
+    fits = 'enabled = false # off\ntool_timeout_sec = 5\n'
+    write(path, path.read_text(encoding="utf-8") + fits + misfits + 'unknown = 1\n[mcp_servers.x.tools.read]\napproval_mode = "approve"\n[mcp_servers.x.other]\na = 1\n')
+    define(home, after, tools=["codex"])
+    out = sync(capsys)
+    names = [line.split(" = ")[0] for line in misfits.splitlines()] + ["unknown", "other"]
+    kind = "remote" if after == REMOTE_ONE else "local"
+    assert out.splitlines()[1:] == [
+        f"note: x is now a {kind} server, so asink took out settings in ~/.codex/config.toml that may not fit it: {', '.join(names)}. Add back any you still need."
+    ]
+    assert "hunter2" not in out
+    entry = servers_in(home, ".codex/config.toml")["x"]
+    assert set(entry) == {"url" if kind == "remote" else "command", "enabled", "tool_timeout_sec", "tools"}
+    assert fits in path.read_text(encoding="utf-8") and sync(capsys) == ""
+
+
+@pytest.mark.parametrize("tool, fits", [
+    ("claude-code", {"timeout": 5}), ("gemini-cli", {"timeout": 5, "excludeTools": ["a"]}), ("grok-build", {"disabled": True}), ("antigravity", {"disabled": True}),
+])
+def test_the_other_tools_keep_only_settings_that_fit_too(home, capsys, tool, fits):
+    define(home, REMOTE_ONE, tools=[tool])
+    sync(capsys)
+    path = home / mcp.SERVER_FILES[tool]
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    settings["mcpServers"]["x"] |= {**fits, "oauth": {"clientSecret": "hunter2"}, "trust": True}
+    write(path, json.dumps(settings))
+    define(home, LOCAL_ONE, tools=[tool])
+    out = sync(capsys)
+    assert "that may not fit it: oauth, trust. Add back" in out and "hunter2" not in out
+    entry = servers_in(home, mcp.SERVER_FILES[tool])["x"]
+    assert entry == {"command": "npx", **fits} | ({"type": "stdio"} if tool == "claude-code" else {})
+
+
+def test_a_server_interrupted_in_claude_code_then_changed_in_kind_keeps_only_settings_that_fit(home, capsys):
+    define(home, OPEN, tools=["claude-code"])
+    sync(capsys)
+    with_oauth(home, {"clientId": "abc"})
+    define(home, OPEN.replace("/mcp", "/new"), tools=["claude-code"])
+    write(home / "claude-fails", "add-json")
+    run(capsys, "sync")
+    (home / "claude-fails").unlink()
+    define(home, "[mcp.open]\ncommand = 'x'\n", tools=["claude-code"])
+    sync(capsys)
+    assert servers_in(home, ".claude.json") == {"open": {"type": "stdio", "command": "x"}}
 
 
 @pytest.mark.parametrize("rel, theirs", [

@@ -256,7 +256,7 @@ A server's name is letters, digits, hyphens and single underscores between them,
 | Tool | File | How asink changes it |
 |---|---|---|
 | Claude Code | `~/.claude.json` | With `claude mcp`, so `claude` must be on your PATH |
-| Codex | `~/.codex/config.toml` | As text, so the rest stays as it is, your comments too. Only a comment at the end of a line asink wrote goes when it updates that server. |
+| Codex | `~/.codex/config.toml` | As text, so the rest stays as it is, your comments too. A comment on one of asink's own lines is lost when asink changes or removes that line. |
 | Gemini CLI | `~/.gemini/settings.json` | As JSON |
 | Grok Build | `~/.cursor/mcp.json` | As JSON |
 | Antigravity | `~/.gemini/config/mcp_config.json` | As JSON |
@@ -268,7 +268,7 @@ These are always the files in your home folder. asink doesn't follow `CLAUDE_CON
 Write the name of a variable, never the secret itself. asink writes only that name into each tool's settings.
 
 - **A pasted key is an error.** asink looks for known kinds of keys, for passwords in an address, for values given to names such as `token` or `--api-key`, and in a `url`, for long random-looking parts. The error doesn't repeat what you pasted.
-- **It can't recognise every secret,** so check `url` and `args` yourself. In `args`, it doesn't look inside a header, such as `Authorization: Bearer <value>`, or JSON. A secret it misses is written to every tool's settings, printed by `asink sync`, and given to `claude` on its command line.
+- **It can't recognise every secret,** so check `url` and `args` yourself. It misses a UUID, a short key and one with no digits, unless something else gives them away. In `args`, it doesn't look for random-looking text, and it doesn't look inside a header, such as `Authorization: Bearer <value>`, or JSON. A secret it misses is written to every tool's settings, printed by `asink sync`, and given to `claude` on its command line.
 - **`$` in `command`, `args` or `url` is an error,** since the tools read it differently.
 - **List every variable a server needs in `env`.** Codex passes on no others. Nor does Grok Build, in a session run with `grok -p`. There, `grok mcp doctor` and `grok mcp list-tools` pass on all your variables, so they can work where a session fails. Grok Build's interactive screen wasn't tested.
 - **Set the variable where you start the tool.** An app you open from the Dock may not have your shell's variables. A confusing 401 usually means the variable isn't set there. Claude Code and Grok Build then send its name, as in `${GITHUB_TOKEN}`. Codex leaves out the variable or header, and doesn't start a server whose `bearer` variable isn't set.
@@ -281,6 +281,7 @@ Write the name of a variable, never the secret itself. asink writes only that na
 - **Only by hand.** A hook, or `asink watch`, never changes servers. If they're out of date as a session starts, a hook tells you, in the tools that can show you a line.
 - **Your own servers stay yours.** If you already have a server with the same name, asink stops with an error. If it's identical, asink leaves it alone.
 - **A server changed by hand is an error,** as for an agent's copy. Settings you or the tool add, such as `enabled` in Codex, stay.
+- **Changing a server from `command` to `url`, or back, takes out added settings that may not fit,** such as `env` in Codex, which wouldn't start with it. asink prints their names.
 - **Any of these problems stops the servers in every tool** before one is changed. Your agents are still synced. If something fails later, such as `claude`, the other tools are still updated. Run `asink sync --global` again to finish.
 - **Updating a server in Claude Code removes it and adds it back.** You may have to sign in to it again, and restart open sessions. asink does this only when the server changed.
 - **On Windows, asink needs `claude.exe`.** It can't use `claude.cmd`, since cmd.exe would misread what it's given.

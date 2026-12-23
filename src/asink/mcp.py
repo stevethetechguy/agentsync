@@ -14,8 +14,8 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from .entries import _read_settings, _settings, _settings_text
-from .paths import TOOLS, _apply, _command, _inside, _message, _named, _reason, _short, shown, tighten
-from .source import SERVER, SOURCE, _read_source, check_tools, load_config, parse_sections
+from .paths import TOOLS, _apply, _command, _inside, _message, _named, _short, shown, tighten
+from .source import NOT_SHOWN, SERVER, SOURCE, _read_source, _safe, check_tools, has_key, load_config, parse_sections, random_looking, toml_reason
 
 # Where each tool in config.toml keeps your MCP servers, in your home folder. Both of Grok Build's forms read .cursor/mcp.json.
 SERVER_FILES = {
@@ -33,6 +33,19 @@ VARIABLES = {"claude-code": "${{{}}}", "codex": "{}", "gemini-cli": "${{{}}}", "
 # other, such as Codex's enabled, is yours or the tool's, and stays.
 CODEX_FIELDS = ("command", "args", "env_vars", "url", "bearer_token_env_var", "env_http_headers")
 JSON_FIELDS = ("type", "command", "args", "env", "url", "httpUrl", "serverUrl", "headers")
+# Those other settings that fit a program on your machine and a remote server alike, so they stay when one becomes the other.
+# Any other goes: Codex doesn't start if a server has one that only fits the other kind, such as env or http_headers. Codex's
+# were tried in 0.180.0, which takes a setting it doesn't know without a word, so one that isn't here isn't known to fit.
+EITHER_KIND = {
+    "claude-code": ("timeout", "alwaysLoad"),
+    "codex": (
+        "enabled", "required", "startup_timeout_sec", "startup_timeout_ms", "tool_timeout_sec", "enabled_tools", "disabled_tools", "scopes",
+        "supports_parallel_tool_calls", "default_tools_approval_mode", "tools",
+    ),
+    "gemini-cli": ("timeout", "includeTools", "excludeTools", "description"),
+    "grok-build": ("disabled",),
+    "antigravity": ("disabled", "disabledTools"),
+}
 # Names Claude Code keeps for its own servers, and refuses.
 CLAUDE_RESERVED = ("workspace", "claude-in-chrome", "computer-use")
 CLAUDE_TIMEOUT = 60  # seconds for each claude mcp command
@@ -45,14 +58,6 @@ RECORD = ".asink/mcp.json"
 SERVER_FIELDS = ("command", "args", "env", "url", "bearer", "headers", "tools")
 VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 HEADER_NAME = re.compile(r"[A-Za-z0-9._-]+")
-NOT_SHOWN = "What's there isn't shown, in case it's a secret."
-# How keys that services give out start. No list can be complete.
-KEY = re.compile(
-    r"(?<![A-Za-z0-9])(?:gh[opusr]_[A-Za-z0-9]{8}|github_pat_\w{8}|glpat-[\w-]{8}|xox[a-z]-[\w-]{8}|shp(?:at|ca|pa|ss)_[A-Za-z0-9]{8}"
-    r"|(?:AKIA|ASIA)(?=[A-Z]*\d)[A-Z0-9]{16}(?![A-Za-z0-9])|AIza[\w-]{8}|ya29\.[\w-]{8}|SG\.[\w-]{16,}\.[\w-]{16}|eyJ[\w-]{8})|-----BEGIN"
-)
-# Starts that are also how ordinary names begin, as in sk-learn and npm_config_registry, so what follows must look random too.
-KEY_OR_WORD = re.compile(r"(?<![A-Za-z0-9])(?:sk|npm|hf|gsk|pypi|xai|xapp|tvly|figd|ntn|glsa|dop_v1|lin_api|whsec|[srp]k_(?:live|test))[_-]([\w-]+)")
 # The end of a name whose value is a secret, once only its letters are left: api_key, X-Api-Key and apiKey are all apikey.
 SECRET_NAME = re.compile(
     r"(?:token|secret|password|passwd|passphrase|pwd|signature|jwt|bearer|authorization"
@@ -91,14 +96,16 @@ def parse_servers(text: str) -> list[Server]:
         raise ValueError(f"{SOURCE}: mcp must be [mcp.<name>] sections")
     servers = []
     for name, fields in sections.items():
-        where = f"{SOURCE}: [mcp.{_named(_short(name))}]"
+        where = f"{SOURCE}: [mcp.{_safe(_short(name))}]"
+        if has_key(name) or random_looking(name):
+            raise ValueError(f"{where}: what looks like a key is where a server's name goes. {NOT_SHOWN}")
         if not _is_name(name):
             raise ValueError(f"{where}: a server's name is letters, digits, hyphens and single underscores between them, and starts with a letter")
         if not isinstance(fields, dict):
             raise ValueError(f"{where}: must be a section, with fields on the lines below it")
         for key in fields:
             if key not in SERVER_FIELDS:
-                raise ValueError(f"{where}: unknown field {_named(key, "'")}. The fields are {', '.join(SERVER_FIELDS)}.")
+                raise ValueError(f"{where}: unknown field {_safe(key, "'")}. The fields are {', '.join(SERVER_FIELDS)}.")
         if ("command" in fields) == ("url" in fields):
             raise ValueError(f"{where}: needs one of command, for a program on your machine, or url, for a remote server{', not both' if 'url' in fields else ''}")
         kind, others = ("command", ("bearer", "headers")) if "command" in fields else ("url", ("args", "env"))
@@ -150,7 +157,7 @@ def _check_url(url: object, where: str) -> None:
     except ValueError:  # whose text can repeat part of the address
         raise ValueError(f"{where}: url isn't an address asink can read. {NOT_SHOWN}") from None
     rest = url.partition("://")[2].removeprefix(parts.netloc)  # the path, query and fragment, where a key is often the address itself
-    if "@" in parts.netloc or _has_secret(url) or _random(rest) or _random(unquote(rest)):
+    if "@" in parts.netloc or _has_secret(url) or random_looking(rest) or random_looking(unquote(rest)):
         raise ValueError(f"{where}: url has what looks like a secret. Keep it in a variable, and name that variable in bearer or headers. {NOT_SHOWN}")
     local = host == "localhost" or host == "::1" or re.fullmatch(r"127(?:\.\d{1,3}){3}", host or "")
     if not host or not (parts.scheme == "https" or parts.scheme == "http" and local):
@@ -164,12 +171,12 @@ def _check_variables(fields: dict, where: str) -> None:
     if not isinstance(headers, dict):
         raise ValueError(f'{where}: headers must be a table of headers and variables\' names, such as {{ X-Api-Key = "SEARCH_KEY" }}. {NOT_SHOWN}')
     for key, names in (("env", env), ("bearer", [fields["bearer"]] if "bearer" in fields else []), ("headers", headers.values())):
-        if not all(isinstance(name, str) and VARIABLE.fullmatch(name) and not _has_key(name) and not _random(name) for name in names):
+        if not all(isinstance(name, str) and VARIABLE.fullmatch(name) and not has_key(name) and not random_looking(name) for name in names):
             raise ValueError(
                 f"{where}: {key} takes the names of variables, such as GITHUB_TOKEN, never their values. "
                 f"A name is letters, digits and underscores, and can't look like a key. {NOT_SHOWN}"
             )
-    if not all(HEADER_NAME.fullmatch(name) and not _has_key(name) for name in headers):
+    if not all(HEADER_NAME.fullmatch(name) and not has_key(name) and not random_looking(name) for name in headers):
         raise ValueError(f"{where}: headers has a header name asink can't use. Names are letters, digits, hyphens, dots and underscores. {NOT_SHOWN}")
     folded = [name.lower() for name in headers] + ["authorization"] * ("bearer" in fields)  # which bearer sends
     if len(set(folded)) < len(folded):
@@ -181,22 +188,11 @@ def _secret_name(name: str, argument: bool = False) -> bool:
     return bool(SECRET_NAME.search(letters) or not argument and SECRET_OR_WORD.search(letters))
 
 
-def _random(text: str, least: int = 20) -> bool:
-    """Whether text has a long run of letters and digits that switches between capitals, small letters and digits as often as
-    a random key does: every 2 or 3 characters. In words, such as OAUTH2CLIENTCREDENTIALS, a run of one kind is longer."""
-    runs = re.findall(rf"[A-Za-z0-9]{{{least},}}", text)
-    return any(re.search(r"\d", run) and len(run) < 4 * len(re.findall(r"[A-Z]?[a-z]+|[A-Z]+|\d+", run)) for run in runs)
-
-
-def _has_key(text: str) -> bool:
-    return bool(KEY.search(text)) or any(_random(rest, 16) for rest in KEY_OR_WORD.findall(text))
-
-
 def _has_secret(value: str, argument: bool = False) -> bool:
     """Whether text holds what looks like a secret: a known kind of key, a password in an address, or a value given
     to a name such as token or api_key. Escapes such as %5F are read too."""
     for text in {value, unquote(value)}:
-        if _has_key(text) or any(_secret_name(name, argument) for name in ASSIGNED.findall(text)):
+        if has_key(text) or any(_secret_name(name, argument) for name in ASSIGNED.findall(text)):
             return True
         if re.search(r"://[^/\s?#@]*:[^/\s?#]*@|https?://[^/\s?#]*@", text, re.IGNORECASE):  # ssh://git@host has no secret
             return True
@@ -269,6 +265,7 @@ class FilePlan:
     remote: set[str]  # those that were there with an address, which Claude Code may hold a sign-in for
     record: dict[str, list[dict]]  # what the record holds for the file once they're made
     problems: list[str]
+    notes: list[str]  # for you, once they're made
     text: str | None = None  # the file's new text, or None for Claude Code's, which its own commands change
 
 
@@ -290,9 +287,14 @@ def _same(tool: str, there: object, entry: dict) -> bool:
     return isinstance(there, dict) and all(value(there, key) == value(entry, key) for key in _fields(tool))
 
 
-def _extra(tool: str, entry: dict) -> dict:
-    """The settings on a server that you or the tool added, such as Claude Code's oauth, which stay."""
-    return {key: value for key, value in entry.items() if key not in _fields(tool)}
+def _extra(tool: str, entry: dict, new: dict | None) -> tuple[dict, list[str]]:
+    """The settings on a server that you or the tool added, such as Claude Code's oauth, which stay on an update. Then the
+    names of those that don't, since the server is now of the other kind, local or remote, and they may not fit it."""
+    extra = {key: value for key, value in entry.items() if key not in _fields(tool)}
+    if not new or bool(entry.get("command")) == bool(new.get("command")):
+        return extra, []
+    fits = {key: value for key, value in extra.items() if key in EITHER_KIND[tool]}
+    return fits, [key for key in extra if key not in fits]
 
 
 def _secret_in(value: object, name: str = "") -> bool:
@@ -316,13 +318,14 @@ def _plan_file(root: Path, tool: str, wanted: dict[str, dict], recorded: dict[st
     rel, again = SERVER_FILES[tool], f"then run {_command(root, 'sync')}"
     raw = _read_file(root, tool)
     servers = _servers_in(raw, tool)
-    plan = FilePlan({}, set(), set(), {}, [])
+    plan = FilePlan({}, set(), set(), {}, [], [])
     for name in dict.fromkeys([*wanted, *recorded]):
         new, there, ours = wanted.get(name), servers.get(name), recorded.get(name, [])
         if name not in servers:
             if new:  # or else asink's own, already gone
                 # With the settings Claude Code's had, if a sync stopped after taking it out and before adding it back.
-                plan.entries[name], plan.record[name] = {**_extra(tool, ours[-1] if ours else {}), **new}, [new]
+                extra = _extra(tool, ours[-1], new)[0] if ours else {}
+                plan.entries[name], plan.record[name] = {**extra, **new}, [new]
                 plan.added.add(name)
         elif new and _same(tool, there, new):
             if ours:  # or else yours, and it stays yours
@@ -338,7 +341,12 @@ def _plan_file(root: Path, tool: str, wanted: dict[str, dict], recorded: dict[st
                 + (f"Make the change in {SOURCE}, then remove {name} from {rel} and run {_command(root, 'sync')}." if new else f"Remove it yourself, {again}.")
             )
         else:
-            extra = _extra(tool, there)
+            extra, misfits = _extra(tool, there, new)
+            if misfits:
+                plan.notes.append(
+                    f"note: {name} is now a {'local' if new.get('command') else 'remote'} server, so asink took out settings in {shown(rel, root)} "
+                    f"that may not fit it: {', '.join(map(_safe, misfits))}. Add back any you still need."
+                )
             if there.get("url"):
                 plan.remote.add(name)
             if new and tool == "claude-code" and _secret_in(extra):  # it would be on claude's command line, which other programs can see
@@ -422,7 +430,7 @@ def _toml(raw: str, rel: str) -> dict:
         # A BOM, as Notepad can leave, isn't TOML's. Numbers as text, so that nan, which never equals itself, does.
         return tomllib.loads(raw.removeprefix("\ufeff"), parse_float=str)
     except (tomllib.TOMLDecodeError, RecursionError) as error:
-        raise ValueError(f"{rel} isn't valid TOML: {_reason(error)}") from None
+        raise ValueError(f"{rel} isn't valid TOML: {toml_reason(error)}") from None
 
 
 def _codex_text(raw: str, entries: dict[str, dict | None], rel: str) -> str:
@@ -472,10 +480,10 @@ def _codex_server(raw: str, name: str, entry: dict | None, there: bool) -> str:
         elif entry is None:
             if header and len(path) == 2 and kept and not kept[-1].strip():
                 kept.pop()  # the blank line asink put before it
-        elif (path[2:] or [*parsed])[0] not in CODEX_FIELDS:  # yours or Codex's, or the table's own header
+        elif header and len(path) == 2:
+            kept += [chunk, *lines]
+        elif (key := (path[2:] or [*parsed])[0]) in entry and key not in CODEX_FIELDS:  # yours or Codex's, and it stays
             kept.append(chunk)
-            if header and len(path) == 2:
-                kept += lines
     return "".join(kept)
 
 
@@ -649,6 +657,7 @@ def sync_servers(root: Path) -> tuple[list[str], list[str]]:
                             continue
                         notes.append("note: a Claude Code session that's open keeps its old MCP servers until you restart it.")
                     lines.append(_said(root, rel, name, entry, name in planned.added))
+                notes += planned.notes
                 notes += _env_notes([server for server in servers if tool == "antigravity" and planned.entries.get(server.name)], ["antigravity"])
                 if len(problems) > failed:
                     continue  # the record keeps the old and the new, for the next sync
