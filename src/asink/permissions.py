@@ -8,7 +8,6 @@ import hashlib
 import json
 import os
 import re
-import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -16,7 +15,7 @@ from .entries import _read_settings, _settings, _settings_text
 from .hooks import ai_mark, by_hand, own_terminal
 from .mcp import _has_secret, _secret_name
 from .paths import TOOLS, _apply, _check_way, _command, _inside, _message, _named, _read, _short, escaped, shown, tighten
-from .source import NAME, NOT_SHOWN, SOURCE, WINDOWS_DEVICE, _read_source, _safe, check_tools, has_key, load_config, parse_sections, random_looking
+from .source import NAME, NOT_SHOWN, SOURCE, WINDOWS_DEVICE, _read_source, _safe, check_tools, has_key, load_config, load_toml, parse_sections, random_looking
 
 STRICTNESS = {"allow": 0, None: 1, "ask": 2, "deny": 3}  # None: no rule, so the tool decides
 KINDS = ("deny", "ask", "allow")  # the strictest first, which wins in every tool when rules overlap
@@ -257,7 +256,7 @@ def _own_rules(tool: str, text: str) -> dict[str, str]:
             found = {" ".join(json.loads(words)): kinds[decision] for words, decision in re.findall(r'^prefix_rule\(pattern=(\[.*\]), decision="(\w+)"\)$', text, re.MULTILINE)}
         else:
             kinds = {decision: kind for kind, (decision, _) in GEMINI_DECISIONS.items()}
-            found = {rule["commandPrefix"]: kinds[rule["decision"]] for rule in tomllib.loads(text).get("rule", [])}
+            found = {rule["commandPrefix"]: kinds[rule["decision"]] for rule in load_toml(text).get("rule", [])}
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return {}
     return found
