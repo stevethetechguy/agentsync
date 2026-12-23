@@ -251,7 +251,7 @@ def test_too_many_names_left_open_on_a_line_are_an_error(tmp_path, start, end):
     (root / ".git").mkdir()
     put(root, text=REVIEW + f"!{start * 20}\n" * 3 + f"{start * 50}x{end}\n")  # fewer on each line, or one that ends
     sync(root)
-    put(root, text=REVIEW + "!" + full(start))
+    put(root, text=REVIEW + "!" + start * 21)
     refused(root, f"has too many of {re.escape(start)} on one line with no {end} after them for asink to check")
 
 
