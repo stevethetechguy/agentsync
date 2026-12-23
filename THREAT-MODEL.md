@@ -137,14 +137,12 @@ Your own hooks are in your home folder only. They run before a shell command, an
 
 **Hooks and permissions are a guard against mistakes, not a security boundary.** They catch an AI that's about to run `git push --force`. A command written another way, such as `git -C . push`, gets past a rule for `git push`. They don't hold against a hostile project, or an AI set on getting around them. Use the tool's sandbox for that.
 
-**Proposed** means the maintainer hasn't accepted it yet.
-
 | Risk | Why | Accepted | Revisit when |
 |---|---|---|---|
 | A project's environment can take over asink's Python in a home hook | By then the tool trusts the project, which can run its own hooks anyway | Maintainer, 2026-12-23 | A tool applies a project's variables before you trust it, or while its hooks stay off |
 | A project's settings can switch your hooks off, without the tool saying so | The switch is the tool's, and asink's hook can't report that it didn't run | Maintainer, 2026-12-23 | A tool lets your own settings win, or hooks start in projects |
 | Codex before 0.173.0 lets a command through if asink can't start | It ignores the setting that blocks. asink warns, and still adds the hook, which works as long as asink starts. | Maintainer, 2026-12-23 | Few people use those versions |
-| Claude Code before 2.1.295 lets a command through if asink can't start | As for Codex: asink warns, and the hook works as long as asink starts | **Proposed** | Few people use those versions |
+| Claude Code before 2.1.295 lets a command through if asink can't start | As for Codex: asink warns, and the hook works as long as asink starts | Maintainer, 2026-12-23 | Few people use those versions |
 | Antigravity lets a command through if asink can't start | It has no setting for it. The README and `check` say so. | Maintainer, 2026-12-23 | Antigravity adds one |
 | An AI with a shell can act as you: edit `~/.asink/`, or run `asink sync --global` | asink can't tell it from you. The tool's permissions can. | Maintainer, 2026-12-23 | A tool offers a way to tell them apart |
 | `asink approve` records a program's path, not its contents, nor what a script loads from elsewhere | It would block after every update of Python or Node. A program found inside the project you're in, or in an active virtual environment, is refused. The path can still be in a project, if you wrote it in full, another project's folder is on your `PATH`, or a link of yours goes through one. `approve` shows the path. | Maintainer, 2026-12-23 | Hooks start in projects |
