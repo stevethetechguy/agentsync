@@ -7,7 +7,7 @@ It describes:
   - **0.15.1:** the Windows fix for asink's own global sync entries ([#33](https://github.com/stevethetechguy/asink-cli/pull/33), [#36](https://github.com/stevethetechguy/asink-cli/pull/36), [#37](https://github.com/stevethetechguy/asink-cli/pull/37) and [#39](https://github.com/stevethetechguy/asink-cli/pull/39)). It's tagged `v0.15.1` at `cf87f89`. [#38](https://github.com/stevethetechguy/asink-cli/pull/38), in the same tag, runs one macOS test job on a pull request, and all three on `main` and for a release.
   - **0.16.0:** the per-agent fields `can`, `mcp` and `model`, the limits check and the link check ([#35](https://github.com/stevethetechguy/asink-cli/pull/35)).
 - Hooks you write once for every tool, **approved on 2026-12-21. [Step 1](#a-smaller-phase-1) is built, on 2026-12-23, and the rest isn't**. On 2026-12-23 the owner asked to go ahead with them. The [split of `cli.py`](#splitting-clipy) that prepares for them was merged that day. Their parts are marked **Hooks**. This is the design's third revision, after two security reviews and tests in the real tools. The owner decided all seven of its decisions (hooks D1 to D7), each as recommended, and they're in the [Decision record](#decision-record). On 2026-12-22 the owner amended D2 and D3, and settled the form of global entries. T9 to T14 were partly answered in the real tools on 2026-12-23. What they change was approved that day too, as H1 to H5, and H1 after a security review: [What the tests changed](#what-the-tests-changed).
-- Permission rules for each tool's main AI, **approved on 2026-12-23. The first version, command rules at home, is built, and the rest isn't**. The owner decided P1 to P9, each as recommended. It's all in one section, [Permissions](#permissions). PT1 to PT4 are answered, and PT5 to PT7 are open.
+- Permission rules for each tool's main AI, **approved on 2026-12-23. Step 1, command rules at home, is built, on 2026-12-23, and the rest isn't**. The owner decided P1 to P9, each as recommended. It's all in one section, [Permissions](#permissions). PT1 to PT4 are answered, and PT5 to PT7 are open.
 - MCP servers you define once for every tool, **approved on 2026-12-23, and built** in [#46](https://github.com/stevethetechguy/asink-cli/pull/46), with a follow-up in [#49](https://github.com/stevethetechguy/asink-cli/pull/49). The owner decided M1 to M8, each as recommended. It's all in one section, [MCP servers](#mcp-servers). MT1 and MT3 are answered, and MT4 in part. MT2, MT5, MT6 and MT7 are still open.
 - What else the tools share, **approved on 2026-12-23**. Skills are built, in [#47](https://github.com/stevethetechguy/asink-cli/pull/47). It covers skills, slash commands, ignore files, project instructions, and the rules every synced thing must keep. It's all in one section, [Skills and the rest](#skills-and-the-rest). The owner decided S1 to S6, each as recommended. ST1 is answered, and ST2 to ST4 are still open.
 
@@ -36,7 +36,7 @@ For whoever picks this up next. As of 2026-12-23, in build order:
 | 4 | Skills | Built, not released ([#47](https://github.com/stevethetechguy/asink-cli/pull/47)) | [Skills](#skills) | ST2, ST3 |
 | 5 | Hooks, step 1: at home, block a shell command | Built, not released, macOS and Linux only | [A smaller phase 1](#a-smaller-phase-1), [Approving hooks](#approving-hooks-h1), then the rest of [Hooks](#hooks) | T17, before Windows. |
 | 6 | Hooks, steps 2 to 4 | Approved, not started | The same | For step 4, the three points in [Approving hooks](#approving-hooks-h1) |
-| 7 | Permissions at home, then in projects | At home: built, not released. In projects: not started. | [Permissions](#permissions) | PT6, PT7 |
+| 7 | Permissions, step 1: command rules at home. Then in projects. | Step 1: built, not released. In projects: not started. | [Permissions](#permissions) | PT6, PT7 |
 | | Packages | Not designed. After hooks. | "Packages" in [Open questions](#open-questions) | |
 
 - **The designs:** MCP servers (#43) are merged. #45 holds the rest: skills (#44) and hooks.
@@ -898,7 +898,7 @@ Not mapped yet, and later at the earliest: answers that rewrite a tool's input, 
 
 ## Permissions
 
-**Approved on 2026-12-23, with P1 to P9 decided as recommended. The first version is built: command rules in your home folder.** [Settled while building it](#settled-while-building-it) has what the design left open. It covers what a tool's **main AI** may do without asking, must ask about, or may never do. The decisions are [P1 to P9](#decisions-p1-to-p9). What the real tools did is in [PT1 to PT7](#before-its-built).
+**Approved on 2026-12-23, with P1 to P9 decided as recommended. Step 1 is built: command rules in your home folder.** [Settled while building it](#settled-while-building-it) has what the design left open. It covers what a tool's **main AI** may do without asking, must ask about, or may never do. The decisions are [P1 to P9](#decisions-p1-to-p9). What the real tools did is in [PT1 to PT7](#before-its-built).
 
 ### What it could mean
 
@@ -1095,7 +1095,7 @@ One line in `agents.toml` would look like protection and mean five different thi
 - **Gemini CLI's `allow` has priority 0, and only the modes `default`, `autoEdit` and `yolo`.** At 997 with no modes, as first built, it beat your own lower `deny`, a `tools.exclude` of the shell tool, and plan mode. The security review found this with Gemini CLI's own policy code. `ask` at 998 still turns a lower `deny` of yours into a question, and the README says so.
 - **A one-word `ask` or `deny` that's also an option of Claude Code's Bash or PowerShell tool is an error there:** `timeout`, `description`, `run_in_background` and `dangerouslyDisableSandbox`. In a real run, `Bash(timeout:*)` also denied every call that set the option. `command` had no such effect.
 - **Claude Code's `ask` and `deny` go to its PowerShell tool on every system,** since it can be turned on outside Windows, and `Bash` rules don't cover it.
-- **Without a terminal, or with an AI tool's variable set, rules only get stricter (provisional: the owner hasn't decided yet).** `sync` and `init` don't add an `allow`, or take out or weaken an `ask` or `deny`. They make the other changes, say what they left, and exit 1. An AI that edits `agents.toml` and runs `sync` could otherwise give itself an `allow` in every tool. Hook entries come out only in a terminal for the same reason, by the same check.
+- **Without a terminal, or with an AI tool's variable set, rules only get stricter** (decided by the owner on 2026-12-23). `sync` and `init` don't add an `allow`, or take out or weaken an `ask` or `deny`. They make the other changes, say what they left, and exit 1. An AI that edits `agents.toml` and runs `sync` could otherwise give itself an `allow` in every tool. Hook entries come out only in a terminal for the same reason, by the same check.
 - **`check` never shows a rule of yours that could hold a key,** and prints a `note` if `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set.
 - **`allow` for a shell or a program that starts others is refused** with nothing after it, or with an option there, since an option's value, as in `sudo -u root`, looks like the program. So `npx -y prettier` is refused too. It's also refused when named by its full path, or when what follows is another such program. `su` and `eval` always are. The list is longer than the design's.
 - **What looks like a key in a command is an error,** and isn't repeated.
@@ -1464,7 +1464,7 @@ Decided by the owner on 2026-12-23, each as recommended.
 
 ## Decision record
 
-The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by one, each as recommended. The other hooks rows came with the approval of the design. The rows marked P1 to P9, `cwd`, F1, M1 to M8, S1 to S6 and H1 to H5 were decided on 2026-12-23.
+The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by one, each as recommended. The other hooks rows came with the approval of the design. The rows marked P1 to P9, who can loosen a permission rule, `cwd`, F1, M1 to M8, S1 to S6 and H1 to H5 were decided on 2026-12-23.
 
 | Decision | Chosen | Alternatives | Rationale | Cost accepted |
 |---|---|---|---|---|
@@ -1522,6 +1522,7 @@ The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by o
 | A permission a tool can't follow (P4, decided 2026-12-23) | An error for `ask` and `deny`, unless you accept the gap by name with `partial`. A `note` for `allow`. | Always an error; a warning | Nothing is silent, and the guards that work stay | One more field, needed for Grok Build and Antigravity |
 | Telling asink's rules from yours (P5, decided 2026-12-23) | A record in `~/.asink/permissions.json` | Take out any rule in asink's form | A rule is plain text with no room for a mark. asink never deletes one you wrote. | A second file to keep in step |
 | `allow` in Codex and Antigravity (P6, decided 2026-12-23) | Not written, and `check` says so | Write it | There it also lets the command leave the sandbox | Those two ask more often |
+| Who can loosen a permission rule (decided 2026-12-23) | Only you, in a terminal with no AI tool's variable set. Elsewhere, `sync` and `init` only make rules stricter, say what they left, and exit 1. | Make every change anywhere | An AI that edits `agents.toml` and runs `sync` could otherwise give itself an `allow` in every tool | A script can't loosen a rule, and an AI that sets out to get around the check can |
 | MCP server definitions (P8, decided 2026-12-23) | Not planned (D1). **Reopened by the owner later that day:** [MCP servers](#mcp-servers) is the design, approved with M1 to M8. | Its own design, home folder only | A definition starts a program, and often holds a secret | Until it's built, servers are set up in each tool |
 | Order of hooks and permissions (P9, decided 2026-12-23) | MCP servers (M8), then skills (S6), then hooks, then permissions | Permissions first | The owner had already said go on hooks | Permissions wait, unless the hook tests stall |
 | Where MCP servers are defined (M1, decided 2026-12-23) | `~/.asink/agents.toml` only | Projects too | A definition starts a program, and a cloned repository shouldn't get to add one | A team can't share servers through asink |
