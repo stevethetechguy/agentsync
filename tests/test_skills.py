@@ -557,16 +557,18 @@ def test_a_sync_stopped_halfway_is_finished_by_the_next(tmp_path, monkeypatch, c
 
 def test_a_copy_another_hook_changes_while_it_is_read_is_no_edit(tmp_path, monkeypatch):
     root = with_skills(tmp_path)
-    put(root, a=b"1")
+    put(root, a=b"1", b=b"1")
     sync(root)
-    put(root, a=b"2")
+    put(root, a=b"2", b=b"2")
     real = skills._files
 
     def files(folder, where, left):
-        if where == COPY:  # the other hook finishes after this one has read SKILL.md, and before it reads the rest
+        read = real(folder, where, left)
+        if where == COPY:  # the other hook's whole sync comes after this one has read SKILL.md and a, and before it reads b
             monkeypatch.setattr(skills, "_files", real)
             sync(root)
-        return real(folder, where, left)
+            return real(folder, where, left) | {"a": read["a"]}
+        return read
 
     monkeypatch.setattr(skills, "_files", files)
     sync(root)
