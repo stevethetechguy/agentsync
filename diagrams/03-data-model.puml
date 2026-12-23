@@ -110,10 +110,10 @@ class "HookFingerprint (Hooks)" as Fingerprint #DDEEFF {
 
 class "HookEntry (Hooks)" as HookEntry #DDEEFF {
   event : the tool's own name for the Event
-  matcher : the tool's names for the Actions used
-  command (project) : asink hook <tool> <event> <fingerprint>
-  command (global) : <python> -I -m asink hook ~-~-global <tool> <event> <fingerprint>
-  {field} timeout : sum of its hooks' timeouts + 10 s, at most the tool's maximum (600 s assumed)
+  matcher : the tool's names for one Action
+  command (project) : asink hook <tool> <event>
+  command (global) : <python> -I -m asink hook ~-~-global <tool> <event>
+  {field} timeout : always 600 s; asink keeps its own shorter deadline
   onFailure / failClosed : on before-tool, where the tool has it
 }
 
