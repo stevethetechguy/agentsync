@@ -1030,7 +1030,7 @@ asink: ~/.asink/agents.toml: [permissions.everyday]: Grok Build's Agents Window 
 
 **Only you change these rules.** `asink sync --global` and `asink init --global`, run by hand, write them. A hook never does, for the reason in hooks D2: the asink a session runs could be a project's own. If they're out of date, the hook tells you. `sync` prints each rule it adds or takes out, so a new `allow` is never quiet.
 
-Antigravity's CLI rewrites its settings file when it starts and when you change a setting (D). asink reads it just before writing, and replaces it whole. If both write at the same moment, one change is lost, and the next sync puts asink's back.
+Antigravity's CLI rewrites its settings file when it starts and when you change a setting (D). In a test of 1.6.3, starting and quitting left it unchanged (T). asink reads it just before writing, and replaces it whole. If both write at the same moment, one change is lost, and the next sync puts asink's back.
 
 ### Rules from a cloned repository
 
@@ -1135,7 +1135,7 @@ Run on 2026-12-23 in the real tools, as far as one Mac allows: Claude Code 2.1.3
 |---|---|
 | PT1 | **Answered.** Claude Code: `:*` rules catch a bare command and one with arguments, and not `pushx`. `allow` with ` *` covers a bare command. `test:unit` works. `ask` and `deny` hold under `bypassPermissions`. |
 | PT2 | **Answered.** Codex loads `asink.rules` beside `default.rules`, in trusted and untrusted folders. |
-| PT3 | **Answered.** Gemini CLI loads `asink.toml` beside another file, and it beats the built-in rules. But a trusted project's `policyPaths` replaces all the rules in your home folder. On each asink release, run this too: with asink's `allow` for a command, your own lower-numbered `deny`, a `tools.exclude` of the shell tool, and plan mode must each still deny it, and with none of them it must be allowed. Checked at 0.71.1 with its own policy code, not in a session. |
+| PT3 | **Answered.** Gemini CLI loads `asink.toml` beside another file, and it beats the built-in rules. But a trusted project's `policyPaths` replaces all the rules in your home folder. On each asink release, run this too: with asink's `allow` for a command, your own lower-numbered `deny`, a `tools.exclude` of the shell tool, and plan mode must each still deny it, and with none of them it must be allowed. Checked at 0.71.1 with its own policy code. In the real program too, with a local mock model: your own `deny` on `git push --force` held, in default mode and with `--yolo`. |
 | PT4 | **Answered.** Grok Build's Terminal UI applies Claude Code's rules before and after `/import-claude`. `Bash(git status *)` doesn't match a bare `git status`, so it may ask. After an import, a new `allow` is ignored, and rules asink removes live on in Grok Build's own `config.toml`. |
 | PT5 | **Not run,** so `partial` stays. Does the Agents Window read any rule from `.claude/settings.json`? If it does, its gap closes. |
 | PT6 | **In part.** The CLI follows `allow` and `deny` on a bare command and one with arguments, and `ask` refuses with no one there to answer. That was with `--settings`. Then, with its real settings file as asink writes it, it followed `ask` and `deny`, other commands weren't affected, and starting and quitting left the file unchanged. **Still open:** which file holds the App's rules, and which holds the Shared scope? If asink can write the Shared one, one file could cover the App and the CLI. Does the CLI keep our rules when it saves a setting itself? |
@@ -1690,7 +1690,7 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 | Q3 | Rename asink's own `tools` field, since every tool uses `tools` for a tool allowlist? | A later breaking release | The schema. Hooks use the same field. |
 | D1, M1 to M8 | MCP server definitions | Answered on 2026-12-23: the owner approved [M1 to M8](#decisions-m1-to-m8). | Nothing more |
 | MT2, MT4 to MT7 | The [checks in the real tools](#before-mcp-is-built) for MCP servers. MT1 and MT3 were answered on 2026-12-23, and MT4 except for the desktop app. | Before they're released | Which tools take variables, and how each file is changed |
-| PT5 to PT7 | The [checks in the real tools](#before-its-built) for permissions that are still open: the Agents Window, Antigravity's settings file, and Windows | Before permissions are released, PT6 above all | Each tool's row in the rules table, and `partial` |
+| PT5 to PT7 | The [checks in the real tools](#before-its-built) for permissions that are still open: the Agents Window, Antigravity's App and what its CLI does when it saves a setting, and Windows | Before permissions are released, PT6 above all | Each tool's row in the rules table, and `partial` |
 | S1 to S6 | Whether and how asink syncs [skills](#skills-and-the-rest) | Answered on 2026-12-23: the owner approved [S1 to S6](#decisions-s1-to-s6). | Nothing more |
 | ST2 to ST4 | The [checks in the real tools](#before-skills-are-built) for skills and `AGENTS.md` | Before skills are released. ST1 was answered on 2026-12-23, and ST3 for two tools. | Where skills reach, and the README |
 | R6 | A `skills` list per agent | Parked | One more list field, like `mcp`. Nothing in the schema blocks it. |
