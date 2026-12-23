@@ -98,12 +98,16 @@ def _command(root: Path, name: str) -> str:
     return f"asink {name} --global" if is_home(root) else f"asink {name}"
 
 
+def escaped(text: str) -> str:
+    """text on one line. Characters that aren't printable, such as control characters and every kind of
+    line break, are escaped, so a file name can't add a line or send your terminal escape codes."""
+    return "".join(char if char.isprintable() else ascii(char)[1:-1] for char in text)
+
+
 def shown(text: str, root: Path) -> str:
-    """A line of text for you or the AI. Characters that aren't printable, such as control
-    characters and every kind of line break, are escaped, so a file name can't add a line or send
-    your terminal escape codes. Paths in your home folder are written from ~/, so neither you
-    nor the AI takes ~/.asink/agents.toml for a project's .asink/agents.toml."""
-    text = "".join(char if char.isprintable() else ascii(char)[1:-1] for char in text)
+    """A line of text for you or the AI, escaped. Paths in your home folder are written from ~/, so neither
+    you nor the AI takes ~/.asink/agents.toml for a project's .asink/agents.toml."""
+    text = escaped(text)
     return re.sub(r"(?<![\w/\\~])\.(?=[a-z])", "~/.", text) if is_home(root) else text  # not in C:\Users\sam\.claude
 
 
@@ -115,11 +119,11 @@ def _copy_folders(root: Path) -> tuple[str, ...]:
 def _apply(root: Path, changes: dict[str, str | None], modes: dict[str, int] | None = None, later: Collection[str] = ()) -> list[str]:
     """Make the changes plan() checked, and say what they were. Old files go first, so removing
     Reviewer.md can't take the reviewer.md written in its place. A copy is written whole, and a
-    file of yours, such as .gitignore, updated. modes has the mode of each file in a skill's copy, and later
-    those the caller makes itself, once these are done."""
+    file of yours, such as .gitignore, updated. modes has the mode of each file that must
+    have one, such as a skill's own or 0o600 for one only you may read, and later those the caller makes itself, once these are done."""
     copies, modes = _copy_folders(root), modes or {}
     said = [
-        f"{'removed' if text is None else 'updated' if rel not in modes and rel.rpartition('/')[0] not in copies and (root / rel).exists() else 'wrote'} {_named(rel)}"
+        f"{'removed' if text is None else 'updated' if rel.rpartition('/')[0] not in copies and not rel.startswith(f'{SKILL_COPIES}/') and (root / rel).exists() else 'wrote'} {_named(rel)}"
         for rel, text in changes.items()
     ]
     for rel in [rel for rel, text in changes.items() if text is None and rel not in later]:
@@ -268,6 +272,13 @@ def _write(root: Path, rel: str, text: str, mode: int | None = None) -> None:
         os.replace(new, place)
     finally:
         new.unlink(missing_ok=True)
+
+
+def tighten(root: Path, rel: str) -> None:
+    """Let only you read a file, if others can. Windows has no such modes, and your home folder is yours there."""
+    place = _inside(root, rel)
+    if os.name != "nt" and place.stat().st_mode & 0o077:
+        place.chmod(0o600)
 
 
 def _remove(root: Path, rel: str) -> None:

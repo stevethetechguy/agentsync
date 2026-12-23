@@ -98,10 +98,19 @@ def test_turning_it_on_or_off_never_changes_agents_copies(tmp_path):
     ("[skills]\ncopy = 'yes'", r"\[skills\]: needs copy = true"),
     ("[skills]\ncopy = true\ntools = ['codex']", r"\[skills\]: unknown field 'tools'\. The only field is copy\."),
     ("skills = true", r"\[skills\]: needs copy = true"),
-    ("[skill]\ncopy = true", r"unknown section 'skill'\."),
+    ("[skill]\ncopy = true", r"unknown section 'skill'\. Agents go in \[agents\.<name>\] sections, \[skills\] .+, and MCP servers go in \[mcp\.<name>\] sections in ~/"),
 ])
 def test_a_mistake_in_the_section_is_an_error(tmp_path, section, message):
     refused(make_project(tmp_path, section), message)
+
+
+@pytest.mark.parametrize("section", ["[{key}]", "[skills]\ncopy = true\n{key} = 1"])
+def test_a_key_pasted_as_a_section_or_a_field_is_never_shown(tmp_path, section):
+    key = "sk-" + "proj-abc123def456ghi789"  # made up, and in two parts, so no scanner takes it for real
+    root = make_project(tmp_path, section.format(key=key))
+    with pytest.raises(ValueError, match=r"\(not shown, in case it's a key\)") as error:
+        sync(root)
+    assert key not in str(error.value)
 
 
 def test_skills_cant_be_local(tmp_path):

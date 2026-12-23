@@ -8,12 +8,11 @@ import json
 import os
 import re
 import time
-import tomllib
 import unicodedata
 from pathlib import Path
 
 from .paths import SKILL_COPIES, _apply, _command, _contents, _copy_folders, _from_home, _inside, _is_link, _message, _named, _real, _remove, _write
-from .source import CONFIG, CONFLICT_MARKER, NAME, SOURCE, WINDOWS_DEVICE, _read_source
+from .source import CONFIG, CONFLICT_MARKER, NAME, SOURCE, WINDOWS_DEVICE, _read_source, parse_sections
 
 SKILLS = ".agents/skills"
 SKILL_FILE = "SKILL.md"
@@ -59,8 +58,8 @@ Files = dict[str, tuple[bytes, bool]]  # a skill's files, by their paths in its 
 def copies_skills(root: Path) -> bool:
     """Whether agents.toml has [skills] with copy = true. No if it can't be read, which whoever reads its agents reports."""
     try:
-        return tomllib.loads((_read_source(root, SOURCE) or "").replace("\r\n", "\n")).get("skills", {}).get("copy") is True
-    except (ValueError, RecursionError, AttributeError):
+        return parse_sections(_read_source(root, SOURCE) or "", SOURCE).get("skills", {}).get("copy") is True
+    except (ValueError, AttributeError):
         return False
 
 
