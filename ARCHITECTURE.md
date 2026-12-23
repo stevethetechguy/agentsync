@@ -934,7 +934,7 @@ Each fact is marked **D** (read in the tool's docs), **S** (read in its source),
 
 **Which rule wins:**
 - **Claude Code, Codex, Grok Build's Terminal UI and Antigravity:** the strictest, whatever its order or file: deny, then ask, then allow (D; T for one Codex rule at a time).
-- **Gemini CLI:** the highest `priority`, from 0 to 999, whatever the decision (D). So asink must give `deny` the highest number and `allow` the lowest. A rule of yours with a higher number still wins.
+- **Gemini CLI:** the highest `priority`, from 0 to 999, whatever the decision (D). So asink must give `deny` the highest number and `allow` the lowest, 0, or `allow` would beat your own rules. A rule of yours with a higher number still wins.
 
 **How a command is matched.** This is where the tools differ most:
 
@@ -983,14 +983,15 @@ tools = ["claude-code", "codex"]
 
 | Tool | Where | ask | deny |
 |---|---|---|---|
-| Claude Code | `~/.claude/settings.json` | `Bash(git push:*)` in `ask` | the same in `deny` |
+| Claude Code | `~/.claude/settings.json` | `Bash(git push:*)` and `PowerShell(git push:*)` in `ask` | the same in `deny` |
 | Codex | `~/.codex/rules/asink.rules`, asink's own file | `prefix_rule(pattern=["git", "push"], decision="prompt")` | `decision="forbidden"` |
 | Gemini CLI | `~/.gemini/policies/asink.toml`, asink's own file | a `[[rule]]` with `commandPrefix = "git push"`, `decision = "ask_user"`, `priority = 998` | `decision = "deny"`, `priority = 999` |
 | Grok Build, Terminal UI | Nothing of its own: it reads Claude Code's file | the same rule | the same rule |
 | Antigravity CLI | `~/.gemini/antigravity-cli/settings.json` | `command(git push)` in `ask` | the same in `deny` |
 
 - **`allow` is written `Bash(git status *)`,** not `:*`. Grok Build reads `:*` as a prefix with no word end, which would allow too much. The cost: Grok Build may still ask about a bare `git status`.
-- **On Windows,** Claude Code also gets the rule for its `PowerShell` tool, and Antigravity gets the `regex:` form.
+- **In Gemini CLI, `allow` is** `decision = "allow"`, `priority = 0` and `modes = ["default", "autoEdit", "yolo"]`, so it never beats a stricter rule of yours, or plan mode.
+- **On Windows,** Claude Code also gets `allow` for its `PowerShell` tool, and Antigravity gets the `regex:` form.
 - **Grok Build needs Claude Code in the same set.** Otherwise it's an error. Its own `config.toml` holds all your settings, and Python can read TOML but not write it back with your comments. The other side: a set for Claude Code reaches Grok Build's Terminal UI too, `allow` included, whatever `tools` says. `asink check --global` prints a `note`.
 - **After `/import-claude`,** Grok Build no longer reads `allow` from Claude Code's file. It still reads `ask` and `deny` (D).
 
@@ -1091,8 +1092,10 @@ One line in `agents.toml` would look like protection and mean five different thi
 
 - **`permissions.py` reads the `[permissions.<name>]` sections,** as `mcp.py` does its own. A problem there stops the permissions, and nothing else.
 - **The record holds each rule by file and list,** as `{"rules": {"<file>": {"ask": [...]}}}`. asink refuses one with a rule it wouldn't write itself. Its code isn't shared with the MCP servers' record, whose entries have another form.
-- **Gemini CLI's `allow` has priority 997,** below `ask` at 998 and `deny` at 999.
-- **`allow` for a shell or a starter is refused with only options or variables after it too,** such as `bash -c` or `env A=b`, and when it's named by its path. The list also has a few more shells and starters than the design's.
+- **Gemini CLI's `allow` has priority 0, and only the modes `default`, `autoEdit` and `yolo`.** At 997 with no modes, as first built, it beat your own lower `deny`, a `tools.exclude` of the shell tool, and plan mode. The security review found this with Gemini CLI's own policy code. `ask` at 998 still turns a lower `deny` of yours into a question, and the README says so.
+- **Claude Code's `ask` and `deny` go to its PowerShell tool on every system,** since it can be turned on outside Windows, and `Bash` rules don't cover it.
+- **`check` never shows a rule of yours that could hold a key,** and prints a `note` if `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set.
+- **`allow` for a shell or a program that starts others is refused** with nothing after it, or with an option there, since an option's value, as in `sudo -u root`, looks like the program. So `npx -y prettier` is refused too. It's also refused when named by its full path, or when what follows is another such program. `su` and `eval` always are. The list is longer than the design's.
 - **What looks like a key in a command is an error,** and isn't repeated.
 - **`check` lists rules it takes for yours** in two cases: one that a section asks for but that was there already, and with no record, every rule in asink's form.
 - **On Windows, Antigravity's rule** is `command(regex:git push( .*)?)`, the form in its docs. Not run.
@@ -1130,7 +1133,7 @@ Run on 2026-12-23 in the real tools, as far as one Mac allows: Claude Code 2.1.3
 |---|---|
 | PT1 | **Answered.** Claude Code: `:*` rules catch a bare command and one with arguments, and not `pushx`. `allow` with ` *` covers a bare command. `test:unit` works. `ask` and `deny` hold under `bypassPermissions`. |
 | PT2 | **Answered.** Codex loads `asink.rules` beside `default.rules`, in trusted and untrusted folders. |
-| PT3 | **Answered.** Gemini CLI loads `asink.toml` beside another file, and it beats the built-in rules. But a trusted project's `policyPaths` replaces all the rules in your home folder. |
+| PT3 | **Answered.** Gemini CLI loads `asink.toml` beside another file, and it beats the built-in rules. But a trusted project's `policyPaths` replaces all the rules in your home folder. On each asink release, run this too: with asink's `allow` for a command, your own lower-numbered `deny`, a `tools.exclude` of the shell tool, and plan mode must each still deny it, and with none of them it must be allowed. Checked at 0.71.1 with its own policy code, not in a session. |
 | PT4 | **Answered.** Grok Build's Terminal UI applies Claude Code's rules before and after `/import-claude`. `Bash(git status *)` doesn't match a bare `git status`, so it may ask. After an import, a new `allow` is ignored, and rules asink removes live on in Grok Build's own `config.toml`. |
 | PT5 | **Not run,** so `partial` stays. Does the Agents Window read any rule from `.claude/settings.json`? If it does, its gap closes. |
 | PT6 | **In part.** The CLI follows `allow` and `deny` on a bare command and one with arguments, and `ask` refuses with no one there to answer. The rules were given with `--settings`, not in its settings file. **Still open:** which file holds the App's rules, and which holds the Shared scope? If asink can write the Shared one, one file could cover the App and the CLI. Does the CLI keep our rules when it rewrites its file? |

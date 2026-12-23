@@ -13,7 +13,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .entries import _read_settings, _settings, _settings_text
-from .paths import TOOLS, _apply, _command, _inside, _message, _read, _short, escaped, shown, tighten
+from .mcp import _has_secret
+from .paths import TOOLS, _apply, _command, _inside, _message, _named, _read, _short, escaped, shown, tighten
 from .source import NAME, NOT_SHOWN, SOURCE, WINDOWS_DEVICE, _read_source, _safe, check_tools, has_key, load_config, parse_sections, random_looking
 
 KINDS = ("deny", "ask", "allow")  # the strictest first, which wins in every tool when rules overlap
@@ -31,16 +32,23 @@ GAPS = {"grok-build": "Grok Build's Agents Window", "antigravity": "the Antigrav
 # git push:* covers git pushx there. That's safe for ask and deny, where ":*" also makes sure a command with no arguments matches.
 CLAUDE_FORMS = {"allow": "{}({} *)", "ask": "{}({}:*)", "deny": "{}({}:*)"}
 CODEX_DECISIONS = {"ask": "prompt", "deny": "forbidden"}
-# In Gemini CLI, the highest priority wins, up to 999, whatever the decision.
-GEMINI_DECISIONS = {"allow": ("allow", 997), "ask": ("ask_user", 998), "deny": ("deny", 999)}
+# In Gemini CLI, the highest priority wins, up to 999, whatever the decision. So allow has the lowest, or it would beat a deny of yours, or a
+# tool you turned off. It's only for these modes, or it would hold in plan mode too.
+GEMINI_MODES = ("default", "autoEdit", "yolo")
+GEMINI_DECISIONS = {"allow": ("allow", 0), "ask": ("ask_user", 998), "deny": ("deny", 999)}
 
 # Whole words, with one space between them. Nothing here means anything special in any tool's rules, so none can break out of one.
 COMMAND = re.compile(r"[A-Za-z0-9._/@+,-]+(?: [A-Za-z0-9._/:=@+,-]+)*")
-# Shells, and programs that only start others, so allowing one with nothing after it allows everything. No list can be complete.
+# Shells, and programs that only start others. allow is refused for one unless what it runs comes right after it, since an option's value,
+# as in sudo -u root, looks like a program. No list can be complete.
 STARTERS = {
     "bash", "sh", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "pwsh", "powershell", "cmd",
-    "sudo", "doas", "env", "xargs", "exec", "eval", "npx", "bunx", "uvx",
+    "sudo", "doas", "env", "xargs", "exec", "command", "builtin", "source", ".", "time", "timeout", "nice", "nohup", "setsid", "stdbuf", "watch",
+    "npx", "pnpx", "bunx", "uvx", "npm exec", "npm x", "pnpm dlx", "yarn dlx", "bun x", "pipx run", "uv tool run",
 }
+START_ANYTHING = {"su", "eval"}  # whatever comes right after them: a user, whose shell then runs anything, or text run as a command
+# What can come between, and isn't what it runs: the variables env sets, and how long timeout waits.
+BETWEEN = {"env": re.compile(r"[^=-][^=]*=.*"), "timeout": re.compile(r"[\d.]+[smhd]?")}
 
 # The rules asink added to each settings file, by list. During a sync it holds the old and the new, so one that stops halfway can be
 # run again. A rule that isn't in it is yours.
@@ -113,13 +121,24 @@ def _check_commands(kind: str, commands: object, where: str) -> None:
                 "each of letters, digits and . _ - / : = @ + , and the first can't have : or =. It covers whatever comes after those words, so it needs no *."
             )
         if kind == "allow" and _starts_anything(command):
-            raise Problem(f"{where}: allow has {_safe(command, '"')}, which can start any program, so it would allow everything. Name the command it runs too, or leave it out.")
+            raise Problem(f"{where}: allow has {_safe(command, '"')}, which can start any program, so it would allow everything. Name what it runs right after it, with no option between, or leave it out.")
 
 
 def _starts_anything(command: str) -> bool:
-    """Whether a command is one of STARTERS, by name or path, with nothing after it but options and variables."""
-    program, *rest = command.split(" ")
-    return program.rpartition("/")[2].lower().removesuffix(".exe") in STARTERS and all(word.startswith("-") or "=" in word for word in rest)
+    """Whether allowing a command would allow any program: a starter with nothing after it, with an option there, or with another such one."""
+    first, *rest = command.split(" ")
+    # By its full path too, but not ./watch, a script of yours.
+    program = re.sub(r"\.(?:exe|cmd)$", "", (first.rpartition("/")[2] if first.startswith("/") else first).lower())
+    if program in START_ANYTHING:
+        return True
+    words = [program, *rest]
+    starter = next((name for name in STARTERS if words[:len(name.split(" "))] == name.split(" ")), None)
+    if starter is None:
+        return False
+    runs = words[len(starter.split(" ")):]
+    while runs and starter in BETWEEN and BETWEEN[starter].fullmatch(runs[0]):
+        runs.pop(0)
+    return not runs or runs[0].startswith(("-", "+", "/dev/")) or starter == "cmd" and runs[0].startswith("/") or _starts_anything(" ".join(runs))
 
 
 def _check_partial(partial: object, where: str) -> None:
@@ -182,10 +201,11 @@ def _listed(names: list[str]) -> str:
 
 
 def settings_rules(tool: str, kind: str, command: str, windows: bool = os.name == "nt") -> list[str]:
-    """A command as the rules asink adds to a settings file. On Windows, Claude Code has a second tool for commands, PowerShell, and
-    Antigravity matches a plain rule only against the whole command, so it gets a regular expression."""
+    """A command as the rules asink adds to a settings file. Claude Code has a second tool for commands, PowerShell, which Bash
+    rules don't cover. It's on in Windows, and can be turned on elsewhere, so ask and deny always cover it. In Windows, Antigravity matches a plain
+    rule only against the whole command, so it gets a regular expression."""
     if tool == "claude-code":
-        return [CLAUDE_FORMS[kind].format(shell, command) for shell in (("Bash", "PowerShell") if windows else ("Bash",))]
+        return [CLAUDE_FORMS[kind].format(shell, command) for shell in (("Bash",) if kind == "allow" and not windows else ("Bash", "PowerShell"))]
     return [f"command(regex:{re.sub(r'[.+]', r'\\\g<0>', command)}( .*)?)" if windows else f"command({command})"]
 
 
@@ -207,6 +227,7 @@ def render_own(tool: str, wanted: dict[str, str]) -> str:
         for command, kind in wanted.items():
             decision, priority = GEMINI_DECISIONS[kind]
             body += f'\n[[rule]]\ntoolName = "run_shell_command"\ncommandPrefix = "{command}"\ndecision = "{decision}"\npriority = {priority}\n'
+            body += f"modes = {json.dumps(GEMINI_MODES)}\n" if kind == "allow" else ""
     return f"{HEADER}{_fingerprint(body)}\n{body}"
 
 
@@ -290,7 +311,7 @@ def _plan_settings(root: Path, tool: str, wanted: dict[str, str], recorded: dict
             del lists[kind]
     if not lists:
         del settings["permissions"]
-    plan.added, plan.removed, plan.yours = (list(dict.fromkeys(rules)) for rules in (plan.added, plan.removed, plan.yours))  # one for both of Windows' rules
+    plan.added, plan.removed, plan.yours = (list(dict.fromkeys(rules)) for rules in (plan.added, plan.removed, plan.yours))  # one for Bash and PowerShell
     if plan.added or plan.removed:
         plan.changed, plan.text = True, _settings_text(settings, raw)
     return plan
@@ -364,6 +385,11 @@ def _read_record(root: Path) -> dict[str, dict[str, list[str]]]:
     path, name = root / RECORD, f"~/{RECORD}"
     if not path.exists():
         return {}
+    if not path.is_file():
+        raise Problem(
+            f"{name} isn't a file, and asink keeps its list of the rules it added there. Put the file back if you have it, or move what's there away, "
+            f"then run {_command(root, 'sync')}. Without the file, asink takes every rule in your tools' settings for yours, so it won't remove any."
+        )
     advice = "Restore it, or delete it. Without it, asink takes every rule in your tools' settings for yours, so it won't remove any."
     try:
         record = _settings(_read_settings(path, name), name).get("rules")
@@ -459,6 +485,7 @@ def report_permissions(root: Path) -> tuple[list[str], bool]:
     ok = not problems and not changes
     for item in permissions:
         lines += [f"note   {note}" for note in _gap_notes(item, tools)]
+    lines += [f"note   {note}" for note in _folder_notes(permissions, tools)]
     lines += [f"note   {note}" for note in _yours_notes(root, plans, bool(permissions), record)]
     return [escaped(line) for line in lines], ok
 
@@ -490,9 +517,25 @@ def _yours_notes(root: Path, plans: dict[str, FilePlan], defined: bool, record: 
                 continue
             found += [(kind, command) for kind in KINDS for rule in lists.get(kind, []) if (command := _command_in(tool, kind, rule))]
             found = [rule for rule in dict.fromkeys(found) if tool not in plans or rule not in plans[tool].added]
-        if found:
-            notes.append(f"~/{rel} has rules that look like asink's but aren't in its record, so they're yours, and asink won't remove them: {', '.join(f'{kind} {command}' for kind, command in found)}.")
+        found, hidden = [rule for rule in found if not _maybe_key(rule[1])], [rule for rule in found if _maybe_key(rule[1])]
+        if found or hidden:
+            rules = [f"{kind} {command}" for kind, command in found] + [f"{len(hidden)} not shown, in case they hold a key"] * bool(hidden)
+            notes.append(f"~/{rel} has rules that look like asink's but aren't in its record, so they're yours, and asink won't remove them: {', '.join(rules)}.")
     return notes
+
+
+def _maybe_key(command: str) -> bool:
+    """Whether a rule of yours could have a key in it. Hiding one costs less than refusing one, so this is wider than _check_commands."""
+    return _safe(command) != _named(command) or random_looking(command) or _has_secret(command, argument=True)
+
+
+def _folder_notes(permissions: list[Permissions], tools: list[str]) -> list[str]:
+    """The variables that move a tool's folder, if they're set, since asink's rules are in the usual one."""
+    wanted = _wanted(permissions, tools)
+    return [
+        f"{name} is set, so {TOOLS[tool][0]} may use another folder, where it won't see asink's rules in ~/{SETTINGS.get(tool) or OWN_FILES[tool]}."
+        for name, tool in (("CLAUDE_CONFIG_DIR", "claude-code"), ("CODEX_HOME", "codex")) if os.environ.get(name) and wanted[tool]
+    ]
 
 
 def permission_notice(root: Path) -> str | None:
