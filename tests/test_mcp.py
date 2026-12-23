@@ -824,7 +824,7 @@ def test_an_update_puts_back_what_claude_code_added(home, capsys):
     assert sync(capsys) == ""
 
 
-@pytest.mark.parametrize("oauth", [{"clientSecret": "hunter2"}, {"x": ["Bearer hunter2"]}, {"x": "X-Api-Key: hunter2"}, {"auth": "hunter2"}])
+@pytest.mark.parametrize("oauth", [{"clientSecret": "hunter2"}, {"x": ["Bearer hunter2"]}, {"x": "X-Api-Key: hunter2"}, {"x": "Api-Key:hunter2"}, {"x": ["token:hunter2"]}, {"auth": "hunter2"}])
 def test_a_secret_in_what_claude_code_added_isnt_put_on_a_command_line(home, capsys, oauth):
     define(home, OPEN, tools=["claude-code"])
     sync(capsys)

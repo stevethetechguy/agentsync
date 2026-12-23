@@ -202,11 +202,12 @@ def _secret_name(name: str, argument: bool = False) -> bool:
 
 
 def _secret_header(value: str, argument: bool = False, before: str = "") -> bool:
-    """Whether text is a header with a secret in it. before is the argument before it."""
+    """Whether text is a header with a secret in it. In an argument, ordinary text can look like one, so there it has to have a
+    space, a header's name, or a flag for one. before is the argument before it."""
     if not (found := HEADER.match(value)):
         return False
     flag, name, space = found.groups()
-    header = space or REAL_HEADER.fullmatch(name) or before in HEADER_FLAGS or (flag or "").rstrip("=") in HEADER_FLAGS
+    header = not argument or space or REAL_HEADER.fullmatch(name) or before in HEADER_FLAGS or (flag or "").rstrip("=") in HEADER_FLAGS
     return bool(header) and _secret_name(name, argument)
 
 
