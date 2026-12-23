@@ -12,6 +12,8 @@ Write your AI coding agents once. Use them in Claude Code, Codex, Gemini CLI, Gr
 
 Each coding tool reads its agents from its own folder, in its own format. asink keeps all your agents in one file, `.asink/agents.toml`, and writes the copy each tool expects.
 
+It can share four more things, once you add a section for them. It copies your [skills](#skills) to the folder Claude Code reads, and the other tools read them where you keep them. It adds the [MCP servers](#mcp-servers) you define to each tool's settings. On macOS and Linux, it runs your own [hooks](#hooks), scripts that can block a shell command before the AI runs it. It turns your [permissions](#permissions), the commands to allow, ask about or deny, into each tool's own rules.
+
 ```console
 $ asink sync
 wrote .claude/agents/reviewer.md
@@ -627,6 +629,8 @@ From 0.16.0, a `readonly` agent can't go to Codex or Antigravity, since neither 
 - Drop `readonly`, if the agent may edit files, run commands and use your MCP servers in every tool.
 
 Do the same in `.asink/agents.local.toml` and `~/.asink/agents.toml`. Other agents' copies don't change. Everyone who works in a project needs 0.16.0 before its agents use `can`, `mcp` or `model`: an older asink stops at a field it doesn't know, rather than write a copy without it.
+
+Everyone who works in a project needs 0.17.0 before its `agents.toml` has `[skills]`, and so does every machine that shares your `~/.asink/agents.toml` before it has `[skills]`, `[mcp.<name>]`, `[hooks.<name>]` or `[permissions.<name>]`.
 
 From 0.17.0, on Windows, a link in a project that leads to a network folder is an error, wherever asink reads: [What it writes](#what-it-writes) says which links those are. Remove the link, or use a relative one that stays in the project. Links in your home folder work as before.
 
