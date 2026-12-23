@@ -288,11 +288,12 @@ def _exactly(path: PurePath) -> str:
 
 def _leads_off(target: str) -> bool:
     """Whether a link's target, as Windows gives it, may be a network or device path: any that starts with a
-    slash, unless it's a drive's or a volume's, and one on a drive with no slash after it, such as C:name."""
-    if LOCAL_TARGET.match(target):
-        return False
+    slash, unless it's a drive's or a volume's, and one on a drive with no slash after it, such as C:name. Also
+    one with a colon in a name, as in one:x, which no file's name can hold, and Windows may read as one."""
+    if local := LOCAL_TARGET.match(target):
+        return ":" in target[local.end():]
     path = PureWindowsPath(target)
-    return target[:1] in ("\\", "/") or bool(path.drive) and not path.is_absolute()
+    return target[:1] in ("\\", "/") or bool(path.drive) and not path.is_absolute() or ":" in target[len(path.drive):]
 
 
 def _inside(root: Path, rel: str) -> Path:

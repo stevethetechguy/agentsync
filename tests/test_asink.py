@@ -3076,13 +3076,18 @@ def away(tmp_path, monkeypatch):
 
 
 LEADS_AWAY = r"(\S+) is a link, or goes through one, to a network or device path, so asink won't open it\. Remove the link, then run asink sync\."
-# Every place asink opens in a project: the tables', each folder on the way to one, a copy and a file of yours in each
-# tool's folder, a program named like asink, and a link below a folder of agents, where _check_reach looks.
-LINKED_PLACES = sorted({
-    str(path.as_posix()) for rel in cli.PROJECT_PATHS for path in (Path(rel), *Path(rel).parents) if path != Path(".")
-} | {f"{folder}/{name}" for folder in cli.MARKDOWN_FOLDERS.values() for name in ("x.md", "mine.md")} | {
-    ".codex/agents/x.toml", ".codex/agents/mine.toml", "asink.cmd", ".asink/asink.cmd", ".agents/asink.exe", ".claude/agents/one/two", ".claude/agents/one/x.md",
-})
+# Every place asink opens in a project: its own files, each tool's and the folders on the way to them, a copy and a file of
+# yours in each tool's folder, a program named like asink, and a link below a folder of agents, where _check_reach looks.
+# Written out, not built from PROJECT_PATHS, so a path missing there fails a test.
+LINKED_PLACES = [
+    ".agents", ".agents/agents", ".agents/agents/mine.md", ".agents/agents/x.md", ".agents/asink.exe", ".agents/hooks.json",
+    ".asink", ".asink/agents.local.toml", ".asink/agents.toml", ".asink/asink.cmd", ".asink/config.toml",
+    ".claude", ".claude/agents", ".claude/agents/mine.md", ".claude/agents/one/two", ".claude/agents/one/x.md", ".claude/agents/x.md", ".claude/settings.json",
+    ".codex", ".codex/agents", ".codex/agents/mine.toml", ".codex/agents/x.toml", ".codex/hooks.json",
+    ".cursor", ".cursor/agents", ".cursor/agents/mine.md", ".cursor/agents/x.md", ".cursor/hooks.json",
+    ".gemini", ".gemini/agents", ".gemini/agents/mine.md", ".gemini/agents/x.md", ".gemini/settings.json",
+    ".gitignore", ".grok", ".grok/agents", ".grok/agents/mine.md", ".grok/agents/x.md", ".grok/hooks", ".grok/hooks/asink.json", "asink.cmd",
+]
 
 
 def limited_project(tmp_path):
@@ -3106,6 +3111,8 @@ def link_away(root, place, shape, away):
         text = f"{up}one"
     elif shape == "through a name with a dot":  # which Windows may leave out
         text = f"{up}one."
+    elif shape == "through a name with a colon":  # which Windows may read as one
+        text = f"{up}one:x"
     else:  # Windows works out .. in the text, so this is one, though d/.. is sub
         write(root / "sub/one", "")
         plain_link(root / "d", os.path.join("sub", "deep"), folder=True)
@@ -3141,7 +3148,7 @@ def commands_opening_nothing(root, away, monkeypatch, capsys):
     return said
 
 
-@pytest.mark.parametrize("shape", ["itself", "through a link", "through text", "through a name with a dot"])
+@pytest.mark.parametrize("shape", ["itself", "through a link", "through text", "through a name with a dot", "through a name with a colon"])
 @pytest.mark.parametrize("place", LINKED_PLACES)
 def test_links_are_checked_before_they_are_opened(tmp_path, monkeypatch, capsys, away, place, shape):
     root = limited_project(tmp_path)
@@ -3149,6 +3156,10 @@ def test_links_are_checked_before_they_are_opened(tmp_path, monkeypatch, capsys,
     for command, said in commands_opening_nothing(root, away, monkeypatch, capsys).items():
         found = re.search(LEADS_AWAY, said)
         assert found and found.group(1) == place, (command, said)
+
+
+def test_every_project_path_is_among_the_places_tried():
+    assert {str(path.as_posix()) for rel in cli.PROJECT_PATHS for path in (Path(rel), *Path(rel).parents[:-1])} <= {*LINKED_PLACES}
 
 
 @pytest.mark.parametrize("place", [".git", ".asink"])
@@ -3249,6 +3260,7 @@ def test_links_by_full_path_and_junctions_in_a_project_still_work(tmp_path, kind
     *((target, True) for target in (
         r"\\host\share", "//host/share", r"\\?\UNC\h\s", r"\??\UNC\h\s", r"\\.\pipe\x", r"\\.\UNC\h\s", r"\\?\GLOBALROOT\Device\Mup\h\s",
         r"\\?\pipe\x", r"\Device\Mup\h", r"\a", "/a", "C:a", "//?/C:/a", r"\\?\C:a", r"\\?\Volume{x}\a",
+        "one:x", "one::$DATA", r"C:\one:x", r"\\?\C:\a\one:x", r"\\?\Volume{12ab-3}\one:x", r"..\one:x\b",
     )),
     *((target, False) for target in (r"\\?\C:\a", r"\\?\C:", r"\\?\Volume{12ab-3}\a", r"C:\a", "C:/a", r"..\a", "a/b", ".")),
 ])
@@ -3269,6 +3281,8 @@ def test_which_link_targets_are_a_network_or_device_path(target, off):
     ({r"C:\p\.asink": r"d\..\one", r"C:\p\d": r"sub\deep", r"C:\p\one": r"\\host\share"}, ".asink", ".asink"),
     ({r"C:\p\.asink": r"\\?\C:\other\x", r"C:\other": r"C:name"}, ".asink", ".asink"),  # a link on the way from the drive
     ({r"C:\p\.asink": "one. ", r"C:\p\one": r"\\host\share"}, ".asink", ".asink"),
+    ({r"C:\p\.asink": "one:x", r"C:\p\one": r"\\host\share"}, ".asink", ".asink"),
+    ({r"C:\p\.asink": "one::$DATA", r"C:\p\one": r"\\host\share"}, ".asink/agents.toml", ".asink"),
     ({r"C:\p\.asink": r"j\link", r"C:\p\j": (r"\\?\C:\p\sub\deep",), r"C:\p\sub\deep\link": r"..\one", r"C:\p\one": r"\\host\share"}, ".asink", ".asink"),  # from the junction
     ({r"C:\p\.asink": r"j\link", r"C:\p\j": (r"\\?\C:\p\sub\deep",), r"C:\p\sub\deep\link": r"..\one", r"C:\p\sub\one": r"\\host\share"}, ".asink", ".asink"),  # from the folder
     ({r"C:\p\.asink": r"\\?\C:\p\one", r"C:\p\one": None}, ".asink", ".asink"),  # a link that can't be read
