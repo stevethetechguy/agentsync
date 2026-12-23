@@ -332,6 +332,8 @@ A hook is a script of yours that runs before the AI's shell commands, and can bl
 
 A hook catches mistakes, such as an AI running `git push --force`. It isn't a security boundary. A project's own settings can switch your hooks off in Claude Code, Codex and Antigravity, and the tool may not tell you. The AI can also get around a hook. In a project you don't trust, use the tool's own permissions and sandbox.
 
+If a project switches hooks off, run `asink sync --global` yourself after a change.
+
 Define it in `~/.asink/agents.toml`:
 
 ```toml
