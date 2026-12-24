@@ -1,0 +1,43 @@
+@startuml
+title asink import, proposed, not accepted, with its error branches
+
+actor "You" as you
+participant "main()" as main
+participant "Importer" as importer
+participant "plan()" as plan
+participant "Writer\n_apply()" as writer
+collections "Tools' folders" as folders
+collections ".asink/" as asink
+
+you -> main : asink import
+main -> asink : config.toml, agents.toml
+main -> importer : root, tools
+importer -> folders : each agent file, through the path guard,\nup to 1 MiB, never a link
+importer --> main : what each becomes, what it would get or lose,\nand those left out, with why
+alt no terminal, or an AI tool's variable is set
+  main --> you : the list. Nothing changes. Exit 1.
+else in your terminal
+  main -> you : checkboxes. Checked already: those that keep every limit.
+  you --> main : your choice (Ctrl+C: nothing changes)
+  main -> main : the new agents.toml must read back as\nyour old agents plus exactly these
+  main -> plan : the new agents, and the originals that may be replaced
+  alt any problem, such as a copy edited by hand or a link out of the project
+    plan --> main : ValueError
+    main --> you : the error. Nothing changed. Exit 1.
+  else all is well
+    plan --> main : changes
+    main -> writer : 1. save the originals
+    writer -> asink : imported/<the same path>
+    main -> writer : 2. add the agents
+    writer -> asink : agents.toml
+    main -> folders : 3. are the originals still as they were read?
+    alt one changed, or asink is stopped here
+      main --> you : the error. The originals are still in place.\nRunning asink import again finishes.
+    else unchanged
+      main -> writer : 4. replace the originals with copies
+      writer -> folders : asink's copies
+      main --> you : what changed, and where the originals are
+    end
+  end
+end
+@enduml
