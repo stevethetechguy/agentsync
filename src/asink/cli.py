@@ -109,6 +109,9 @@ STAND_INS = {
     f"asink{extension}"
     for extension in (".com", ".exe", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msc", ".cpl", ".py", ".pyw", ".ps1")
 }
+# The exit code for a bug in asink, where 1 is for a problem in your files, 2 for a command it doesn't know, and 130 for Ctrl+C. It's
+# EX_SOFTWARE in sysexits.h. No tool gets it: asink sync --hook always exits with 0, and asink hook with 0 or 2, which blocks.
+BUG = 70
 # Every file and folder asink may open in a project, but for the files in the copies' folders. _check_ways looks where each leads first.
 PROJECT_PATHS = (SOURCE, LOCAL_SOURCE, CONFIG, ".gitignore", ".agents", *MARKDOWN_FOLDERS.values(), CODEX_FOLDER, SKILLS, SKILL_COPIES, *HOOK_FILES)
 
@@ -621,6 +624,7 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
 
 # Upgrading asink itself, with the tool that installed it, as uv self update does.
 PYPI = "https://pypi.org/pypi/asink-cli/json"
+ISSUES = "https://github.com/stevethetechguy/asink-cli/issues"
 
 
 def upgrade(version: str | None = None) -> None:
@@ -664,6 +668,15 @@ def _release(version: str) -> tuple[tuple[int, ...], int]:
 
 
 # Command line.
+
+
+def bug() -> int:
+    """Say that asink itself failed, with the traceback, for the exception being handled."""
+    import traceback  # only here, since asink rarely needs it
+
+    lines = [*traceback.format_exc().splitlines(), f"asink: this is a bug in asink, not a problem in your files. Please report it: {ISSUES}"]
+    print("\n".join(map(escaped, lines)), file=sys.stderr)
+    return BUG
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -732,8 +745,9 @@ def main(argv: list[str] | None = None) -> int:
             failed(ValueError(problem))
         return 1 if problems or wrong or refused else 0
 
-    root = Path.home() if getattr(args, "home", False) else find_root(Path.cwd())
+    root = None
     try:
+        root = Path.home() if getattr(args, "home", False) else find_root(Path.cwd())
         if args.command == "check":
             lines, ok = report(root)
             print("\n".join([*lines, *(f"note   {note}" for note in switched_off())]))  # which leaves ok as it is
@@ -785,7 +799,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as error:
         if not isinstance(error, (OSError, ValueError)):
             if not getattr(args, "hook", None):
-                raise  # a bug in asink, with its traceback
+                return bug()
             error = ValueError(f"{type(error).__name__}: {error}")  # which a hook still replies with, so it never fails
-        return failed(ValueError(shown(_message(error), root)))
+        return failed(ValueError(shown(_message(error), root) if root else escaped(_message(error))))  # no root: the folder you're in is gone
     return 0

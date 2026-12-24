@@ -609,7 +609,7 @@ error  no .asink/config.toml in /path/to/project. Run asink init to choose your 
        The copies are checked once the errors above are fixed.
 ```
 
-It exits with 1 when anything is wrong, so it can fail a CI job.
+It exits with 1 when anything is wrong, so it can fail a CI job. Any command run by hand exits with 70 if asink itself fails, which is a bug to [report](https://github.com/stevethetechguy/asink-cli/issues), not a problem in your files.
 
 With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`:
 

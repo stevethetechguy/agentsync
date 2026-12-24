@@ -119,7 +119,7 @@ In `02-components.puml`, the 0.15.1 parts are green, the 0.16.0 parts grey, and 
 
 | Component | Responsibility (one sentence) | Interface | Depends on | Data it owns | Failure mode |
 |---|---|---|---|---|---|
-| Command line | Runs one command and turns any error into a message, or into JSON in hook mode. | `main(argv) -> exit code` | every component below | none | `asink: <message>` on stderr and exit 1. In hook mode, JSON on stdout and exit 0. **Hooks:** `asink hook` turns any error, `KeyboardInterrupt` and the Python version check included (it catches `BaseException`), and its own deadline, into the event's failure answer (see [Hooks](#hooks)). An argument it doesn't know gives exit 2 with the reason on stderr. |
+| Command line | Runs one command and turns any error into a message, or into JSON in hook mode. | `main(argv) -> exit code` | every component below | none | `asink: <message>` on stderr and exit 1. For a bug in asink, its traceback and exit 70. In hook mode, JSON on stdout and exit 0, whatever went wrong. **Hooks:** `asink hook` turns any error, `KeyboardInterrupt` and the Python version check included (it catches `BaseException`), and its own deadline, into the event's failure answer (see [Hooks](#hooks)). An argument it doesn't know gives exit 2 with the reason on stderr. |
 | Root finder | Decides which folder is the project, and where each tool reads there. | `find_root`, `is_home`, `_at`, `HOME_PATHS` | none | The tables of tools, their folders and their hook files: `TOOLS`, `HOOK_FILES` | None. With no `.git` or `.asink/` above it, below your home folder, the folder you're in is taken as the project. |
 | Source reader | Reads asink's TOML files from inside the project, and rejects anything outside the schema. It refuses a file over 1 MiB, and a key or `[header]` of more than 50 parts, before `tomllib` reads it. `load_toml` does that for all of asink's TOML, so nothing else calls `tomllib`. | `read_agents`, `load_agents`, `load_config`, `parse_agents`, `check_tools`, `_read_source`, `load_toml` | Path guard, `tomllib` | `FIELDS`, `NAME`. **Hooks:** `HOOK_FIELDS`, the event and action words. | A `ValueError` naming the file and section. Nothing is written. **Hooks:** a hook run reads only the `[hooks]` sections, so a mistake in an agent never blocks a tool call. |
 | Renderers | Turn an agent into one format's copy text. | `render_markdown(fmt, agent)`, `render_codex(agent)`, `_string`, `_header`, `_fingerprinted` | 0.16.0: the grant table. | none | None at run time. Values are validated first, then written as JSON strings, which YAML and TOML both read back exactly. |
@@ -218,6 +218,8 @@ See `03-data-model.puml`.
 | `asink watch [--global]` | Syncs on every change to the agents files | timestamped lines | runs until Ctrl+C (130) |
 | `asink upgrade [VERSION]` | Reinstalls through uv or pipx | the command it runs | 0, or 1 |
 | `asink`, `asink help`, `-h`, `-V` | Help, or the version | | `asink` alone: 2. Otherwise 0. |
+
+**Exit 70 is a bug in asink:** an exception it didn't expect, shown with its traceback. Exit 1 is for what you can fix. 70 is `EX_SOFTWARE` in `sysexits.h`, and no coding tool gives it a meaning. None sees it anyway: `sync --hook` always exits 0, and `asink hook` only 0 or 2. An error from the system, such as a full disk, is exit 1. If asink's own code can't load, Python exits 1.
 
 Every command finds the project with `find_root`: the nearest folder above with `.git` or `.asink/`. That's never your home folder, unless you're in it.
 
@@ -1632,7 +1634,7 @@ So global hooks guard your own sessions against mistakes, not against the projec
 
 asink is a command-line program. It has no logs, metrics, traces or telemetry, by design. What you can see:
 - **stdout:** one line per change (`wrote`, `updated`, `removed`). Nothing when all is in sync.
-- **stderr:** `asink: <message>` and exit 1, outside hook mode.
+- **stderr:** `asink: <message>` and exit 1, outside hook mode, or a traceback and exit 70 for a bug in asink.
 - **Hook mode:** JSON for the AI and you. Who sees it depends on each tool; the README lists it per tool. **0.15.1:** a global hook also says at session start, to you only, that the global entries are out of date. **Hooks:** the sync hook also says when a hook has no entry yet.
 - **`asink check`:** one line per file, and exit 1 on any problem. In CI, that's the alert. **Hooks:**
   - a line per hook, with what it runs as a JSON list;

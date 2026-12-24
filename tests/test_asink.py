@@ -3713,8 +3713,24 @@ def test_a_hook_replies_even_to_a_bug_in_asink(tmp_path, monkeypatch, capsys):
     assert reply["systemMessage"] == "asink: KeyError: 'a bug'"
     monkeypatch.setattr(sys, "stdin", None)  # as when the tool gives a hook no input at all
     assert "a bug" in json.loads(run_hook(root, monkeypatch, capsys, "antigravity").out)["injectSteps"][0]["systemMessage"]["systemMessage"]
-    with pytest.raises(KeyError):  # by hand, a bug shows its traceback
-        cli.main(["sync"])
+
+
+@pytest.mark.parametrize("command", ["init", "sync", "check", "watch"])
+def test_a_bug_in_asink_has_an_exit_code_of_its_own(tmp_path, monkeypatch, capsys, command):
+    monkeypatch.chdir(make_project(tmp_path, BUILDER))
+    monkeypatch.setattr(cli, "load_agents", lambda *given, **options: {}["a bug\n\x1b[2J"])
+    assert cli.main([command]) == cli.BUG == 70  # 1 is for a problem in your files
+    err = capsys.readouterr().err
+    assert err.startswith("Traceback ") and "KeyError" in err and err.endswith("Please report it: https://github.com/stevethetechguy/asink-cli/issues\n")
+    assert "\x1b" not in err
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows can't delete the folder you're in")
+def test_a_folder_that_is_gone_is_an_error_and_a_hook_still_replies(tmp_path):
+    gone = f"import os, sys; os.chdir({str(tmp_path)!r}); os.mkdir('x'); os.chdir('x'); os.rmdir('../x'); from asink.cli import main; sys.exit(main(sys.argv[1:]))"
+    hooked, synced = (subprocess.run([sys.executable, "-c", gone, "sync", *hook], cwd=tmp_path, capture_output=True, text=True) for hook in (["--hook", "SessionStart"], []))
+    assert hooked.returncode == 0 and json.loads(hooked.stdout)["systemMessage"].startswith("asink: [Errno 2] No such file or directory")
+    assert (synced.returncode, synced.stderr.count("\n")) == (1, 1) and synced.stderr.startswith("asink: [Errno 2] No such file or directory")
 
 
 def test_hook_tells_the_ai_and_you_about_a_broken_file(tmp_path, monkeypatch, capsys):
