@@ -111,7 +111,7 @@ def find_agents(root: Path, tools: list[str]) -> tuple[list[Found], list[str]]:
                     raise ValueError("is a link, and asink takes only a file. Put the file itself there.")
                 if len(data) > MOST_SOURCE:
                     raise ValueError("is over 1 MiB, more than asink reads.")
-                originals.append(Original(rel, tool, data, mode & 0o777, *_convert(tool, fmt, path.stem, _named(rel), data)))
+                originals.append(Original(rel, tool, data, mode & 0o777, *_convert(tool, fmt, path.stem, _named(rel), data, tools)))
             except (OSError, ValueError) as error:
                 if found := NAME_LINE.search(data):
                     claimed.add((tool, found[1].decode("utf-8", "replace")))
@@ -218,7 +218,7 @@ def _alike(one: Agent, other: Agent) -> bool:
 # Reading an agent's file. Whatever asink can't read for sure is an error that says why, and the file is left out.
 
 
-def _convert(tool: str, fmt: str, stem: str, where: str, data: bytes) -> tuple[Agent, list[str], list[str]]:
+def _convert(tool: str, fmt: str, stem: str, where: str, data: bytes, tools: list[str]) -> tuple[Agent, list[str], list[str]]:
     """The agent that a file makes, what it could do that it can't now or would lose, and what goes that it can do no more without."""
     try:
         text = data.decode("utf-8-sig").replace("\r\n", "\n")
@@ -255,7 +255,7 @@ def _convert(tool: str, fmt: str, stem: str, where: str, data: bytes) -> tuple[A
         if fields["tools"] in (None, "", [], "null", "~"):
             raise ValueError("tools is empty, which means no tools in one tool and every tool in another. List its tools, or take the field out.")
         if fmt in GRANTS:
-            can, mcp, changes, without = _limits(fmt, fields.pop("tools"))
+            can, mcp, changes, without = _limits(fmt, fields.pop("tools"), tools)
     lost = []
     for key in fields:
         shown = _safe(_short(key))
@@ -316,7 +316,7 @@ def _frontmatter(text: str) -> tuple[dict[str, str | list[str] | None], str]:
     return fields, "\n".join(lines[end + 1:])
 
 
-def _limits(fmt: str, value: str | list[str]) -> tuple[tuple[str, ...] | None, tuple[str, ...] | None, list[str], list[str]]:
+def _limits(fmt: str, value: str | list[str], tools: list[str]) -> tuple[tuple[str, ...] | None, tuple[str, ...] | None, list[str], list[str]]:
     """What a list of tools comes to: can, mcp, what the agent could do that it can't now, and the tools that go. No limits, for every tool."""
     parts = value if isinstance(value, list) else [value]
     if parts == ["*"]:
@@ -330,7 +330,9 @@ def _limits(fmt: str, value: str | list[str]) -> tuple[tuple[str, ...] | None, t
         for name in listed:
             rest.pop(name)
             if "(" in base[name]:
-                changes.append(f"{_safe(_short(base[name]), chr(34))} already allows every {EVERY[word]}, and so would this")
+                changes.append(f"{_safe(_short(base[name]), chr(34))} already allows every {EVERY[word]} in Claude Code, and so would this")
+                if word == "shell" and "grok-build" in tools:  # which reads Claude Code's folder, and knows only the plain name
+                    changes.append("in Grok Build it gives no shell today, and would")
         can += [word] if listed and word != "read" else []
         if (listed or word == "read") and not any(way <= base.keys() for way in ENOUGH[fmt][word]):
             more += [name for name in grants[word] if name not in base]

@@ -273,6 +273,34 @@ def test_a_second_run_still_checks_an_agent_whose_claude_code_original_is_replac
     assert asked["checked"] == ["reviewer"] and check(root) == []
 
 
+def test_grok_build_is_named_only_where_its_shell_is_new(tmp_path):
+    says = '"Bash(git *)" already allows every command in Claude Code, and so would this'
+    _, checked, line = one(tmp_path, CLAUDE, md(fields="tools: Read, Bash(git *)"), ("claude-code", "codex"))
+    assert not checked and says in line and "Grok Build" not in line
+    assert "gives no shell" not in one(tmp_path, CLAUDE, md(fields="tools: Read(./src/**)"))[2]
+
+
+@pytest.mark.parametrize("name", ["reviewer.md", "code_review.md"])  # replaced by its copy, or removed
+def test_a_stop_just_after_the_last_original_goes_names_the_command_that_finishes(tmp_path, monkeypatch, capsys, asked, name):
+    root = project(tmp_path, {f".claude/agents/{name}": md()})
+    monkeypatch.chdir(root)
+
+    def stops(change):
+        def changed(root, rel, *rest, **options):
+            change(root, rel, *rest, **options)
+            if rel == f".claude/agents/{name}":
+                raise KeyboardInterrupt
+        return changed
+
+    with monkeypatch.context() as patch:
+        patch.setattr(paths, "_write", stops(paths._write))
+        patch.setattr(paths, "_remove", stops(paths._remove))
+        assert cli.main(["import"]) == 130
+    assert "Run asink sync to finish." in capsys.readouterr().out
+    assert cli.main(["sync"]) == 0 and check(root) == []
+    assert all((root / rel).exists() for rel in (CLAUDE, ".codex/agents/reviewer.toml", GEMINI))
+
+
 def test_a_file_that_appears_at_the_question_can_be_moved_out(tmp_path, monkeypatch, capsys, asked):
     root = project(tmp_path, {CLAUDE: md()})
     asked["meanwhile"] = lambda: write(root / GEMINI, "mine\n")
@@ -345,7 +373,7 @@ def test_a_list_that_can_keeps_starts_checked(tmp_path, rel, fields, can, mcp):
     (CLAUDE, "tools: Read, WebFetch", ("web",), "would also get WebSearch"),
     (CLAUDE, "tools: Read, NotebookEdit", ("edit",), "would also get Edit, Write"),
     (CLAUDE, "tools: Read, PowerShell", ("shell",), "would also get Bash"),  # which gives nothing where there's none
-    (CLAUDE, "tools: Read, Bash(git *)", ("shell",), '"Bash(git *)" already allows every command, and so would this'),
+    (CLAUDE, "tools: Read, Bash(git *)", ("shell",), '"Bash(git *)" already allows every command in Claude Code, and so would this; in Grok Build it gives no shell today, and would'),
     (CLAUDE, "tools: Bash(git *, touch *), Read", ("shell",), '"Bash(git *, touch *)" already allows every command'),
     (CLAUDE, "tools: Read(./src/**)", (), '"Read(./src/**)" already allows every file'),
     (CLAUDE, "tools: Read, mcp__demo__alpha", (), "would also get every tool of the MCP server demo"),

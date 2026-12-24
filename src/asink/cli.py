@@ -19,16 +19,16 @@ from typing import Callable, Collection, Iterator
 from . import __version__
 from .entries import _check_hook_commands, _check_python, _hook_files, _hook_notice, _hook_problems, _sync_hooks, gate_notice, report_gates, review_codex, switched_off, sync_gates
 from .hooks import ai_mark, approve, by_hand, hook_reply, own_terminal, run_hooks
-from .importer import IMPORTED, Found, added_text, check_same, find_agents, save_place, saved
+from .importer import IMPORTED, Found, Original, added_text, check_same, find_agents, save_place, saved
 from .mcp import report_servers, server_notice, sync_servers
 from .paths import (
-    CODEX_FOLDER, HOOK_FILES, MARKDOWN_FOLDERS, SKILL_COPIES, TOOLS, _apply, _at, _check_way, _command, _copy_folders, _find_program,
+    CODEX_FOLDER, HOOK_FILES, MARKDOWN_FOLDERS, SKILL_COPIES, TOOLS, _apply, _at, _check_way, _command, _contents, _copy_folders, _find_program,
     _from_home, _inside, _message, _named, _read, _real, _windows_order, _write, check_version, escaped, find_root, is_home, shown,
 )
 from .permissions import permission_notice, report_permissions, sync_permissions
 from .skills import SKILLS, make_changes, plan_skills, report_skills, watched_skills
 from .source import (
-    ASKS, CONFIG, FINGERPRINT_SLOT, GRANTS, LOCAL, LOCAL_SOURCE, MARKER, MCP_ASKS, MOST_PROBLEMS, MOST_SAID, SOURCE, Agent, _block, _header_in, _string, _unmet, check_tools, generated, load_agents,
+    ASKS, CONFIG, FINGERPRINT_SLOT, GRANTS, LOCAL, LOCAL_SOURCE, MARKER, MCP_ASKS, MOST_PROBLEMS, MOST_SAID, MOST_SOURCE, SOURCE, Agent, _block, _header_in, _string, _unmet, check_tools, generated, load_agents,
     load_config, problems_in, read_agents, refuse,
 )
 
@@ -599,7 +599,6 @@ def import_agents(root: Path) -> None:
     changes = plan(root, tools, agents=[*load_agents(root), *new], originals={original.rel for original in originals})
     places = {original.rel: save_place(root, original.rel) for original in originals}
     check_same(root, originals)  # you may have taken a while to answer
-    finish = _command(root, "import")
     try:
         _write(root, save_place(root, ".gitignore"), "*\n")  # first, so git never sees what's saved
         for original in originals:
@@ -617,13 +616,24 @@ def import_agents(root: Path) -> None:
             check_same(root, [original])
             if original.rel in changes:
                 print(shown(*_apply(root, {original.rel: changes.pop(original.rel)}), root))
-        finish = _command(root, "sync")  # import would find none of them now
         for change in make_changes(root, changes):
             print(shown(change, root))
     except BaseException:
+        finish = _command(root, "import" if any(_unreplaced(root, original) for original in originals) else "sync")  # import would find none of them then
         print(shown(f"Stopped before the end. Each original is in its place, or in {IMPORTED}/. Run {finish} to finish.", root))
         raise
     print(shown(f"Your originals are in {IMPORTED}/. Delete it once the new copies work for you.", root))
+
+
+def _unreplaced(root: Path, original: Original) -> bool:
+    """Whether a file of yours is still where this original was, or may be."""
+    folder, _, name = original.rel.rpartition("/")
+    try:
+        return not generated(_contents(_inside(root, folder) / name, MOST_SOURCE)[0].decode("utf-8", "replace").replace("\r\n", "\n"))
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
 
 
 def _cut(line: str) -> str:

@@ -42,7 +42,8 @@ An agent is checked already if it would keep every limit it has. Read the line o
 |---|---|
 | `would also get WebFetch` | The agent could use a tool it can't use now. asink's `web` gives both searching and fetching, for example. |
 | `would lose maxTurns` | asink can't write that field, and it may be a limit. This includes any field asink doesn't know. |
-| `"Bash(git *)" already allows every command, and so would this` | You may have meant a limit, but Claude Code ignores what's in the brackets there. |
+| `"Bash(git *)" already allows every command in Claude Code, and so would this` | You may have meant a limit, but Claude Code ignores what's in the brackets there. |
+| `in Grok Build it gives no shell today, and would` | Grok Build reads `.claude/agents/` too, and there `Bash(git *)` gives no commands at all. asink writes `Bash`, which gives all of them. |
 | `sandbox_mode = "read-only" does nothing in Codex today, and would go` | The same, in Codex. The line says how to get that limit from asink. |
 | `Grok Build would also read Claude Code's copy, without all its limits` | Grok Build reads `.claude/agents/` too, and this agent wasn't there before. |
 
@@ -51,7 +52,7 @@ Other notes don't uncheck a box:
 | The line says | Meaning |
 |---|---|
 | `can read and run commands, so not in Codex` | What the agent may do, as [a limit](agents.md#limiting-an-agent), and which of your tools can't enforce it. The agent doesn't go to those. |
-| `Grok Build also reads Claude Code's copy, without all its limits` | It reads your original there today, so nothing changes. |
+| `Grok Build also reads Claude Code's copy, without all its limits` | It reads your original there today, so this alone is nothing new. |
 | `not in Codex, which keeps its own` | Codex has another agent with that name, or a file where the copy would go. asink leaves that file alone. |
 | `without color` | asink can't write that field, and the agent can do no more without it. In Codex, this includes a `sandbox_mode` of `workspace-write` or `danger-full-access`, which does nothing there. |
 | `already in .asink/agents.toml` | An earlier import stopped before its end. This one finishes it. |
