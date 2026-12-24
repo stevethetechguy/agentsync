@@ -1362,7 +1362,7 @@ copy = true
 - **Folders refused inside a skill:** `.claude-plugin`, which makes Claude Code load the skill as a plugin, with hooks and MCP servers (D), `.claude` and `.git`.
 - **No `tools` list.** The other tools read the source itself, so asink can't keep a skill from them.
 
-**Characters you can't see** are refused in `SKILL.md` and in a skill's other `.md` and `.txt` files, by the rule for an agent's text. A skill's scripts and other files may need one, so asink doesn't look there.
+**Characters you can't see** are refused in `SKILL.md` and in a skill's other `.md` and `.txt` files, by the rule for an agent's text. So is a carriage return on its own. An agent may have one, written as `\r`, since its copies don't. A skill's scripts and other files may need one, so asink doesn't look there.
 
 **What a `SKILL.md` may say.** Only `name`, `description`, `license`, `compatibility` and `metadata`, each on a plain line. Those come from the shared standard, and none gives a skill any power. Everything else is an error:
 - **`allowed-tools` and `hooks`.** In Claude Code, the first lets a skill use tools without asking, and the second runs commands. A project's file never gives power.

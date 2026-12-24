@@ -155,9 +155,20 @@ def _check_skill(name: str, where: str, files: Files) -> None:
     if fields["name"] != name:
         raise ValueError(f"{where}: name is {_named(fields['name'], chr(34))}, but its folder is {name}, and tools differ in which they use. Make them the same.")
     _check_loads(where, text, files)
-    for rel, (data, _) in files.items():  # not its other files, such as scripts, which may need such a character
-        if rel.casefold().endswith(READ) and (problem := next(hidden_characters(data.decode("utf-8", "replace").removeprefix("\ufeff"), ""), None)):
-            raise ValueError(f"{_named(f'{SKILLS}/{name}/{rel}')}: {problem}")
+    for rel in sorted(files):  # not its other files, such as scripts, which may need such a character
+        if rel.casefold().endswith(READ):
+            _check_text(_named(f"{SKILLS}/{name}/{rel}"), files[rel][0])
+
+
+def _check_text(where: str, data: bytes) -> None:
+    """An error if a text file has something in it that an AI reads but you can't see. One in an older encoding, such as Latin-1, is fine."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\0" in data[:2]:  # UTF-16, with a BOM or without
+        raise ValueError(f"{where} isn't UTF-8 text. Save it as UTF-8.")
+    text = data.decode("utf-8", "replace").removeprefix("\ufeff")
+    if alone := re.search(r"\r(?!\n)", text):
+        raise ValueError(f"{where}: line {text.count(chr(10), 0, alone.start()) + 1} has a carriage return on its own, which makes a terminal write over the text before it. Make it a line break, or take it out.")
+    if problem := next(hidden_characters(text, ""), None):
+        raise ValueError(f"{where}: {problem}")
 
 
 def _check_loads(where: str, text: str, files: Files) -> None:
