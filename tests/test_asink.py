@@ -222,7 +222,7 @@ def test_an_agent_without_the_new_fields_gets_the_copies_0_15_1_wrote(tmp_path, 
     set_tools(root, *tools)
     sync(root)
     written = {rel: (root / rel).read_text() for rel in copies("x") if (root / rel).exists()}
-    assert {rel: cli.HEADER.search(text).group(1) for rel, text in written.items()} == fingerprints
+    assert {rel: source.HEADER.search(text).group(1) for rel, text in written.items()} == fingerprints
     assert not any(map(cli.edited_by_hand, written.values()))
 
 
