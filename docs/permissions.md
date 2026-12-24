@@ -1,6 +1,6 @@
 # Permissions
 
-[README](../README.md) · [Install](install.md) · [Agents](agents.md) · [Every project](global.md) · [Skills](skills.md) · [MCP servers](mcp-servers.md) · [Hooks](hooks.md) · **Permissions** · [Files](files.md) · [Commands](commands.md)
+[README](../README.md) · [Install](install.md) · [Agents](agents.md) · [Import](import.md) · [Every project](global.md) · [Skills](skills.md) · [MCP servers](mcp-servers.md) · [Hooks](hooks.md) · **Permissions** · [Files](files.md) · [Commands](commands.md)
 
 Say once which commands your tools' main AI may run without asking, must ask about, or may never run, in `~/.asink/agents.toml`:
 

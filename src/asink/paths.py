@@ -379,10 +379,10 @@ def _inside(root: Path, rel: str) -> Path:
     return place
 
 
-def _write(root: Path, rel: str, text: str, mode: int | None = None) -> None:
+def _write(root: Path, rel: str, text: str, mode: int | None = None, lasting: bool = False) -> None:
     """Write a new file beside the old one, then move it into place, so asink running in another
     hook never reads half a file. A symlink is followed, and stays one, as dotfiles need.
-    The file gets the mode given, or else keeps its own."""
+    The file gets the mode given, or else keeps its own. With lasting, it's on the disk before it's in place, so a power cut can't leave it empty."""
     place = _inside(root, rel)
     place.parent.mkdir(parents=True, exist_ok=True)
     new = place.with_name(f".{place.name}.{os.urandom(4).hex()}.tmp")  # starts with a dot, so plan() skips it
@@ -392,6 +392,9 @@ def _write(root: Path, rel: str, text: str, mode: int | None = None) -> None:
         made = lambda path, flags: os.open(path, flags, mode)  # private from the start, before it holds any text
         with open(new, "x", encoding="utf-8", errors="surrogateescape", newline="\n", opener=made) as file:
             file.write(text)
+            if lasting:
+                file.flush()
+                os.fsync(file.fileno())
         if given is not None:
             os.chmod(new, given)
         elif place.exists():

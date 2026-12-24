@@ -1,6 +1,6 @@
 # Agents
 
-[README](../README.md) · [Install](install.md) · **Agents** · [Every project](global.md) · [Skills](skills.md) · [MCP servers](mcp-servers.md) · [Hooks](hooks.md) · [Permissions](permissions.md) · [Files](files.md) · [Commands](commands.md)
+[README](../README.md) · [Install](install.md) · **Agents** · [Import](import.md) · [Every project](global.md) · [Skills](skills.md) · [MCP servers](mcp-servers.md) · [Hooks](hooks.md) · [Permissions](permissions.md) · [Files](files.md) · [Commands](commands.md)
 
 Each coding tool reads its agents from its own folder, in its own format: Markdown with frontmatter, or TOML for Codex. asink keeps all your agents in one file, `.asink/agents.toml`, and writes the copy each tool expects.
 

@@ -222,7 +222,7 @@ def test_an_agent_without_the_new_fields_gets_the_copies_0_15_1_wrote(tmp_path, 
     set_tools(root, *tools)
     sync(root)
     written = {rel: (root / rel).read_text() for rel in copies("x") if (root / rel).exists()}
-    assert {rel: cli.HEADER.search(text).group(1) for rel, text in written.items()} == fingerprints
+    assert {rel: source.HEADER.search(text).group(1) for rel, text in written.items()} == fingerprints
     assert not any(map(cli.edited_by_hand, written.values()))
 
 
@@ -3432,7 +3432,7 @@ LEADS_AWAY = r"(\S+) is a link, or goes through one, to a network or device path
 # Written out, not built from PROJECT_PATHS, so a path missing there fails a test.
 LINKED_PLACES = [
     ".agents", ".agents/agents", ".agents/agents/mine.md", ".agents/agents/x.md", ".agents/asink.exe", ".agents/hooks.json",
-    ".asink", ".asink/agents.local.toml", ".asink/agents.toml", ".asink/asink.cmd", ".asink/config.toml",
+    ".asink", ".asink/agents.local.toml", ".asink/agents.toml", ".asink/asink.cmd", ".asink/config.toml", ".asink/imported",
     ".claude", ".claude/agents", ".claude/agents/mine.md", ".claude/agents/one/two", ".claude/agents/one/x.md", ".claude/agents/x.md", ".claude/settings.json",
     ".claude/skills", ".agents/skills",
     ".codex", ".codex/agents", ".codex/agents/mine.toml", ".codex/agents/x.toml", ".codex/hooks.json",
@@ -3446,6 +3446,7 @@ def limited_project(tmp_path):
     root = make_project(tmp_path / "project", agent_with("readonly = true"))
     set_tools(root, "claude-code", "gemini-cli", "grok-build")
     init(root)
+    write(root / ".claude/agents/own.md", "---\nname: own\ndescription: d\n---\nDo it.\n")  # for asink import
     (root / "src/deep").mkdir(parents=True)
     return root
 
@@ -3498,6 +3499,7 @@ def commands_opening_nothing(root, away, monkeypatch, capsys, watch=opens_of):
         "check": lambda: "\n".join(cli.report(root)[0]),
         "init": lambda: error_of(init),
         "init with tools": lambda: error_of(lambda root: init(root, ["claude-code"])),
+        "import": lambda: (cli.main(["import"]), capsys.readouterr()),
         "watch": lambda: run_watch(root, lambda: None) or capsys.readouterr().err,
         "a hook": lambda: json.loads((cli.main(["sync", "--hook", "SessionStart"]), capsys.readouterr().out)[1])["systemMessage"],
     }
@@ -3507,6 +3509,7 @@ def commands_opening_nothing(root, away, monkeypatch, capsys, watch=opens_of):
             said[name] = command()
         assert opened == [], name
     assert said.pop("find_root") == root.resolve()
+    said.pop("import")  # which, outside a terminal, may stop before it gets to the link
     assert said["watch"].count("asink: ") == 1  # once, not on every turn
     return said
 
@@ -3536,7 +3539,7 @@ def test_a_folders_link_isnt_opened_either(tmp_path, monkeypatch, capsys, place,
         assert found and found.group(1) == place, (command, said)
     monkeypatch.setattr(paths._check_way, "__defaults__", (False,))
     with calls_into(folder) as opened:
-        for run in (find_root, cli.report, init):
+        for run in (find_root, cli.report, init, cli.import_agents):
             with contextlib.suppress(OSError, ValueError):
                 run(root)
     assert opened

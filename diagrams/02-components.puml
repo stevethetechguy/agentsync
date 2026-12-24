@@ -10,6 +10,10 @@ package "paths.py" {
 }
 package "source.py" {
   [Source reader\nread_agents, load_agents,\nload_config, parse_agents] as reader
+  [Grant and limits tables\nGRANTS, LIMITS, ASKS (0.16.0)] as grants #EEEEEE
+}
+package "importer.py" {
+  [Importer\nfind_agents, added_text,\nsave_place] as importer
 }
 package "entries.py" {
   [Settings code\n_hook_files, _without_asink,\n_hook_rewrites, _sync_hooks] as settings
@@ -34,8 +38,7 @@ package "cli.py" {
   [Watcher\nwatch] as watch
   [Upgrader\nupgrade, _release] as upgrade
   [Stand-in check\n_no_stand_ins (0.15.1)] as standins #DDF3DD
-  [Grant table\nGRANTS (0.16.0)] as grants #EEEEEE
-  [Limits table and check\nLIMITS, ASKS, _check_limits\n(0.16.0)] as limits #EEEEEE
+  [Limits check\n_check_limits (0.16.0)] as limits #EEEEEE
   [Link check\n_check_links, _check_reach\n(0.16.0)] as links #EEEEEE
 }
 
@@ -73,6 +76,11 @@ plan --> links : before any write
 links --> guard
 main ..> entries : sync ~-~-global, by hand
 render --> grants
+limits --> grants
+main --> importer : import
+importer --> reader
+importer --> grants
+importer --> guard
 entries ..> table
 entries ..> command : global hook entries
 reader --> guard : never through a symlink\nout of the project

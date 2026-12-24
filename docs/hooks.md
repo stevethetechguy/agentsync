@@ -1,6 +1,6 @@
 # Hooks
 
-[README](../README.md) · [Install](install.md) · [Agents](agents.md) · [Every project](global.md) · [Skills](skills.md) · [MCP servers](mcp-servers.md) · **Hooks** · [Permissions](permissions.md) · [Files](files.md) · [Commands](commands.md)
+[README](../README.md) · [Install](install.md) · [Agents](agents.md) · [Import](import.md) · [Every project](global.md) · [Skills](skills.md) · [MCP servers](mcp-servers.md) · **Hooks** · [Permissions](permissions.md) · [Files](files.md) · [Commands](commands.md)
 
 A hook is a script of yours that runs before the AI's shell commands, and can block one. Write it once, and asink runs it in Claude Code, Codex, Grok Build and Antigravity, in every project. It needs macOS or Linux. On Windows, a `[hooks.<name>]` section is an error for now, and everything else asink does there still works.
 

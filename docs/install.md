@@ -1,6 +1,6 @@
 # Installation
 
-[README](../README.md) · **Install** · [Agents](agents.md) · [Every project](global.md) · [Skills](skills.md) · [MCP servers](mcp-servers.md) · [Hooks](hooks.md) · [Permissions](permissions.md) · [Files](files.md) · [Commands](commands.md)
+[README](../README.md) · **Install** · [Agents](agents.md) · [Import](import.md) · [Every project](global.md) · [Skills](skills.md) · [MCP servers](mcp-servers.md) · [Hooks](hooks.md) · [Permissions](permissions.md) · [Files](files.md) · [Commands](commands.md)
 
 With [uv](https://docs.astral.sh/uv/):
 
