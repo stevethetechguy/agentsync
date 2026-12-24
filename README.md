@@ -85,7 +85,7 @@ Each agent is an `[agents.<name>]` section. The name is lowercase letters, digit
 
 An unknown field or section is an error, so a typo such as `readOnly` doesn't go unnoticed. So is a file that isn't UTF-8, as TOML requires, rather than characters lost in the copies. A BOM at its start, as Notepad can add, is fine.
 
-A character an AI reads but you can't see is an error too, in a `description` or `instructions`, since it could hide words from you: Unicode tags, zero-width characters, those that change the text's direction, and control characters other than tabs and line breaks. asink names the line and the character's code, so you can take it out. The ones in emoji such as families, and in scripts such as Persian and Hindi, are fine, but not the tags in the flags of England, Scotland and Wales.
+A character an AI reads but you can't see is an error too, in a `description` or `instructions`, since it could hide words from you: Unicode tags, zero-width characters, those that change the text's direction, and control characters other than tabs, line breaks and form feeds. asink names the line and the character's code, so you can take it out. The ones in emoji such as families, and in scripts such as Persian and Hindi, are fine, and so is a single soft hyphen, left-to-right mark or right-to-left mark. The tags in the flags of England, Scotland and Wales aren't, nor are the characters from U+E0100 that pick a variant of a Japanese kanji.
 
 ### Limiting an agent
 

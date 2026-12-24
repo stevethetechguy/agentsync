@@ -448,10 +448,9 @@ def test_codex_instructions_round_trip_exactly():
     assert parsed["name"] == "tricky"
 
 
-@pytest.mark.parametrize("character", ["\ufffe", "\uffff", "\u2028"])
+@pytest.mark.parametrize("character", ["\ufffe", "\uffff"])
 def test_a_description_keeps_characters_yaml_cant_hold(tmp_path, character):
-    # YAML can't hold U+FFFE or U+FFFF, and reads U+2028 as a line break, so as they are they break the
-    # frontmatter or change the description.
+    # YAML can't hold U+FFFE or U+FFFF, so as they are they break the frontmatter.
     description = f"Reviews{character}code."
     root = make_project(tmp_path, f"[agents.x]\ndescription = {json.dumps(description)}\ninstructions = 'i'\n")
     sync(root)
@@ -670,17 +669,20 @@ def test_a_file_full_of_problems_is_reported_quickly_and_briefly(tmp_path, text)
 
 HIDDEN = [
     ("a\U000e0041b", "U+E0041 (TAG LATIN CAPITAL LETTER A)"), ("a\u202eb", "U+202E (RIGHT-TO-LEFT OVERRIDE)"), ("a\u2066b", "U+2066 (LEFT-TO-RIGHT ISOLATE)"),
-    ("a\u200fb", "U+200F (RIGHT-TO-LEFT MARK)"), ("a\u200bb", "U+200B (ZERO WIDTH SPACE)"), ("a\u200cb", "U+200C (ZERO WIDTH NON-JOINER)"),
+    ("a\u200f\u200fb", "U+200F (RIGHT-TO-LEFT MARK)"), ("a\u200e\xadb", "U+00AD (SOFT HYPHEN)"), ("a\u200bb", "U+200B (ZERO WIDTH SPACE)"), ("a\u200cb", "U+200C (ZERO WIDTH NON-JOINER)"),
     ("a\u200db", "U+200D (ZERO WIDTH JOINER)"), ("a\u2060b", "U+2060 (WORD JOINER)"), ("\ufeffab", "U+FEFF (ZERO WIDTH NO-BREAK SPACE)"),
-    ("a\xadb", "U+00AD (SOFT HYPHEN)"), ("a\u3164b", "U+3164 (HANGUL FILLER)"), ("a\x1b[2Jb", "U+001B"), ("a\0b", "U+0000"), ("a\x7fb", "U+007F"), ("a\x9bb", "U+009B"),
+    ("a\xad\xad\xadb", "U+00AD (SOFT HYPHEN), and 1 more like it"), ("a\u2028b", "U+2028 (LINE SEPARATOR)"), ("a\u2029b", "U+2029 (PARAGRAPH SEPARATOR)"), ("a\u3164b", "U+3164 (HANGUL FILLER)"), ("a\x1b[2Jb", "U+001B"), ("a\0b", "U+0000"), ("a\x7fb", "U+007F"), ("a\x9bb", "U+009B"),
     ("a\ufe0fb", "U+FE0F (VARIATION SELECTOR-16)"), ("\u2764\ufe00", "U+FE00 (VARIATION SELECTOR-1)"), ("\U0001f600\U000e0101", "U+E0101 (VARIATION SELECTOR-18)"),
     ("\u2764\ufe0f\ufe0f", "U+FE0F (VARIATION SELECTOR-16)"),  # what's fine once hides words when it's repeated
     ("\u0645\u200c\u200d\u06cc", "U+200D (ZERO WIDTH JOINER)"), ("\U0001f468\u200d\u200d\U0001f469", "U+200D (ZERO WIDTH JOINER), and 1 more like it"),
     ("\U0001f468\u200da", "U+200D (ZERO WIDTH JOINER)"), ("a\u200d\U0001f468", "U+200D (ZERO WIDTH JOINER)"),
+    ("a\u200c\u200c\u0647", "U+200C (ZERO WIDTH NON-JOINER), and 1 more like it"), ("a\U00040000b", "U+40000"), ("a\U000f0041b", "U+F0041"), ("a\U0010fffdb", "U+10FFFD"),
 ]
 ORDINARY = [
     "tab\tand\r\nline\nbreaks", "Caf\xe9 \u2014 \u201cquoted\u201d\xa0\u2026 \u2192 \u4f60\u597d \ud55c\uad6d\uc5b4 \u05e9\u05dc\u05d5\u05dd",
     "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",  # Persian: I want
+    "API\u200c\u0647\u0627 (\u0645\u062a\u0646)\u200c\u0647\u0627 `x`\u200c\u0647\u0627 \xab\u0645\xbb\u200c\u0647\u0627 2\u200c\u0647\u0627 HTML\u200b\u1781",  # after what isn't a letter of the script
+    "co\xadoperate\xad, \u05d0 (C++)\u200e \u05d1!\u200f", "\u200fa", "\xada", "One.\fTwo.", "\uf121 \U00020bb7",  # an icon font's, and a rare kanji
     "\u0915\u094d\u200d\u0937 \u0915\u094d\u200c\u0937",  # Hindi, joined and not
     "\u0dc1\u0dca\u200d\u0dbb\u0dd3",  # Sinhala: Sri
     "\u1797\u17b6\u179f\u17b6\u200b\u1781\u17d2\u1798\u17c2\u179a",  # Khmer, whose words a zero-width space splits
@@ -710,10 +712,15 @@ def test_ordinary_text_in_any_script_is_copied(tmp_path, text):
     assert text.replace("\r\n", "\n") in (root / ".claude/agents/x.md").read_text(encoding="utf-8")
 
 
-def test_every_control_and_format_character_but_the_visible_is_refused():
-    # Those that show, as signs around Arabic, Syriac and Kaithi numbers or that place hieroglyphs, are fine.
-    seen = {0x9, 0xA, 0xD, *range(0x600, 0x606), 0x6DD, 0x70F, 0x890, 0x891, 0x8E2, 0x110BD, 0x110CD, *range(0x13430, 0x13440)}
-    assert not [f"U+{code:04X}" for code in range(sys.maxunicode + 1) if unicodedata.category(chr(code)) in ("Cc", "Cf") and code not in seen and not source.HIDDEN.search(chr(code))]
+def test_every_character_that_cant_be_seen_is_refused():
+    # Those that show, as signs around Arabic, Syriac and Kaithi numbers or that place hieroglyphs, are fine. So are tabs, line breaks
+    # and form feeds, and one soft hyphen or mark of direction, but not two.
+    once = {0xAD, 0x200E, 0x200F}
+    seen = {0x9, 0xA, 0xC, 0xD, *once, *range(0x600, 0x606), 0x6DD, 0x70F, 0x890, 0x891, 0x8E2, 0x110BD, 0x110CD, *range(0x13430, 0x13440)}
+    refused = {code for code in range(sys.maxunicode + 1) if source.HIDDEN.search(chr(code))}
+    assert refused >= {code for code in range(sys.maxunicode + 1) if code >= 0x40000 or unicodedata.category(chr(code)) in ("Cc", "Cf", "Zl", "Zp")} - seen
+    assert not refused & {*seen, *range(0xE000, 0xF900)}  # what icon fonts use is fine too
+    assert all(source.HIDDEN.search(chr(one) + chr(other)) for one in once for other in once)
 
 
 def test_a_hidden_sentence_is_one_problem_for_each_line():
