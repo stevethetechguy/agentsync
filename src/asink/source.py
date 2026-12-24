@@ -49,17 +49,20 @@ CONFLICT_MARKER = re.compile(r"^(<{7}|>{7})( |$)", re.MULTILINE)
 # those that change the text's direction, Unicode's tags, and others with no width, or blank. Some are part of ordinary text, so each of
 # these is fine once: after a letter in a script from Arabic to Khmer and the like, or between ASCII and such a letter, one that shapes or
 # splits words; between two emoji, the one that joins them; after a symbol, one that picks how it's drawn; and anywhere, a soft hyphen or a
-# left-to-right or right-to-left mark. From U+40000 on, Unicode has only tags, variants of characters, and codes with no meaning.
+# left-to-right mark. hidden_characters allows a right-to-left mark too, where it belongs. From U+40000 on, Unicode has only tags, variants
+# of characters, and codes it gives no meaning.
 _LETTERS = r"\u0620-\u109f\u1780-\u17b3\u17b6-\u17ff\u1820-\u18aa\u1900-\u1cff\ua800-\uabff\U00011000-\U00011fff"
 _EMOJI = r"\u2190-\u21ff\u2300-\u23ff\u2460-\u27bf\u2900-\u2bff\U0001f000-\U0001faff"
 HIDDEN = re.compile(
     r"[\x00-\x08\x0b\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f"
     r"\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U00040000-\U0010ffff]"
-    r"(?<!(?<![\u00ad\u200e\u200f])[\u00ad\u200e\u200f])"
+    r"(?<!(?<![\u00ad\u200e\u200f])[\u00ad\u200e])"
     rf"(?<![{_LETTERS}][\u200b-\u200d\u180b-\u180f])(?<![!-~\u00bb][\u200b-\u200d](?=[{_LETTERS}]))"
     rf"(?<![{_EMOJI}\ufe0f]\u200d(?=[{_EMOJI}]))"
     rf"(?<![#*0-9\u00a9\u00ae\u203c\u2049\u2122\u2139\u3030\u303d\u3297\u3299{_EMOJI}][\ufe0e\ufe0f])"
 )
+
+RIGHT_TO_LEFT = re.compile(r"(?<![\u00ad\u200e\u200f])\u200f(?![\u00ad\u200e\u200f])")  # one mark, not beside another
 
 # How keys that services give out start. No list can be complete.
 KEY = re.compile(
@@ -104,8 +107,21 @@ def named_character(char: str) -> str:
     return f"the invisible character U+{ord(char):04X}{f' ({name})' if name else ''}"
 
 
+def _without_marks(found: re.Match[str]) -> str:
+    """A line with a space for each right-to-left mark, if it has a right-to-left letter. On any other line a mark is left in, since there it
+    only changes the order the words show in, so that "Do not run it" could be "run it Do not" to an AI."""
+    import unicodedata
+
+    line = found.group()
+    if "\u200f" in line and any(char.isalpha() and unicodedata.bidirectional(char) in ("R", "AL") for char in line):
+        return RIGHT_TO_LEFT.sub("\xa0", line)
+    return line
+
+
 def hidden_characters(text: str, where: str) -> Iterator[str]:
     """A problem for each line of text with HIDDEN characters in it. where is what the text is, for "line 2 of instructions"."""
+    if "\u200f" in text:
+        text = re.sub(r"[^\n\r\f]+", _without_marks, text)  # an agent's \r starts a line in its copies, and a terminal shows \f as one
     line, start, found = 1, 0, HIDDEN.search(text)
     while found:
         line += text.count("\n", start, found.start())
