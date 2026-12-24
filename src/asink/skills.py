@@ -8,11 +8,10 @@ import json
 import os
 import re
 import time
-import unicodedata
 from pathlib import Path
 
 from .paths import SKILL_COPIES, _apply, _command, _contents, _copy_folders, _from_home, _inside, _is_link, _message, _named, _real, _remove, _write
-from .source import CONFIG, CONFLICT_MARKER, NAME, SOURCE, WINDOWS_DEVICE, _read_source, parse_sections
+from .source import CONFIG, CONFLICT_MARKER, NAME, SOURCE, WINDOWS_DEVICE, _read_source, hidden_characters, named_character, parse_sections, problems_in, refuse
 
 SKILLS = ".agents/skills"
 SKILL_FILE = "SKILL.md"
@@ -36,6 +35,7 @@ RUNS = re.compile(
 )
 # @path, which makes Claude Code put a file into the skill's text.
 MENTION = re.compile(r"""(?<![A-Za-z0-9_@])@(?:"([^"\n]*)|((?:\\.|[^\s"'`()<>\[\]{},;@\\])+|\\\S*))""")
+READ = (".md", ".txt")  # the files of a skill that are text for the AI to read
 # What can't be anywhere in a skill, and why.
 REFUSED = {
     ".claude": "Claude Code can load skills from it that asink hasn't checked",
@@ -86,8 +86,7 @@ def read_skills(root: Path) -> dict[str, Files]:
             problems.append(str(error))
             if min(left) < 0:
                 break
-    if problems:
-        raise ValueError(" ".join(problems))
+    refuse(problems)
     return skills
 
 
@@ -155,6 +154,20 @@ def _check_skill(name: str, where: str, files: Files) -> None:
     if fields["name"] != name:
         raise ValueError(f"{where}: name is {_named(fields['name'], chr(34))}, but its folder is {name}, and tools differ in which they use. Make them the same.")
     _check_loads(where, text, files)
+    for rel in sorted(files):  # not its other files, such as scripts, which may need such a character
+        if rel.casefold().endswith(READ):
+            _check_text(_named(f"{SKILLS}/{name}/{rel}"), files[rel][0])
+
+
+def _check_text(where: str, data: bytes) -> None:
+    """An error if a text file has something in it that an AI reads but you can't see. One in an older encoding, such as Latin-1, is fine."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\0" in data[:2]:  # UTF-16, with a BOM or without
+        raise ValueError(f"{where} isn't UTF-8 text. Save it as UTF-8.")
+    text = data.decode("utf-8", "replace").removeprefix("\ufeff")
+    if alone := re.search(r"\r(?!\n)", text):
+        raise ValueError(f"{where}: line {text.count(chr(10), 0, alone.start()) + 1} has a carriage return on its own, which makes a terminal write over the text before it. Make it a line break, or take it out.")
+    if problem := next(hidden_characters(text, ""), None):
+        raise ValueError(f"{where}: {problem}")
 
 
 def _check_loads(where: str, text: str, files: Files) -> None:
@@ -230,7 +243,7 @@ def _fields(where: str, lines: list[str]) -> dict[str, str]:
         if not line.strip(" "):
             continue
         if odd := next((char for char in line if not char.isprintable()), None):  # such as a tab, or a line break only some readers see
-            what = {"\t": "a tab", "\r": "a carriage return"}.get(odd, f"the invisible character U+{ord(odd):04X}{f' ({unicodedata.name(odd)})' if unicodedata.name(odd, '') else ''}")
+            what = {"\t": "a tab", "\r": "a carriage return"}.get(odd, named_character(odd))
             joined = " Emoji such as families are joined by it." if odd == "\u200d" else ""
             raise ValueError(f"{where}: line {number} has {what}, which tools can read differently.{joined} Take it out, or use a plain space.")
         found = FIELD.fullmatch(line.rstrip(" "))
@@ -574,7 +587,7 @@ def report_skills(root: Path, tools: list[str]) -> list[str]:
     try:
         skills = read_skills(root)
     except (OSError, ValueError) as error:
-        return [f"error  {_message(error)}"]
+        return [f"error  {problem}" for problem in problems_in(error)]
     return [f"ok     {SKILLS}: {len(skills)} skill{'' if len(skills) == 1 else 's'}"] + [
         f"note   {SKILLS}/{name}/{SKILL_FILE}: has $ARGUMENTS, which Claude Code and Grok Build's Terminal UI fill in. The other tools' docs don't mention it."
         for name, files in skills.items() if b"$ARGUMENTS" in files[SKILL_FILE][0]
