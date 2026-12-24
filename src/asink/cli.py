@@ -9,24 +9,27 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import textwrap
 import time
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Callable, Collection, Iterator
 
 from . import __version__
 from .entries import _check_hook_commands, _check_python, _hook_files, _hook_notice, _hook_problems, _sync_hooks, gate_notice, report_gates, review_codex, switched_off, sync_gates
-from .hooks import approve, hook_reply, run_hooks
+from .hooks import ai_mark, approve, by_hand, hook_reply, own_terminal, run_hooks
+from .importer import IMPORTED, Found, added_text, check_same, find_agents, save_place, saved
 from .mcp import report_servers, server_notice, sync_servers
 from .paths import (
-    CODEX_FOLDER, HOOK_FILES, MARKDOWN_FOLDERS, SKILL_COPIES, TOOLS, _at, _check_way, _command, _copy_folders, _find_program,
-    _from_home, _inside, _message, _named, _read, _real, _windows_order, check_version, escaped, find_root, is_home, shown,
+    CODEX_FOLDER, HOOK_FILES, MARKDOWN_FOLDERS, SKILL_COPIES, TOOLS, _apply, _at, _check_way, _command, _copy_folders, _find_program,
+    _from_home, _inside, _message, _named, _read, _real, _windows_order, _write, check_version, escaped, find_root, is_home, shown,
 )
 from .permissions import permission_notice, report_permissions, sync_permissions
 from .skills import SKILLS, make_changes, plan_skills, report_skills, watched_skills
 from .source import (
-    ASKS, CONFIG, FINGERPRINT_SLOT, GRANTS, LOCAL, LOCAL_SOURCE, MARKER, MCP_ASKS, SOURCE, Agent, _block, _header_in, _string, _unmet, check_tools, generated, load_agents,
+    ASKS, CONFIG, FINGERPRINT_SLOT, GRANTS, LOCAL, LOCAL_SOURCE, MARKER, MCP_ASKS, MOST_PROBLEMS, MOST_SAID, SOURCE, Agent, _block, _header_in, _string, _unmet, check_tools, generated, load_agents,
     load_config, problems_in, read_agents, refuse,
 )
 
@@ -62,7 +65,7 @@ MOST_TOLD = 3  # problems that a sync hook tells the AI about
 # EX_SOFTWARE in sysexits.h. No tool gets it: asink sync --hook exits with 0 on any error, and asink hook with 0 or 2, which blocks.
 BUG = 70
 # Every file and folder asink may open in a project, but for the files in the copies' folders. _check_ways looks where each leads first.
-PROJECT_PATHS = (SOURCE, LOCAL_SOURCE, CONFIG, ".gitignore", ".agents", *MARKDOWN_FOLDERS.values(), CODEX_FOLDER, SKILLS, SKILL_COPIES, *HOOK_FILES)
+PROJECT_PATHS = (SOURCE, LOCAL_SOURCE, CONFIG, IMPORTED, ".gitignore", ".agents", *MARKDOWN_FOLDERS.values(), CODEX_FOLDER, SKILLS, SKILL_COPIES, *HOOK_FILES)
 
 
 # Writing each tool's format.
@@ -134,18 +137,21 @@ def _check_ways(root: Path) -> None:
         _check_way(root, rel)
 
 
-def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None] | None = None) -> dict[str, str | None]:
+def plan(
+    root: Path, tools: list[str] | None = None, files: dict[str, str | None] | None = None, agents: list[Agent] | None = None, originals: Collection[str] = (),
+) -> dict[str, str | None]:
     """Every change to make, as each file's new text, or None to remove it: the files given, by
     init, then the .gitignore lines that keep local agents out of git, then the copies, with the
     old ones removed, including those of tools no longer in config.toml, or in tools if given,
     or in an agent's tools. Only files asink generated are ever removed or overwritten, so agents
     you make in a tool's folder are left alone. A copy edited by hand is an error, never
     overwritten, and so is an agent's limit that a tool can't enforce, a symlink that gives two tools
-    one file for different copies, and a change one takes out of the project, all before any is made."""
+    one file for different copies, and a change one takes out of the project, all before any is made.
+    import gives the agents, before they're in agents.toml, and the originals, which are yours but can go, since it saves them first."""
     _check_ways(root)
     _no_stand_ins(root)
     # next, so a project without asink's files hears about agents.toml, unless init is starting it
-    agents = load_agents(root, missing_ok=SOURCE in (files or {}))
+    agents = load_agents(root, missing_ok=SOURCE in (files or {})) if agents is None else agents
     tools = load_config(root) if tools is None else tools
     refuse(_check_limits(agents, tools))
     wanted, limited = {}, {}  # the copies' text, and the tool and agent of each one with limits
@@ -173,7 +179,7 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
         copy = root / folded.get(rel.casefold(), "")
         return copy != root and os.path.lexists(copy) and os.path.samestat(copy.lstat(), (root / rel).lstat())
 
-    stale = [rel for rel, text in current.items() if rel not in wanted and generated(text) and can_go(rel)]
+    stale = [rel for rel, text in current.items() if rel not in wanted and (generated(text) or rel in originals) and can_go(rel)]
     changes = dict(files or {})
     # The .gitignore lines go before the copies, so git never sees a local agent's. init adds them before there is one.
     if not is_home(root) and (files is not None or (root / LOCAL_SOURCE).is_file()) and (ignored := ignore_local(root)):
@@ -185,7 +191,7 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
     # Names that differ only in case, such as Reviewer.md and reviewer.md, or Weiß.md and weiss.md, are one
     # file on macOS, which folds case as Unicode does, and the first two on Windows, so they count as one everywhere.
     # None: removed as it was read, as by a hook running at the same time, so not yours
-    theirs = [rel for rel, text in current.items() if rel.casefold() in folded and text is not None and not generated(text)]
+    theirs = [rel for rel, text in current.items() if rel.casefold() in folded and text is not None and not generated(text) and rel not in originals]
     if theirs:  # such as your own agent with the same name, or a copy whose header was lost
         one = len(theirs) == 1
         raise ValueError(
@@ -504,24 +510,28 @@ def ignore_local(root: Path) -> str | None:
 # Installing hooks.
 
 
-def ask_tools(current: list[str]) -> list[str]:
-    """Checkboxes for the tools, with the current ones checked."""
+def _checkboxes(question: str, choices: list[tuple[str, object, bool]], needs: str | None = None) -> list:
+    """The values you check, from the choices, each a line, its value and whether it starts checked. needs is what to say if you check none."""
     import questionary  # only here, so sync and the hooks don't spend time loading it
     from questionary.prompts import common
 
     # questionary has no option for its marks, so draw [x] and [ ] instead of ● and ○.
     common.INDICATOR_SELECTED, common.INDICATOR_UNSELECTED = "[x]", "[ ]"
-    choices = [questionary.Choice(name, value=tool, checked=tool in current) for tool, (name, _, _) in TOOLS.items()]
     chosen = questionary.checkbox(
-        "Which tools do you use?",
-        choices=choices,
+        question,
+        choices=[questionary.Choice(line, value=value, checked=checked) for line, value, checked in choices],
         instruction="(space to check, enter to confirm)",
-        validate=lambda chosen: bool(chosen) or "Choose at least one tool.",
+        validate=lambda chosen: bool(chosen) or needs or True,
         style=questionary.Style([("selected", "noreverse"), ("highlighted", "noreverse")]),  # only the mark changes
     ).ask()
     if chosen is None:  # Ctrl+C
         raise KeyboardInterrupt
     return chosen
+
+
+def ask_tools(current: list[str]) -> list[str]:
+    """Checkboxes for the tools, with the current ones checked."""
+    return _checkboxes("Which tools do you use?", [(name, tool, tool in current) for tool, (name, _, _) in TOOLS.items()], "Choose at least one tool.")
 
 
 def init(root: Path, tools: list[str] | None = None) -> list[str]:
@@ -542,6 +552,84 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
         files[SOURCE] = STARTER.format(sync=_command(root, "sync"))  # which has no agents
     # With the .gitignore lines and the copies, all checked, so a problem stops init before it changes any file.
     return make_changes(root, plan(root, tools, files))
+
+
+# Importing the agents you already have.
+
+
+def import_agents(root: Path) -> None:
+    """Show the agents in the tools' folders that aren't asink's, ask which to take, and put those in agents.toml, with asink's copies in place of
+    the originals. The order is what keeps your work: everything is checked, then each original is saved, then agents.toml has the agent, and only then is
+    the original replaced, if it's still as it was. Stopped anywhere, it finishes when it's run again."""
+    _check_ways(root)
+    tools, before = load_config(root), _source_bytes(root)
+    found, left = find_agents(root, tools)
+    more = [f"There are {len(left) - MOST_PROBLEMS} more that asink left out. Fix these to see the rest."] if len(left) > MOST_PROBLEMS else []
+    for line in [*(f"left out  {line}"[:MOST_SAID] for line in left[:MOST_PROBLEMS]), *more]:
+        print(shown(line, root))
+    if not found:
+        print("asink found no agents to import.")
+        return
+    width = min(max(len(one.agent.name) for one in found), 30)
+    choices = [(shown(f"{one.agent.name:<{width}}  {one.line}"[:MOST_SAID], root), one, one.checked) for one in found]
+    mark = ai_mark()
+    if mark or not by_hand():
+        for line, _, checked in choices:
+            print(f"[{'x' if checked else ' '}] {line}")
+        command = _command(root, "import")
+        raise ValueError(f"nothing changed, since asink import asks you first, in a terminal. {own_terminal(mark, command)}")
+    if not is_home(root):
+        print(f"These go in {SOURCE}, which you commit. Leave out any you want to keep private.")
+    # The checkboxes cut a line at the terminal's edge, which could hide what an agent would lose, so it's put on several.
+    fold = functools.partial(textwrap.fill, width=max(shutil.get_terminal_size().columns - 8, 40), subsequent_indent=" " * 9, break_on_hyphens=False)
+    chosen: list[Found] = _checkboxes("Which agents should asink take over?", [(fold(line), one, checked) for line, one, checked in choices])
+    if not chosen:
+        print("Nothing changed.")
+        return
+    originals = [original for one in chosen for original in one.files]
+    new = [one.agent for one in chosen if one.new]
+    text = added_text(root, before.decode("utf-8", "surrogateescape"), new)
+    changes = plan(root, tools, agents=[*load_agents(root), *new], originals={original.rel for original in originals})
+    places = {original.rel: save_place(root, original.rel) for original in originals}
+    check_same(root, originals)  # you may have taken a while to answer
+    try:
+        _write(root, save_place(root, ".gitignore"), "*\n")  # first, so git never sees what's saved
+        for original in originals:
+            if saved(root, original.rel) is None:
+                _write(root, places[original.rel], original.data.decode("utf-8", "surrogateescape"), original.mode)
+                print(shown(f"saved   {_named(places[original.rel])}", root))
+            if saved(root, original.rel) != original.data:
+                raise ValueError(f"{_named(places[original.rel])} isn't the same as the original, so asink left that as it is. Move it out, then run asink import again.")
+        if _source_bytes(root) != before:
+            raise ValueError(f"{SOURCE} changed while asink import ran, so asink left it as it is.")
+        if new:
+            _write(root, SOURCE, text)
+            print(shown(f"updated {SOURCE}", root))
+        for original in originals:
+            check_same(root, [original])
+            if original.rel in changes:
+                print(shown(*_apply(root, {original.rel: changes.pop(original.rel)}), root))
+        for change in make_changes(root, changes):
+            print(shown(change, root))
+    except BaseException:
+        print(shown(f"Stopped before the end. Each original is in its place, or in {IMPORTED}/. Run {_command(root, 'import')} again to finish.", root))
+        raise
+    print(shown(f"Your originals are in {IMPORTED}/. Delete it once the new copies work for you.", root))
+
+
+def _source_bytes(root: Path) -> bytes:
+    """agents.toml as it is, to add to and to tell whether it changed."""
+    path = _inside(root, SOURCE)
+    return path.read_bytes() if path.is_file() else b""
+
+
+def import_note(root: Path) -> str | None:
+    """What asink init says at its end if there are agents to import. What it can't read is for asink import to say."""
+    try:
+        found = len(find_agents(root, load_config(root))[0])
+    except (OSError, ValueError):
+        return None
+    return f"Found {found} agent{'' if found == 1 else 's'} that asink didn't make. To bring {'it' if found == 1 else 'them'} in, run {_command(root, 'import')}." if found else None
 
 
 # Upgrading asink itself, with the tool that installed it, as uv self update does.
@@ -620,6 +708,7 @@ def main(argv: list[str] | None = None) -> int:
     init_command.add_argument("--tools", metavar="NAMES", help=f"comma-separated, instead of checkboxes: {','.join(TOOLS)}")
     sync_command = commands.add_parser("sync", parents=[home], help="copy the agents in .asink/agents.toml into each tool's folder")
     sync_command.add_argument("--hook", metavar="EVENT", help="for the tools' hooks, with the tool's event or antigravity: print nothing, or a problem as JSON for the AI and you, and exit 0")
+    commands.add_parser("import", parents=[home], help="put the agents already in your tools' folders in .asink/agents.toml, after you choose")
     commands.add_parser("check", parents=[home], help="report on asink's files and the copies, and exit 1 if anything is wrong")
     commands.add_parser("watch", parents=[home], help="sync on every change to .asink/agents.toml, or to a skill it copies, until Ctrl+C")
     commands.add_parser("approve", parents=[home], help="approve the hooks in ~/.asink/agents.toml, after showing what changed")
@@ -697,7 +786,12 @@ def main(argv: list[str] | None = None) -> int:
             changes = init(root, tools)
             for change in changes:
                 print(shown(change, root))
-            return add_rest(changes)
+            code = add_rest(changes)
+            if note := import_note(root):
+                print(note)
+            return code
+        elif args.command == "import":
+            import_agents(root)
         else:
             changes = sync(root)
             if not args.hook:  # a hook prints only JSON, which some tools insist on
