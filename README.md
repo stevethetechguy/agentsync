@@ -85,6 +85,8 @@ Each agent is an `[agents.<name>]` section. The name is lowercase letters, digit
 
 An unknown field or section is an error, so a typo such as `readOnly` doesn't go unnoticed. So is a file that isn't UTF-8, as TOML requires, rather than characters lost in the copies. A BOM at its start, as Notepad can add, is fine.
 
+A character an AI reads but you can't see is an error too, in a `description` or `instructions`, since it could hide words from you: Unicode tags, zero-width characters, those that change the text's direction, and control characters other than tabs, line breaks and form feeds. asink names the line and the character's code, so you can take it out. The ones in emoji such as families, and in scripts such as Persian and Hindi, are fine, and so is a single soft hyphen or left-to-right mark. A single right-to-left mark is fine only on a line with Hebrew, Arabic or other right-to-left letters. The tags in the flags of England, Scotland and Wales aren't, nor are the characters from U+E0100 that pick a variant of a Japanese kanji, or an icon font's from U+F0001, such as Nerd Fonts' Material Design icons. Icons from U+E000 to U+F8FF are fine.
+
 ### Limiting an agent
 
 An agent with no `readonly` or `can` can use every tool the session has. To limit it, set one of them:
@@ -212,6 +214,7 @@ description: "Writes release notes. Use when: a version is ready."
 - **To use any of these,** keep the skill only in `.claude/skills/`, where asink leaves it alone.
 - **Your own skills stay yours.** asink changes and removes only the copies it made, which it knows by a line at the top of their `SKILL.md`. If a skill of yours in `.claude/skills/` has the same name, or someone edited a copy or added a file to it, asink stops with an error that names it. If you linked `.claude/skills/<name>` to the skill yourself, remove only the link. `.claude/skills` itself can be a link, but only to a folder that holds nothing but skills, and never to `.agents/skills`.
 - **A skill can't have links in it,** or be one, or have a file whose name some system can't hold, or that has more than plain letters, such as `café.md`. All of `.agents/skills/` can have up to 1,000 files and folders, and 16 MiB.
+- **A character an AI reads but you can't see is an error,** as [in an agent](#asinkagentstoml), in `SKILL.md` and in a skill's other `.md` and `.txt` files. So is a carriage return on its own there, since a terminal then shows only what comes after it. asink doesn't look in the rest, such as scripts, so read those yourself.
 - **Leave files that git ignores out of a skill.** They'd be in your copy but not in anyone else's, so `asink check` would fail for them. asink itself leaves out `__pycache__`, `.DS_Store`, `Thumbs.db`, and names that end in `.swp` or `~`.
 
 To stop, set `copy = false` or take the section out, and the next sync removes the copies.
@@ -599,7 +602,7 @@ Add `--global` to `init`, `sync`, `check` or `watch` for the agents in your home
 
 ## CI and pre-commit
 
-`asink check` changes nothing. It reports on each of asink's files, then on everything `asink sync` would change, such as the copies, and shows every broken file at once:
+`asink check` changes nothing. It reports on each of asink's files, then on everything `asink sync` would change, such as the copies. It shows every broken file at once, with up to 20 problems in each agents file, and the first problem in each of up to 20 skills:
 
 ```console
 $ asink check
@@ -609,7 +612,7 @@ error  no .asink/config.toml in /path/to/project. Run asink init to choose your 
        The copies are checked once the errors above are fixed.
 ```
 
-It exits with 1 when anything is wrong, so it can fail a CI job.
+It exits with 1 when anything is wrong, so it can fail a CI job. Any command run by hand exits with 70 if asink itself fails, which is a bug to [report](https://github.com/stevethetechguy/asink-cli/issues), not a problem in your files.
 
 With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`:
 
