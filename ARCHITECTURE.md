@@ -351,7 +351,7 @@ Approved by the owner on 2026-12-23, and built for step 1's four tools. It chang
 | Antigravity | `cwd`, from App 2.38 and CLI 1.5.22. If that's missing or empty, `workspacePaths` when it lists exactly one folder. |
 
 - In Grok Build's `.cursor` form, a shell call's `cwd` is the folder the call names, by its user guide, not always the session's.
-- If none of these is an absolute path, asink leaves `cwd` out. The script still runs, and [docs/hooks.md](docs/hooks.md) says `cwd` can be missing. It doesn't say yet that a guard that needs `cwd` must block without it.
+- If none of these is an absolute path, asink leaves `cwd` out. The script still runs, and [docs/hooks.md](docs/hooks.md) says a hook that needs `cwd` must block without it.
 - It's text from the tool. asink passes it on, and never reads files or picks hooks by it.
 - asink never finds a project's hooks by the input's `cwd` (F4), since the input could name another project. Where it starts from in each tool is under [What the tests changed](#what-the-tests-changed). Antigravity runs a **project's** entry in `.agents/` (T14, tested), so the search upwards still finds the project.
 - **Runner-up: keep asink's own folder, and leave `cwd` out for Antigravity.** It's less to maintain, but a guard would lose the folder in one tool that does give it.

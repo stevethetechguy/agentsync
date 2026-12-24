@@ -68,7 +68,7 @@ It gets one JSON object on stdin, the same in every tool:
 ```
 
 - **The AI chose `command`,** so treat it as text, and never hand it to a shell.
-- **`cwd` is the folder the tool names,** which isn't always where the command will run. It's left out if the tool names none.
+- **`cwd` is the folder the tool names,** which isn't always where the command will run. It's left out if the tool names none. If your hook needs `cwd`, block the command when it's missing.
 - **To say nothing,** print `{}`, as the script's last step, or nothing at all, and exit with 0. The tool's own rules and questions then decide. asink never approves a command.
 - **To block the command,** print `{"block": "why"}`, or exit with 2 and the reason on stderr. The AI gets the reason.
 - **Anything else blocks it too:** another exit code, any other output, or no answer in time.

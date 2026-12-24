@@ -57,7 +57,7 @@ It runs on macOS, Linux and Windows, with Python 3.12.11 or later, but not 3.13.
 
 4. Start a new session in one of your tools, and ask it to use the reviewer agent.
 
-From then on, the copies update when a session starts and after the AI edits a file. Codex waits until you trust the hooks in `/hooks`, and Grok Build until you trust the folder.
+From then on, the copies update when a session starts and after the AI edits a file. Codex waits until you trust the hooks in `/hooks`, and Gemini CLI and Grok Build until you trust the folder.
 
 Commit `.asink/`, the copies and the settings files `init` changed, so every tool has every agent on a fresh clone. Everyone who works in the project should install asink. Without it, the copies still work, but each tool reports a failed hook.
 
@@ -70,11 +70,11 @@ Commit `.asink/`, the copies and the settings files `init` changed, so every too
 | Agents | yes | yes | yes | yes | yes |
 | `readonly` agents | yes | no | yes | yes | no |
 | Skills | yes | yes | yes | yes | yes |
-| MCP servers | yes | yes | yes | yes | none with a token |
-| Hooks, on macOS and Linux | yes | yes | no | Terminal UI | yes |
+| MCP servers | yes | yes | yes | yes | no `bearer` or `headers` |
+| Your own hooks, on macOS and Linux | yes | yes | no | Terminal UI | yes |
 | Permissions | yes | no `allow` | yes | Terminal UI | CLI, no `allow` |
 
-Where `readonly` says no, asink stops with an error. An agent with no limits can use every tool its session has. [Limits, models and local agents](https://github.com/stevethetechguy/asink-cli/blob/main/docs/agents.md) has more. A limit holds only in the copies asink writes: Grok Build also reads Claude Code's, without all their limits.
+Where `readonly` says no, asink stops with an error. An agent with no limits can use every tool its session has. [More on limits, models and local agents](https://github.com/stevethetechguy/asink-cli/blob/main/docs/agents.md). Grok Build's limits have gaps: it also reads Claude Code's copies, without all their limits, and `readonly` has no effect when a whole session runs as that agent.
 
 ## More than agents
 

@@ -72,7 +72,7 @@ asink never writes a limit into a copy for a tool that won't enforce it. If an a
 
 - **Codex** can't keep an agent off your MCP servers, or from editing files or using the web.
 - **Antigravity** gives every agent every MCP server you've set up there, whatever the agent's copy says.
-- **Grok Build**'s `readonly` takes away edits, commands and MCP servers together, and leaves the web on in its Terminal UI. Its Agents Window gives none of these agents the web, so `can = ["web"]` is stricter there. Run from the `grok` command line, a read-only agent can't start another agent either, but it can still send a message to an agent in the session that has no limits, which may then act on it.
+- **Grok Build**'s `readonly` takes away edits, commands and MCP servers together, and leaves the web on in its Terminal UI. Its Agents Window gives none of these agents the web, so `can = ["web"]` is stricter there. Run from the `grok` command line, a read-only agent can't start another agent either, but it can still send a message to an agent in the session that has no limits, which may then act on it. When a whole Grok session runs as a read-only agent, with `GROK_AGENT=<name>`, its limit has no effect: it could still run commands when we tested it in Grok 2.0.25.
 - **Gemini CLI** reads `mcp_my_server_*` as a server named `my`, so it can't be given one with `_` in its name.
 
 The error names the tools and the fix:
