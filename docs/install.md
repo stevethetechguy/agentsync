@@ -18,7 +18,7 @@ The package is `asink-cli`, since PyPI doesn't allow the name `asink`. The comma
 
 asink runs on macOS, Linux and Windows, with Python 3.12.11 or later, but not 3.13.0 to 3.13.3, since 3.12.11 and 3.13.4 are the first releases that can follow symlinks as strictly as asink needs. uv downloads a Python for you if you have none. On an older one, such as Ubuntu 24.04's 3.12.3, uv and pipx install an older asink instead, so name a newer Python: `uv tool install --python 3.14 asink-cli`, or `pipx install --python 3.14 asink-cli` if you have it. On 3.13.0 to 3.13.3, as Ubuntu 25.04 has, uv installs this asink anyway, since it checks only the lowest version asink needs. Every command then stops with a message that names your Python and the fix, `uv tool install --python 3.14 --reinstall asink-cli`, which uv runs on a Python 3.14 it downloads if you don't have one.
 
-asink's one dependency, [questionary](https://github.com/tmbo/questionary), draws the checkboxes in `asink init`.
+asink's one dependency, [questionary](https://github.com/tmbo/questionary), draws the checkboxes in `asink init` and `asink import`.
 
 ## Upgrading and uninstalling
 
@@ -42,6 +42,8 @@ Everyone who works in a project needs 0.17.0 before its `agents.toml` has `[skil
 From 0.17.0, on Windows, a link in a project that leads to a network folder is an error, wherever asink reads: [What it writes](files.md) says which links those are. Remove the link, or use a relative one that stays in the project. Links in your home folder work as before.
 
 From 0.18.0, asink stops at a few things that could make it hang: a key or `[section]` name with more than 50 parts in one of its TOML files, and a skill with more than 20 of `$ARGUMENTS[` or `${CLAUDE_` left open on one line, or with names such as `$1` more than 4 deep inside one another.
+
+From 0.19.0, a character an AI reads but you can't see is an error in an agent's `description` or `instructions`, and in a skill's `.md` and `.txt` files. [Agents](agents.md#asinkagentstoml) says which ones, and [Skills](skills.md) what else is refused there. Take out the character the error names. Until then, no copy in that project is updated. A bug in asink also exits with 70 now, not 1, when you run a command by hand.
 
 If you ran `asink init --global` before 0.15.1, run `asink sync --global` or `asink init --global` in a terminal, outside any project, after upgrading, so your global hooks name asink's Python by its full path. Until they do, Claude Code, Codex, Gemini CLI and Grok Build's Terminal UI show you a line as a session starts, if they run your global hooks there. It says to update the hooks, or, if asink can't, how to see why. Antigravity and Grok Build's Agents Window show nothing, so if you use only those, run `asink check --global` to find out. [Agents for every project](global.md) has the details.
 
