@@ -861,9 +861,9 @@ def test_the_command_in_an_entry_runs(approved, capsys):
     assert ran.returncode == 2 and b"HOME isn't your account's home folder" in ran.stderr
 
 
-def test_the_readmes_table_of_entries_is_what_sync_writes():
-    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
-    rows = readme.split("### If asink itself can't run")[1].split("|---|---|---|\n")[1].split("\n\n")[0].splitlines()
+def test_the_docs_table_of_entries_is_what_sync_writes():
+    page = (Path(__file__).parent.parent / "docs/hooks.md").read_text(encoding="utf-8")
+    rows = page.split("## If asink itself can't run")[1].split("|---|---|---|\n")[1].split("\n\n")[0].splitlines()
     written = {}
     for setting, (tool, _, closed) in hooks.GATES.items():
         files, _ = written.get(cli.TOOLS[tool][0], ([], None))
@@ -878,7 +878,7 @@ def test_you_are_told_what_a_hook_cant_do(home, capsys, terminal):
     assert hooks.LIMITS in out and out.endswith(f"Approved. {hooks.APPROVED}\n")
     assert f"note   {hooks.LIMITS}" in run(capsys, "check")[1]
     root = Path(__file__).parent.parent
-    for name in ("README.md", "ARCHITECTURE.md"):
+    for name in ("docs/hooks.md", "ARCHITECTURE.md"):
         assert hooks.LIMITS in (root / name).read_text(encoding="utf-8").replace("`", "")
 
 
@@ -997,17 +997,17 @@ def test_only_one_answer_is_given_when_the_deadline_comes_during_it(approved):
     assert "ran out of time" not in blocked(approved, args=["x"], patch=slow)  # and what's on stderr is the reason in the JSON
 
 
-def _readmes_hook(home):
-    """The README's own example, in home, with this Python for python3."""
-    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8").split("\n## Hooks\n")[1]
-    write(home / ".asink/agents.toml", readme.split("```toml\n")[1].split("```")[0].replace('"python3"', json.dumps(sys.executable)))
+def _docs_hook(home):
+    """The example in docs/hooks.md, in home, with this Python for python3."""
+    page = (Path(__file__).parent.parent / "docs/hooks.md").read_text(encoding="utf-8")
+    write(home / ".asink/agents.toml", page.split("```toml\n")[1].split("```")[0].replace('"python3"', json.dumps(sys.executable)))
     write(home / ".asink/config.toml", f"tools = {json.dumps(list(FOUR))}\n")
-    write(home / ".asink/hooks/no_force_push.py", readme.split("```python\n")[1].split("```")[0])
+    write(home / ".asink/hooks/no_force_push.py", page.split("```python\n")[1].split("```")[0])
 
 
 @not_on_windows
-def test_the_readmes_hook_does_what_it_says(home, capsys, terminal, tmp_path):
-    _readmes_hook(home)
+def test_the_docs_hook_does_what_it_says(home, capsys, terminal, tmp_path):
+    _docs_hook(home)
     approve(capsys)
     for command in ("git push --force", "git push -f", "git push origin main -f", "git push -f origin main", "cd app && git push --force; ls", "git push \\\n  --force"):
         assert "Don't force-push" in blocked(home, INPUTS["claude-code"](command)), command
