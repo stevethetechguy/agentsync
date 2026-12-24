@@ -54,7 +54,7 @@ GROUPED_HOOK_FILE, HOOK_GROUP = ".agents/hooks.json", "asink"
 # The Agents Window's file has a version, and one command in each entry, with no "hooks" list around it.
 FLAT_HOOK_FILE = ".cursor/hooks.json"
 # How os.readlink on Windows starts a full path on this computer, or on a drive you mapped.
-LOCAL_TARGET = re.compile(r"\\\\\?\\([A-Za-z]:|Volume\{[0-9A-Fa-f-]+\})(\\|$)")
+LOCAL_TARGET = re.compile(r"\\\\\?\\([A-Za-z]:|Volume\{[0-9A-Fa-f-]+\})(\\|\Z)")
 
 
 def check_version() -> None:

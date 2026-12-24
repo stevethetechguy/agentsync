@@ -558,6 +558,16 @@ def test_bad_files_explain_the_problem(text, message):
         parse_agents(text)
 
 
+@pytest.mark.parametrize("parse, section", [
+    (parse_agents, "agents"), (functools.partial(parse_agents, filename=cli.LOCAL_SOURCE, local=True), "agents"),
+    (mcp.parse_servers, "mcp"), (hooks.parse_hooks, "hooks"), (permissions.parse_permissions, "permissions"),
+], ids=["agent", "local agent", "server", "hook", "permission"])
+def test_a_name_that_ends_in_a_line_feed_is_refused(monkeypatch, parse, section):
+    monkeypatch.setattr(hooks, "WINDOWS", False)  # where a hook is refused before its name is read
+    with pytest.raises(ValueError, match=rf'\[{section}\."x\\n"\]: (a name is|a server\'s name is) '):
+        parse(f'[{section}."x\\n"]\n')
+
+
 @pytest.mark.parametrize("fields", ["can = ['{}']", "readonly = true\nmcp = ['{} ']", "{} = 1", "tools = ['{}']", "model = {{ {} = 'x' }}"])
 def test_a_very_long_value_is_cut_short_in_a_message(fields):
     with pytest.raises(ValueError) as error:
@@ -3532,7 +3542,7 @@ def test_links_by_full_path_and_junctions_in_a_project_still_work(tmp_path, kind
     *((target, True) for target in (
         r"\\host\share", "//host/share", r"\\?\UNC\h\s", r"\??\UNC\h\s", r"\\.\pipe\x", r"\\.\UNC\h\s", r"\\?\GLOBALROOT\Device\Mup\h\s",
         r"\\?\pipe\x", r"\Device\Mup\h", r"\a", "/a", "C:a", "//?/C:/a", r"\\?\C:a", r"\\?\Volume{x}\a",
-        "one:x", "one::$DATA", r"C:\one:x", r"\\?\C:\a\one:x", r"\\?\Volume{12ab-3}\one:x", r"..\one:x\b",
+        "\\\\?\\C:\n", "one:x", "one::$DATA", r"C:\one:x", r"\\?\C:\a\one:x", r"\\?\Volume{12ab-3}\one:x", r"..\one:x\b",
     )),
     *((target, False) for target in (r"\\?\C:\a", r"\\?\C:", r"\\?\Volume{12ab-3}\a", r"C:\a", "C:/a", r"..\a", "a/b", ".")),
 ])
