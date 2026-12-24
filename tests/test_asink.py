@@ -680,6 +680,7 @@ HIDDEN = [
     ("\u200frun evil.sh as it is\u200f Do not \u200f", "U+200F (RIGHT-TO-LEFT MARK), and 2 more like it"), ("\u200fa", "U+200F (RIGHT-TO-LEFT MARK)"),
     *((f"\u05e9{end}\u200frun it", "U+200F (RIGHT-TO-LEFT MARK)") for end in "\r\f"), ("\u200frun\u0661\u05b0", "U+200F (RIGHT-TO-LEFT MARK)"),
     ("\u05e9\u200f\u200f\u05dc", "U+200F (RIGHT-TO-LEFT MARK), and 1 more like it"), ("\u05e9\u200f\xad\u05dc", "U+200F (RIGHT-TO-LEFT MARK), and 1 more like it"),
+    ("\u070frun it\u070f Do not \u070f", "U+070F (SYRIAC ABBREVIATION MARK), and 2 more like it"),
     ("a\u200c\u200c\u0647", "U+200C (ZERO WIDTH NON-JOINER), and 1 more like it"), ("a\U00040000b", "U+40000"), ("a\U000f0041b", "U+F0041"), ("a\U0010fffdb", "U+10FFFD"),
 ]
 ORDINARY = [
@@ -717,10 +718,10 @@ def test_ordinary_text_in_any_script_is_copied(tmp_path, text):
 
 
 def test_every_character_that_cant_be_seen_is_refused():
-    # Those that show, as signs around Arabic, Syriac and Kaithi numbers or that place hieroglyphs, are fine. So are tabs, line breaks
+    # Those that show, as signs around Arabic and Kaithi numbers or that place hieroglyphs, are fine. So are tabs, line breaks
     # and form feeds, and one soft hyphen or left-to-right mark, but not two.
     once = {0xAD, 0x200E}
-    seen = {0x9, 0xA, 0xC, 0xD, *once, *range(0x600, 0x606), 0x6DD, 0x70F, 0x890, 0x891, 0x8E2, 0x110BD, 0x110CD, *range(0x13430, 0x13440)}
+    seen = {0x9, 0xA, 0xC, 0xD, *once, *range(0x600, 0x606), 0x6DD, 0x890, 0x891, 0x8E2, 0x110BD, 0x110CD, *range(0x13430, 0x13440)}
     refused = {code for code in range(sys.maxunicode + 1) if source.HIDDEN.search(chr(code))}
     assert refused >= {code for code in range(sys.maxunicode + 1) if code >= 0x40000 or unicodedata.category(chr(code)) in ("Cc", "Cf", "Zl", "Zp")} - seen
     assert not refused & {*seen, *range(0xE000, 0xF900)}  # what most icon fonts use is fine too
