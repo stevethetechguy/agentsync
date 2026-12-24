@@ -56,7 +56,7 @@ asink is a command-line program that one person runs on their own computer, with
 
 ## Threats
 
-**Mitigated:** a control stops it. **Partly:** a control narrows it, and the rest is under [Accepted risks](#accepted-risks). **Open:** nothing in asink stops it.
+**Mitigated:** a control stops it. **Partly:** a control narrows it, and the rest is under [Accepted risks](#accepted-risks). **Open:** nothing in asink stops it. **Open, accepted:** the same, and it's under Accepted risks.
 
 ### Files (B1)
 
@@ -76,13 +76,14 @@ asink is a command-line program that one person runs on their own computer, with
 
 | Threat | Mitigation | Status |
 |---|---|---|
-| A copy is looser than the agent you wrote | A closed list of fields. A limit a tool can't enforce is an error, not a weaker copy. | Mitigated |
-| An imported agent can do more than before, or loses a limit, without you knowing | It then starts unchecked, and its line says what changes. A field asink doesn't know counts as a limit. A file asink can't read for sure is left out: it reads only the plainest YAML. What it knows of each tool's fields was tested in Claude Code, Codex and Grok Build, and is from the docs and source for Gemini CLI and Antigravity. A tool can change what a field means. | Partly |
+| A copy is looser than the agent you wrote | A closed list of fields. A limit a tool can't enforce is an error, not a weaker copy. Grok Build is an exception: see the next row. | Partly |
+| A whole Grok Build session run as a limited agent, with `GROK_AGENT=<name>`, ignores its limit | None. asink writes `readonly: true`, the only limit it can set there, and Grok 2.0.25 applies it only to a subagent. In our test, the session kept every tool and ran a command. This covers every agent asink limits in Grok Build, those with `can = ["web"]` too. The docs say so. | Open, accepted |
+| An imported agent can do more than before, or loses a limit, without you knowing | It then starts unchecked, and its line says what changes, before anything a file's name or fields could push it off with. An agent with no limits starts checked, since it has none to lose. A field asink doesn't know counts as a limit. A file asink can't read for sure is left out: it reads only the plainest YAML. What it knows of each tool's fields was tested in Claude Code, Codex and Grok Build, and is from the docs and source for Gemini CLI and Antigravity. A tool can change what a field means. | Partly |
 | Something in a session imports a project's agents | `asink import` asks you in a terminal, and refuses where an AI tool's variables are set. An AI can get past both, or edit `agents.toml` itself. `--global` reads only your home folder. | Partly |
 | Injected text in one tool's agent spreads to every tool through an import | None, as for any agent. You choose each one by its name and path, and the docs say to read it first. | Open |
 | A private agent is committed after an import | A line before the question says that `agents.toml` is committed. asink doesn't look at what git ignores. The saved originals have a `.gitignore` of their own. | Partly |
 | A value breaks out of its YAML or TOML field and adds a power | Values are checked, then written as escaped strings | Mitigated |
-| A tool reads another tool's copy and ignores its limits | asink follows links in the tools' folders and refuses what it finds. Grok Build still reads `.claude/agents/`, and other tools may. | Partly |
+| A tool reads another tool's copy and ignores its limits | asink follows links in the tools' folders and refuses what it finds. Grok Build still reads `.claude/agents/`, and other tools may. `asink import` says so for Grok Build, and an agent that would be new to it there starts unchecked. | Partly |
 | A skill gives itself power: tools without asking, hooks, a command that runs as it loads | Only shared fields are allowed. Commands Claude Code runs on loading, and `.claude` and `.claude-plugin` folders, are errors. | Mitigated |
 | A skill pulls a file from outside itself into the AI's context with `@path` | Refused where Claude Code is known or likely to read one. The rest is in [docs/skills.md](docs/skills.md). | Partly |
 | Text in an agent or skill steers the AI | None. It's instructions, and asink copies it as written. | Open |
@@ -169,7 +170,11 @@ Your own hooks are in your home folder only. They run before a shell command, an
 | After Grok Build's `/import-claude`, an `allow` you remove from asink lives on in Grok Build's own settings | asink doesn't edit that file. [docs/permissions.md](docs/permissions.md) says to remove it by hand. | Maintainer, 2026-12-23 | asink writes Grok Build's own rules |
 | In Gemini CLI, asink's `ask` can turn your own `deny` into a question | A lower number would let your own `allow` beat asink's `ask`. [docs/permissions.md](docs/permissions.md) says to give your `deny` 999. | Maintainer, 2026-12-23 | Gemini CLI lets the strictest rule win |
 | An `allow` can cover a program that runs anything, such as `python` or `make` | No list is complete, and you wrote the rule. [docs/permissions.md](docs/permissions.md) says so. | Maintainer, 2026-12-23 | Rules come from anywhere but your own file |
-| Someone checks an imported agent's box without reading what it would lose, or imports a private one | asink says both before you press enter, and changes nothing until then | Maintainer, 2026-12-23 | People report either |
+| You check an agent that asink left unchecked, and it then has more power, or fewer limits, in every tool it goes to | Its line says what changes, and nothing happens until you press enter. asink doesn't ask a second time. | Maintainer, 2026-12-24 | People report it |
+| You import a private agent, and its text is committed in `agents.toml` and the copies | One line before the question says so. asink doesn't check what git ignores, or mark which agents are private. | Maintainer, 2026-12-24 | People report it |
+| A tool changes what a field means, or Gemini CLI or Antigravity differs from its docs, so an agent that starts checked loses a limit | asink's lists are checked by hand on each release | Maintainer, 2026-12-24 | A tool changes its agent fields |
+| A change made to an original between asink's last check and its write is lost | It needs an editor or program to save at that moment. The version asink read is saved. | Maintainer, 2026-12-24 | asink can replace a file only if it's unchanged |
+| A whole Grok Build session run as a limited agent, with `GROK_AGENT=<name>`, ignores its limit | Someone has to choose to run a session that way. asink can't set any other limit there, and [docs/agents.md](docs/agents.md) says so. | Maintainer, 2026-12-24 | Grok Build applies `readonly` to a whole session |
 | A skill's `@path` after a quote or closing bracket can pass | Claude Code doesn't seem to read one there, though its docs don't say. A repository can commit `.claude/skills/` itself anyway. | Maintainer, 2026-12-23 | Claude Code documents where an `@path` counts |
 | A skill's folder, swapped for a link and back while asink reads it, can bring in outside text | It needs a program already running as you | Maintainer, 2026-12-23 | Skills are read from anywhere but your own files |
 | A link swapped in between asink's check and its read is followed | It needs a program already running as you, or another account that can write to the project, at that moment | Maintainer, 2026-12-23 | Python can open a path without following any link on Windows |
