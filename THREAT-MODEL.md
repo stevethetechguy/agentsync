@@ -2,7 +2,7 @@
 
 What can go wrong when something hostile touches asink, what stops it, and what doesn't. [ARCHITECTURE.md](ARCHITECTURE.md) says how each part works.
 
-It covers agents, MCP servers, skills, hooks and permissions, as they are on `main`. Update this file in the same pull request as any change to a boundary, a control or an accepted risk.
+It covers agents, importing them, MCP servers, skills, hooks and permissions, as they are on `main`. Update this file in the same pull request as any change to a boundary, a control or an accepted risk.
 
 ## Scope and assets
 
@@ -47,7 +47,7 @@ asink is a command-line program that one person runs on their own computer, with
 |---|---|---|
 | `.asink/agents.toml`, `agents.local.toml`, `config.toml` | The project | Copies in the project, and what asink prints |
 | `.agents/skills/` | The project | Copies in `.claude/skills/` |
-| The tools' folders and settings in a project | The project | What asink reads, updates or removes there |
+| The tools' folders and settings in a project | The project | What asink reads, updates or removes there. With `asink import`, also `agents.toml`. |
 | `~/.asink/` | You, and any program running as you | Everything in your home folder that asink writes |
 | `asink sync --hook`, run by a tool | The tool's session | A sync, at session start and after an edit |
 | `asink hook --global` | The tool's session | Your own hook scripts |
@@ -67,14 +67,20 @@ asink is a command-line program that one person runs on their own computer, with
 | asink deletes or overwrites your own file | It touches only files with its header and a matching fingerprint. A copy edited by hand is an error. A shared settings file keeps everything that isn't asink's. | Mitigated |
 | A forged "unfinished" mark in a skill's copy makes asink delete a file of yours | The mark lists sums of path and contents, so it can only name a file whose exact contents the attacker already knows | Partly |
 | A folder is swapped for a link while asink reads a skill | Each file is opened once, without following a link in its place. A folder swapped and put back in that moment isn't seen. | Partly |
+| `asink import` loses an agent you wrote | The one command that replaces your files, and only those you choose. Each original is saved in `.asink/imported/`, byte for byte, and read back. It's replaced only if it's still as asink first read it. A saved file is never written over. A stop at any point leaves the original in its place or saved. Something that changes a file in the moment between the last check and the write can still lose that change. | Partly |
+| A project's link makes the place where import saves an original the original itself, or another file of yours | `save_place` refuses any link below `.asink/`, and a saved file that is the original | Mitigated |
 | Another account leaves a `.git` or `.asink/` in a shared folder above you | On macOS and Linux, one that another account owns doesn't count | Mitigated |
-| A huge project makes every session slow | Skills are limited to 1,000 files and folders, and 16 MiB. The search for stray copies stops at 10,000. asink's own TOML files stop at 1 MiB, and a key or `[header]` in one at 50 parts, since Python's TOML reader takes far longer over a long one. The time asink takes grows about in step with a file's size: a few seconds for a full-size TOML file made to be slow, and up to about 15 to read 16 MiB of such skills, which `check` does twice. Your agents' old copies, `.gitignore` and the tools' settings have no size limit. | Partly |
+| A huge project makes every session slow | Skills are limited to 1,000 files and folders, and 16 MiB. The search for stray copies stops at 10,000. asink's own TOML files stop at 1 MiB, and a key or `[header]` in one at 50 parts, since Python's TOML reader takes far longer over a long one. The time asink takes grows about in step with a file's size: a few seconds for a full-size TOML file made to be slow, and up to about 15 to read 16 MiB of such skills, which `check` does twice. Your agents' old copies, `.gitignore` and the tools' settings have no size limit. `asink import` reads at most 1,000 files in each tool's folder, 1 MiB from each, and 16 MiB in all. | Partly |
 
 ### Limits and messages (B2, B3)
 
 | Threat | Mitigation | Status |
 |---|---|---|
 | A copy is looser than the agent you wrote | A closed list of fields. A limit a tool can't enforce is an error, not a weaker copy. | Mitigated |
+| An imported agent can do more than before, or loses a limit, without you knowing | It then starts unchecked, and its line says what changes. A field asink doesn't know counts as a limit. A file asink can't read for sure is left out: it reads only the plainest YAML. What it knows of each tool's fields was tested in Claude Code, Codex and Grok Build, and is from the docs and source for Gemini CLI and Antigravity. A tool can change what a field means. | Partly |
+| Something in a session imports a project's agents | `asink import` asks you in a terminal, and refuses where an AI tool's variables are set. An AI can get past both, or edit `agents.toml` itself. `--global` reads only your home folder. | Partly |
+| Injected text in one tool's agent spreads to every tool through an import | None, as for any agent. You choose each one by its name and path, and the docs say to read it first. | Open |
+| A private agent is committed after an import | A line before the question says that `agents.toml` is committed. asink doesn't look at what git ignores. The saved originals have a `.gitignore` of their own. | Partly |
 | A value breaks out of its YAML or TOML field and adds a power | Values are checked, then written as escaped strings | Mitigated |
 | A tool reads another tool's copy and ignores its limits | asink follows links in the tools' folders and refuses what it finds. Grok Build still reads `.claude/agents/`, and other tools may. | Partly |
 | A skill gives itself power: tools without asking, hooks, a command that runs as it loads | Only shared fields are allowed. Commands Claude Code runs on loading, and `.claude` and `.claude-plugin` folders, are errors. | Mitigated |
@@ -163,6 +169,7 @@ Your own hooks are in your home folder only. They run before a shell command, an
 | After Grok Build's `/import-claude`, an `allow` you remove from asink lives on in Grok Build's own settings | asink doesn't edit that file. The README says to remove it by hand. | Maintainer, 2026-12-23 | asink writes Grok Build's own rules |
 | In Gemini CLI, asink's `ask` can turn your own `deny` into a question | A lower number would let your own `allow` beat asink's `ask`. The README says to give your `deny` 999. | Maintainer, 2026-12-23 | Gemini CLI lets the strictest rule win |
 | An `allow` can cover a program that runs anything, such as `python` or `make` | No list is complete, and you wrote the rule. The README says so. | Maintainer, 2026-12-23 | Rules come from anywhere but your own file |
+| Someone checks an imported agent's box without reading what it would lose, or imports a private one | asink says both before you press enter, and changes nothing until then | Maintainer, 2026-12-23 | People report either |
 | A skill's `@path` after a quote or closing bracket can pass | Claude Code doesn't seem to read one there, though its docs don't say. A repository can commit `.claude/skills/` itself anyway. | Maintainer, 2026-12-23 | Claude Code documents where an `@path` counts |
 | A skill's folder, swapped for a link and back while asink reads it, can bring in outside text | It needs a program already running as you | Maintainer, 2026-12-23 | Skills are read from anywhere but your own files |
 | A link swapped in between asink's check and its read is followed | It needs a program already running as you, or another account that can write to the project, at that moment | Maintainer, 2026-12-23 | Python can open a path without following any link on Windows |
@@ -177,10 +184,11 @@ Your own hooks are in your home folder only. They run before a shell command, an
 | Writing outside the project | `_inside` in `paths.py` | Tests with planted links |
 | Opening a link that leads to another computer | `_check_way` in `paths.py`, called before a project's file is opened | Tests that plant a link in each place asink opens. On Windows, a named pipe would show a file's link being opened, and a record of Python's own calls a folder's. With the check switched off, both do. |
 | Running a project's program by name | `_find_program` in `paths.py` | Tests with a program of the same name in the current folder |
-| Losing your files | Headers, fingerprints, and the records of MCP servers and permissions | Tests that edit, add and interrupt |
+| Losing your files | Headers, fingerprints, the records of MCP servers and permissions, and the order in which `import_agents` in `cli.py` saves and replaces | Tests that edit, add and interrupt, and one that stops an import at each step |
 | Injected fields and text | A closed list of fields, one escaping function per format, `_named` and `escaped` | Tests with hostile values |
 | Hidden text | `HIDDEN` in `source.py` | Tests that each kind is refused, and that ordinary text in several scripts is copied |
-| Limits a tool can't enforce | The `LIMITS` table in `cli.py` | A test for each row. Checked in the real tools on each release. |
+| Limits an import would lose | The tables at the top of `importer.py`, of what each tool's fields do | A test for each field and name. Checked in the real tools on each release. |
+| Limits a tool can't enforce | The `LIMITS` table in `source.py` | A test for each row. Checked in the real tools on each release. |
 | Power from a project | MCP servers, hooks and permissions are refused outside your home folder | Tests |
 | Home settings changed behind your back | MCP servers, hook entries and permissions change only when you run asink, and permissions loosen only in a terminal of your own | Tests that a hook changes none of them, and of each way to loosen a rule |
 | Unapproved hooks | The approval record, checked before any hook runs | A test for each kind of edit and deletion |
@@ -202,7 +210,7 @@ Not automated: no linter runs in CI. On pull requests, `uv audit` checks the pac
 
 ## Supply chain
 
-- **One runtime dependency,** `questionary`, and what it needs. It loads only for the checkboxes in `init`, never in a hook. Users get the newest version that fits, not the one in `uv.lock`.
+- **One runtime dependency,** `questionary`, and what it needs. It loads only for the checkboxes in `init` and `import`, never in a hook. Users get the newest version that fits, not the one in `uv.lock`.
 - **Actions** are pinned to commits. Dependabot proposes updates weekly, a week after each comes out.
 - **CI permissions** start from none. Each job lists what it needs. Only the PyPI job can ask for a publishing identity, and only the GitHub Release job can write to the repository.
 - **Releases** run every test first, on macOS, Linux and Windows, then build without a cache, and wait for the maintainer's approval before publishing.

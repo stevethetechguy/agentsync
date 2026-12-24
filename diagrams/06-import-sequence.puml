@@ -1,5 +1,5 @@
 @startuml
-title asink import, approved, not built, with its error branches
+title asink import, with its error branches
 
 actor "You" as you
 participant "main()" as main
@@ -17,20 +17,21 @@ importer --> main : what each becomes, what it would get or lose,\nand those lef
 alt no terminal, or an AI tool's variable is set
   main --> you : the list. Nothing changes. Exit 1.
 else in your terminal
-  main -> you : checkboxes. Checked already: those that keep every limit\nand aren't private (IM8, open).
+  main -> you : in a project, that these go in a file you commit (IM8)
+  main -> you : checkboxes. Checked already: those that keep every limit.
   you --> main : your choice (Ctrl+C: nothing changes)
   main -> main : the new agents.toml must read back as\nyour old agents plus exactly these
   main -> plan : the new agents, and the originals that may be replaced
-  alt any problem, such as a copy edited by hand or a link out of the project
+  alt any problem, such as a copy edited by hand, a link out of the project,\nor an original or agents.toml changed since it was read
     plan --> main : ValueError
     main --> you : the error. Nothing changed. Exit 1.
   else all is well
     plan --> main : changes
     main -> writer : 1. save the originals, after a .gitignore of *
-    writer -> asink : imported/<the same path>
+    writer -> asink : imported/<the same path>, then read back
     main -> writer : 2. add the agents
     writer -> asink : agents.toml
-    main -> folders : 3. are the originals still as they were read?
+    main -> folders : 3. just before each is replaced:\nis it still as it was read?
     alt one changed, or asink is stopped here
       main --> you : the error. The originals are still in place.\nRunning asink import again finishes.
     else unchanged
