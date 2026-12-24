@@ -119,7 +119,7 @@ In `02-components.puml`, the 0.15.1 parts are green, the 0.16.0 parts grey, and 
 
 | Component | Responsibility (one sentence) | Interface | Depends on | Data it owns | Failure mode |
 |---|---|---|---|---|---|
-| Command line | Runs one command and turns any error into a message, or into JSON in hook mode. | `main(argv) -> exit code` | every component below | none | `asink: <message>` on stderr and exit 1. For a bug in asink, its traceback and exit 70. In hook mode, JSON on stdout and exit 0, whatever went wrong. **Hooks:** `asink hook` turns any error, `KeyboardInterrupt` and the Python version check included (it catches `BaseException`), and its own deadline, into the event's failure answer (see [Hooks](#hooks)). An argument it doesn't know gives exit 2 with the reason on stderr. |
+| Command line | Runs one command and turns any error into a message, or into JSON in hook mode. | `main(argv) -> exit code` | every component below | none | `asink: <message>` on stderr and exit 1. For a bug in asink, its traceback and exit 70. In hook mode, JSON on stdout and exit 0, for any error. **Hooks:** `asink hook` turns any error, `KeyboardInterrupt` and the Python version check included (it catches `BaseException`), and its own deadline, into the event's failure answer (see [Hooks](#hooks)). An argument it doesn't know gives exit 2 with the reason on stderr. |
 | Root finder | Decides which folder is the project, and where each tool reads there. | `find_root`, `is_home`, `_at`, `HOME_PATHS` | none | The tables of tools, their folders and their hook files: `TOOLS`, `HOOK_FILES` | None. With no `.git` or `.asink/` above it, below your home folder, the folder you're in is taken as the project. |
 | Source reader | Reads asink's TOML files from inside the project, and rejects anything outside the schema. It refuses a file over 1 MiB, and a key or `[header]` of more than 50 parts, before `tomllib` reads it. `load_toml` does that for all of asink's TOML, so nothing else calls `tomllib`. It also refuses characters you can't see in an agent's text (`HIDDEN`), and the skills' checks use the same rule. | `read_agents`, `load_agents`, `load_config`, `parse_agents`, `check_tools`, `_read_source`, `load_toml` | Path guard, `tomllib` | `FIELDS`, `NAME`. **Hooks:** `HOOK_FIELDS`, the event and action words. | A `ValueError` naming the file and section, with every problem in an agents file. Nothing is written. **Hooks:** a hook run reads only the `[hooks]` sections, so a mistake in an agent never blocks a tool call. |
 | Renderers | Turn an agent into one format's copy text. | `render_markdown(fmt, agent)`, `render_codex(agent)`, `_string`, `_header`, `_fingerprinted` | 0.16.0: the grant table. | none | None at run time. Values are validated first, then written as JSON strings, which YAML and TOML both read back exactly. |
@@ -211,7 +211,7 @@ See `03-data-model.puml`.
 |---|---|---|---|
 | `asink init [--global] [--tools a,b]` | Saves the tools (checkboxes in a terminal; otherwise `--tools`, or the current `config.toml`, or all five on a first run), adds the hooks, writes a starter `agents.toml` if there's none, then syncs | one line per change. **0.15.1:** with `--global`, it first checks asink's Python ([Sync hooks](#sync-hooks)). | 0, or 1 |
 | `asink sync [--global]` | Writes and removes copies. **0.15.1:** with `--global`, it then rewrites asink's sync entries that are out of date, where they are, and never adds or removes one. If it can't rewrite one file's, it updates the others, reports it, and exits 1. **Hooks (D2):** and adds, updates and removes asink's entries in each tool's settings. | `wrote`, `updated` or `removed <path>`, one line each. Nothing when everything is in sync, but for a `note: ...` line if the project you're in [switches your hooks off](#security). | 0, or 1 |
-| `asink sync [--global] --hook <event>` | The same, run by a tool's hook. **0.15.1:** it never rewrites an entry. **Hooks:** in a project, it updates and removes entries, but never adds one (F8). With `--global`, it never changes one (D2). | nothing, or the reply below | always 0 |
+| `asink sync [--global] --hook <event>` | The same, run by a tool's hook. **0.15.1:** it never rewrites an entry. **Hooks:** in a project, it updates and removes entries, but never adds one (F8). With `--global`, it never changes one (D2). | nothing, or the reply below | 0, even on an error. Only Ctrl+C (130), or no event's name after `--hook` (2), which asink never writes, give another. |
 | `asink approve [--global]` (Hooks) | Shows the hooks that changed, asks, and records your approval. Only in a terminal ([Approving hooks](#approving-hooks-h1)) | what changed, and a question | 0, or 1 if you refuse or it can't ask |
 | `asink hook [--global] <tool> <event>` (Hooks) | Run by a tool's hook entry: runs the hooks that match | the tool's answer, as JSON | 0, or 2 to block where the tool reads exit 2 reliably: not Antigravity, nor Codex on Windows (D3) |
 | `asink check [--global]` | Reports without changing anything. **0.15.1:** with `--global`, also the settings files whose sync entries `init --global` would change, and why. | `ok     ...` and `error  ...` lines. **Hooks:** and `note   ...` lines, which don't change the exit code, one of them if the project you're in [switches your hooks off](#security). | 0, or 1 if anything is wrong |
@@ -219,7 +219,7 @@ See `03-data-model.puml`.
 | `asink upgrade [VERSION]` | Reinstalls through uv or pipx | the command it runs | 0, or 1 |
 | `asink`, `asink help`, `-h`, `-V` | Help, or the version | | `asink` alone: 2. Otherwise 0. |
 
-**Exit 70 is a bug in asink:** an exception it didn't expect, shown with its traceback. Exit 1 is for what you can fix. 70 is `EX_SOFTWARE` in `sysexits.h`, and no coding tool gives it a meaning. None sees it anyway: `sync --hook` always exits 0, and `asink hook` only 0 or 2. An error from the system, such as a full disk, is exit 1. If asink's own code can't load, Python exits 1.
+**Exit 70 is a bug in asink:** an exception it didn't expect, shown with its traceback. Exit 1 is for what you can fix. 70 is `EX_SOFTWARE` in `sysexits.h`, and no coding tool gives it a meaning. None sees it anyway: `sync --hook` exits 0 on any error, and `asink hook` only 0 or 2. An error from the system, such as a full disk, is exit 1. If asink's own code can't load, Python exits 1.
 
 Every command finds the project with `find_root`: the nearest folder above with `.git` or `.asink/`. That's never your home folder, unless you're in it.
 
@@ -714,7 +714,15 @@ Decided by the owner on 2026-12-23, each as recommended. H1 was approved subject
 
 ### Errors
 
-Every error is a `ValueError` or an `OSError`, printed as one line: `asink: <where>: <what's wrong>. <the fix>.` An agents file's problems are found together and raised as one `Problems`, a `ValueError` that `sync`, `check`, `init` and `watch` print one line each, in the order of the file. It has at most 20, and a line that there are more, and asink stops looking there, so a hostile file can't make it slow or flood you. A sync hook passes on the first 3. Bad TOML is one problem, since Python's reader stops at it. Limits a tool can't enforce are checked once the files themselves are fine. Any name or path from a file goes through `_named`, and every printed line goes through `shown`.
+Every error is a `ValueError` or an `OSError`, printed as one line: `asink: <where>: <what's wrong>. <the fix>.` Any name or path from a file goes through `_named`, and every printed line goes through `shown`.
+
+The problems in an agents file, and in the skills, are raised together as one `Problems`, a `ValueError`. `sync`, `check`, `init` and `watch` print a line for each, in order. Its limits keep a hostile project from flooding you or the AI:
+- **At most 20,** then a line that there are more. In an agents file, asink stops looking there, so it isn't slow either.
+- **At most 2,000 characters each.**
+- **A sync hook passes on the first 3.**
+- **One problem for each skill,** the first in it.
+- **Bad TOML is one problem,** since Python's reader stops at it.
+- **Limits a tool can't enforce** are checked once the files themselves are fine.
 
 | Kind | Example |
 |---|---|

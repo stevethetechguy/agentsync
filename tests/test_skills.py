@@ -401,6 +401,19 @@ def test_every_skill_with_a_problem_is_named_at_once_and_nothing_is_written(tmp_
     assert not (root / ".claude").exists()
 
 
+def test_many_skills_with_problems_are_reported_briefly(tmp_path, monkeypatch, capsys):
+    root = with_skills(tmp_path)
+    for n in range(100):
+        put(root, f"s{n:02}", "")
+    monkeypatch.chdir(root)
+    assert cli.main(["sync", "--hook", "SessionStart"]) == 0
+    said = json.loads(capsys.readouterr().out)["systemMessage"].split("\n")
+    assert len(said) == 4 and "skills/s02/SKILL.md: " in said[2] and said[3] == "There are more problems. Run asink check to see them."
+    assert cli.main(["sync"]) == cli.main(["check"]) == 1
+    printed = capsys.readouterr()
+    assert len(printed.err.splitlines()) == 21 and sum(line.startswith("error  ") for line in printed.out.splitlines()) == 21
+
+
 # What a skill's folder may hold.
 
 

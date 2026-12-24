@@ -602,7 +602,7 @@ Add `--global` to `init`, `sync`, `check` or `watch` for the agents in your home
 
 ## CI and pre-commit
 
-`asink check` changes nothing. It reports on each of asink's files, then on everything `asink sync` would change, such as the copies, and shows every broken file, and every problem with your agents, at once, up to 20 in a file:
+`asink check` changes nothing. It reports on each of asink's files, then on everything `asink sync` would change, such as the copies. It shows every broken file at once, with up to 20 problems in each agents file, and the first problem in each of up to 20 skills:
 
 ```console
 $ asink check

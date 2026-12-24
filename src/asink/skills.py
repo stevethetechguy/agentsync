@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from .paths import SKILL_COPIES, _apply, _command, _contents, _copy_folders, _from_home, _inside, _is_link, _message, _named, _real, _remove, _write
-from .source import CONFIG, CONFLICT_MARKER, NAME, SOURCE, WINDOWS_DEVICE, _read_source, hidden_characters, named_character, parse_sections
+from .source import CONFIG, CONFLICT_MARKER, NAME, SOURCE, WINDOWS_DEVICE, _read_source, hidden_characters, named_character, parse_sections, problems_in, refuse
 
 SKILLS = ".agents/skills"
 SKILL_FILE = "SKILL.md"
@@ -86,8 +86,7 @@ def read_skills(root: Path) -> dict[str, Files]:
             problems.append(str(error))
             if min(left) < 0:
                 break
-    if problems:
-        raise ValueError(" ".join(problems))
+    refuse(problems)
     return skills
 
 
@@ -588,7 +587,7 @@ def report_skills(root: Path, tools: list[str]) -> list[str]:
     try:
         skills = read_skills(root)
     except (OSError, ValueError) as error:
-        return [f"error  {_message(error)}"]
+        return [f"error  {problem}" for problem in problems_in(error)]
     return [f"ok     {SKILLS}: {len(skills)} skill{'' if len(skills) == 1 else 's'}"] + [
         f"note   {SKILLS}/{name}/{SKILL_FILE}: has $ARGUMENTS, which Claude Code and Grok Build's Terminal UI fill in. The other tools' docs don't mention it."
         for name, files in skills.items() if b"$ARGUMENTS" in files[SKILL_FILE][0]
