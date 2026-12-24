@@ -31,7 +31,7 @@ A pull request also fails if a package in `uv.lock` has a known vulnerability. O
 
 ## Releasing
 
-1. In the pull request, set the new `version` in `pyproject.toml` and update the version in the README. The tests fail if these disagree.
+1. In the pull request, set the new `version` in `pyproject.toml` and update the version in the pre-commit example in [docs/commands.md](docs/commands.md). The tests fail if these disagree.
 2. Merge the pull request.
 3. Tag `main` and push the tag:
 

@@ -4130,8 +4130,8 @@ def test_the_version_comes_from_pyproject():
     assert cli.__version__ == project_version()
 
 
-def test_readme_uses_this_version():
-    pinned = re.findall(r"(?:asink\.git@|rev: )v(\d+\.\d+\.\d+)", (REPO_ROOT / "README.md").read_text())
+def test_the_pre_commit_example_uses_this_version():
+    pinned = re.findall(r"(?:asink\.git@|rev: )v(\d+\.\d+\.\d+)", (REPO_ROOT / "docs/commands.md").read_text(encoding="utf-8"))
     assert pinned and set(pinned) == {project_version()}
 
 
@@ -4288,19 +4288,110 @@ def test_upgrade_says_what_to_run_when_it_cant(pypi, tmp_path, monkeypatch, caps
     assert "Run it yourself: uv tool install --refresh-package asink-cli asink-cli@latest" in capsys.readouterr().err
 
 
-def test_the_readmes_table_of_limits_is_what_each_tool_takes(tmp_path):
-    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    header, _, *rows = readme.split("### What each tool can enforce")[1].split("\n\n|")[1].split("\n\n")[0].splitlines()
-    tools = [next(tool for tool, (shown_as, _, _) in cli.TOOLS.items() if shown_as == name.strip()) for name in header.split("|")[1:-1]]
-    assert sorted(tools) == sorted(cli.TOOLS) and rows
+def tools_named(header):
+    """The tools in a table's header row, whose first cell is empty."""
+    tools = [next(tool for tool, (shown_as, _, _) in cli.TOOLS.items() if shown_as == name.strip()) for name in header.split("|")[2:-1]]
+    assert sorted(tools) == sorted(cli.TOOLS)
+    return tools
+
+
+def takes(tmp_path, tool, limits):
+    """Whether asink lets an agent with these limits go to the tool, as the tables in the docs say it."""
+    root = make_project(tmp_path, agent_with(limits))
+    set_tools(root, tool)
+    try:
+        cli.plan(root)
+        return "yes"
+    except ValueError:
+        return "no"
+
+
+def test_the_docs_table_of_limits_is_what_each_tool_takes(tmp_path):
+    page = (REPO_ROOT / "docs/agents.md").read_text(encoding="utf-8")
+    header, _, *rows = page.split("### What each tool can enforce")[1].split("\n\n|")[1].split("\n\n")[0].splitlines()
+    tools = tools_named("|" + header)
+    assert rows
     for row in rows:
         limits, *cells = (cell.strip() for cell in row.strip("|").split("|"))
-        root = make_project(tmp_path, agent_with("\n".join(re.findall(r"`([^`]* = [^`]*)`", limits))))
         for tool, cell in zip(tools, cells, strict=True):
-            set_tools(root, tool)
-            try:
-                cli.plan(root)
-                taken = "yes"
-            except ValueError:
-                taken = "no"
-            assert cell == taken, (tool, limits)
+            assert cell == takes(tmp_path, tool, "\n".join(re.findall(r"`([^`]* = [^`]*)`", limits))), (tool, limits)
+
+
+def test_the_readmes_readonly_row_is_what_each_tool_takes(tmp_path):
+    table = (REPO_ROOT / "README.md").read_text(encoding="utf-8").split("## What works where\n\n")[1].split("\n\n")[0].splitlines()
+    [row] = [row for row in table if row.startswith("| `readonly` agents |")]
+    cells = [cell.strip() for cell in row.split("|")[2:-1]]
+    assert cells == [takes(tmp_path, tool, "readonly = true") for tool in tools_named(table[0])]
+
+
+# Links between the documents.
+
+GITHUB = "https://github.com/stevethetechguy/asink-cli"
+DOCUMENTS = ["README.md", "CONTRIBUTING.md", "SECURITY.md", "THREAT-MODEL.md", "ARCHITECTURE.md",
+             *sorted(f"docs/{path.name}" for path in (REPO_ROOT / "docs").glob("*.md"))]
+
+
+def prose(name):
+    """A document without its code blocks, which can hold what only looks like a heading or a link."""
+    return re.sub(r"^( *)(`{3,}).*?^\1\2`*$", "", (REPO_ROOT / name).read_text(encoding="utf-8"), flags=re.M | re.S)
+
+
+def anchors(name):
+    """The anchors GitHub gives a document's headings."""
+    found = []
+    for heading in re.findall(r"^#{1,6} +(.+?)\s*$", prose(name), re.M):
+        text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)
+        anchor = re.sub(r"[^\w\- ]", "", text.lower()).replace(" ", "-")
+        same = sum(re.fullmatch(re.escape(anchor) + r"(-\d+)?", other) is not None for other in found)
+        found.append(f"{anchor}-{same}" if same else anchor)
+    return found
+
+
+def exists(name):
+    """Whether the repository has this file or folder, spelled exactly so, as GitHub needs on every system."""
+    folder = REPO_ROOT
+    for part in name.split("/"):
+        if part not in os.listdir(folder):
+            return False
+        folder /= part
+    return True
+
+
+def broken_links(name):
+    text, broken = re.sub(r"`[^`\n]*`", "", prose(name)), []
+    for link in re.findall(r"\]\(([^)\s]+)\)|(?:src|srcset|href)=\"([^\"]+)\"", text):
+        link = "".join(link)
+        path, _, anchor = link.partition("#")
+        for start in (f"{GITHUB}/blob/main/", "https://raw.githubusercontent.com/stevethetechguy/asink-cli/main/"):
+            if path.startswith(start):
+                path = path.removeprefix(start)
+                break
+        else:
+            if re.match(r"[a-z]+:", path):  # another site, or a page of GitHub's own
+                continue
+            path = os.path.normpath(os.path.join(os.path.dirname(name), path)).replace(os.sep, "/") if path else name
+        if not exists(path) or anchor and anchor not in anchors(path):
+            broken.append(link)
+    return broken
+
+
+@pytest.mark.parametrize("name", DOCUMENTS)
+def test_every_link_in_the_documents_points_at_something(name):
+    assert broken_links(name) == []
+
+
+def test_the_readmes_links_work_on_pypi():
+    # PyPI shows the README without the repository around it, so a link to a file needs its full address.
+    links = re.findall(r"\]\(([^)\s]+)\)", prose("README.md"))
+    assert [link for link in links if not link.startswith(("https://", "#"))] == []
+
+
+def test_the_readme_links_to_every_page_and_keeps_the_anchors_the_releases_link_to():
+    pages = [name for name in DOCUMENTS if name.startswith("docs/")]
+    assert pages and all(f"]({GITHUB}/blob/main/{page})" in prose("README.md") for page in pages)
+    assert {"skills", "mcp-servers", "hooks", "permissions"} <= set(anchors("README.md"))  # the notes of 0.17.0 and 0.18.0
+
+
+def test_the_address_approve_prints_is_a_page():
+    [address] = re.findall(r"https://\S+", hooks.APPROVED)
+    assert exists(address.removeprefix(f"{GITHUB}/blob/main/"))
