@@ -485,11 +485,11 @@ def test_a_stop_at_any_step_loses_nothing_and_a_second_run_finishes(tmp_path, mo
     real, calls = (paths._write, paths._remove), []
 
     def stops(change):
-        def changed(root, rel, *rest):
+        def changed(root, rel, *rest, **options):
             calls.append(rel)
             if len(calls) == step + 1:
                 raise error
-            return change(root, rel, *rest)
+            return change(root, rel, *rest, **options)
         return changed
 
     monkeypatch.chdir(root)
@@ -528,6 +528,16 @@ def test_a_full_disk_leaves_no_half_file(tmp_path, monkeypatch, asked):
     assert everything(root) == before
 
 
+def test_whats_saved_is_on_the_disk_before_an_original_goes(tmp_path, monkeypatch, asked):
+    root = project(tmp_path, {CLAUDE: md()})
+    done, fsync, replace = [], os.fsync, os.replace
+    monkeypatch.setattr(paths.os, "fsync", lambda number: done.append("on disk") or fsync(number))
+    monkeypatch.setattr(paths.os, "replace", lambda new, place: done.append(place.relative_to(root.resolve()).as_posix()) or replace(new, place))
+    monkeypatch.chdir(root)
+    assert cli.main(["import"]) == 0
+    assert done[:6] == [f"{SAVED}/.gitignore", "on disk", f"{SAVED}/{CLAUDE}", "on disk", ".asink/agents.toml", CLAUDE]
+
+
 def test_an_original_changed_at_the_question_stops_it_with_nothing_changed(tmp_path, monkeypatch, capsys, asked):
     root = project(tmp_path, {CLAUDE: md()})
     asked["meanwhile"] = lambda: write(root / CLAUDE, md(text="Better.\n"))
@@ -542,8 +552,8 @@ def test_an_original_changed_just_before_its_replaced_is_kept(tmp_path, monkeypa
     root = project(tmp_path, {CLAUDE: md(), ".claude/agents/code_b.md": md("b")})
     real = cli._write
 
-    def write_then_edit(root, path, *rest):
-        real(root, path, *rest)
+    def write_then_edit(root, path, *rest, **options):
+        real(root, path, *rest, **options)
         if path == ".asink/agents.toml":
             write(root / rel, late)
 

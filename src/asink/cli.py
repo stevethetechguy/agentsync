@@ -596,14 +596,14 @@ def import_agents(root: Path) -> None:
         _write(root, save_place(root, ".gitignore"), "*\n")  # first, so git never sees what's saved
         for original in originals:
             if saved(root, original.rel) is None:
-                _write(root, places[original.rel], original.data.decode("utf-8", "surrogateescape"), original.mode)
+                _write(root, places[original.rel], original.data.decode("utf-8", "surrogateescape"), original.mode, lasting=True)
                 print(shown(f"saved   {_named(places[original.rel])}", root))
             if saved(root, original.rel) != original.data:
                 raise ValueError(f"{_named(places[original.rel])} isn't the same as the original, so asink left that as it is. Move it out, then run asink import again.")
         if _source_bytes(root) != before:
             raise ValueError(f"{SOURCE} changed while asink import ran, so asink left it as it is.")
         if new:
-            _write(root, SOURCE, text)
+            _write(root, SOURCE, text, lasting=True)
             print(shown(f"updated {SOURCE}", root))
         for original in originals:
             check_same(root, [original])
