@@ -948,7 +948,7 @@ def test_a_file_that_isnt_utf8_is_an_error_not_changed_text(tmp_path, rel, text)
     root = make_project(tmp_path, "")
     (root / rel).write_bytes(text.encode("latin-1"))
     for run in (sync, check):
-        with pytest.raises(ValueError, match=rf"^{re.escape(rel)} isn't UTF-8 text"):
+        with pytest.raises(ValueError, match=rf"^{re.escape(rel)} isn't UTF-8 text, at byte {text.index('é')}\. Save it as UTF-8\.$"):
             run(root)
     assert not (root / ".codex").exists()
 
