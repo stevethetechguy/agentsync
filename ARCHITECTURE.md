@@ -1516,7 +1516,7 @@ wrote .gemini/agents/reviewer.md
 Your originals are in .asink/imported/. Delete it once the new copies work for you.
 ```
 
-An agent you don't check, or that's left out, stays as it is and keeps working in its own tool. What an agent would lose comes first on its line, then what it would get, and its files last. So nothing a file can hold, such as a long name or hundreds of made-up fields, can hide it. An agent that would lose more than its line has room for, 1,000 characters, is left out. A line wider than the terminal goes on several, since the checkboxes would cut it. asink counts columns for this, as a Chinese character takes two.
+An agent you don't check, or that's left out, stays as it is and keeps working in its own tool. What an agent would lose comes first on its line, then what it would get, and its files last. So nothing a file can hold, such as a long name or hundreds of made-up fields, can hide it. An agent whose line would have more than 1,000 characters before its files is left out. A line wider than the terminal goes on several, since the checkboxes would cut it. asink counts columns for this, as a Chinese character takes two.
 
 ### What people have
 

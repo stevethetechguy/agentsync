@@ -44,7 +44,7 @@ ENOUGH = {
         "web": [{"google_web_search", "web_fetch"}],
     },
 }
-MOST_NOTES, MOST_NAME = 1000, 64  # characters in what an agent would get, lose or go without, all of which its line shows, and in its name, for its files' names
+MOST_NOTES, MOST_NAME = 1000, 64  # characters in an agent's line before its files, all of which are shown, and in its name, for its files' names
 EVERY = {"read": "file", "edit": "file", "shell": "command", "web": "site"}  # what Claude Code allows, whatever is in brackets after a tool's name
 DOES = {"edit": "edit files", "shell": "run commands", "web": "use the web"}  # what each word lets an agent do, for its line
 MCP_TOOL = {"claude": re.compile(r"mcp__(.+?)(?:__(.+))?"), "gemini": re.compile(r"mcp_([^_]+)_(.+)")}
@@ -175,9 +175,6 @@ def _offer(
     # What's lost goes first, and all of it is said, so nothing a file can hold hides it.
     changes = sorted(dict.fromkeys(note for file in kept for note in file.changes), key=lambda note: not note.startswith("would lose"))
     without = [*dict.fromkeys(note for file in kept for note in file.without)]
-    if len("; ".join(changes) + ", ".join(without)) > MOST_NOTES:
-        left += [f"{_named(file.rel)}: has more fields and tools that asink can't keep than its line has room for. Take out those it doesn't need." for file in kept]
-        return None
     if own:
         agent, limits = own, [f"already in {source}"]
     else:
@@ -190,11 +187,14 @@ def _offer(
         limits += [f"not in {_tools(apart)}, which {'keeps its' if len(apart) == 1 else 'keep their'} own"] if apart else []
     goes = agent.tools or tools
     if agent.limited and "claude-code" in goes and "grok-build" in tools and "grok-build" not in goes:
-        if any(file.tool == "claude-code" for file in kept):  # so Grok Build reads it there today
+        if own or any(file.tool == "claude-code" for file in kept):  # so Grok Build reads it there today, or will at the next sync
             limits.append("Grok Build also reads Claude Code's copy, without all its limits")
         else:
             changes.append("Grok Build would also read Claude Code's copy, without all its limits")
     notes = [*changes, *limits, *([f"without {', '.join(without)}"] if without else []), f"from {', '.join(_named(file.rel) for file in kept)}"]
+    if len("; ".join(notes[:-1])) > MOST_NOTES:  # all but its files, so nothing it would get or lose is ever cut
+        left += [f"{_named(file.rel)}: has more fields, tools and MCP servers than its line has room for. Take out those it doesn't need." for file in kept]
+        return None
     return Found(agent, kept, not changes, "; ".join(notes), not own)
 
 

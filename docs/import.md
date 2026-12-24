@@ -67,7 +67,7 @@ asink leaves out an agent it can't read for sure, rather than guess and miss a l
 - **Its `tools` is empty,** which means no tools in Claude Code and every tool in Grok Build.
 - **It's a link,** or in a folder below the tool's folder of agents.
 - **Its name is taken** by an agent in `.asink/agents.toml` that isn't the same, or whose `tools` leave this tool out.
-- **It has too much that asink can't keep** for its line to say all of it.
+- **It has too many fields, tools or MCP servers** for its line to say what would become of each.
 - **It has a character you can't see,** as [Agents](agents.md#asinkagentstoml) explains.
 
 ## Your originals

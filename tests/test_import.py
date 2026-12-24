@@ -208,11 +208,12 @@ def test_nothing_a_file_holds_hides_that_a_limit_would_go(tmp_path, monkeypatch,
     "\n".join(f"{'j' * 3000}{number}: x" for number in range(300)) + "\nhooks:",
     "tools: Grep, " + ", ".join(f"mcp__{'s' * 200}{number}__x" for number in range(300)) + "\nhooks:",
     "tools: Read, " + ", ".join(f"Nonsense{number}" for number in range(300)),
+    "tools: Read, " + ", ".join(f"mcp__server{number}" for number in range(300)),
 ])
 def test_an_agent_that_would_lose_more_than_its_line_can_say_is_left_out(tmp_path, fields):
     root = project(tmp_path, {CLAUDE: md(fields=fields)})
     assert find_agents(root, [*ALL]) == ([], [
-        f"{CLAUDE}: has more fields and tools that asink can't keep than its line has room for. Take out those it doesn't need."
+        f"{CLAUDE}: has more fields, tools and MCP servers than its line has room for. Take out those it doesn't need."
     ])
 
 
@@ -252,6 +253,24 @@ def test_an_agent_grok_build_would_read_without_its_limits(tmp_path, files, tool
     [found], left = find_agents(project(tmp_path, {rel: md(fields=fields) for rel, fields in files.items()}, tools), [*tools])
     line = f"reviewer  {found.line}"
     assert left == [] and found.checked == checked and (says in line if says else "Grok Build also" not in line and "Grok Build would" not in line)
+
+
+def test_a_second_run_still_checks_an_agent_whose_claude_code_original_is_replaced(tmp_path, monkeypatch, asked):
+    tools = ("claude-code", "gemini-cli", "grok-build")
+    root = project(tmp_path, {CLAUDE: md(fields="tools: Read"), GEMINI: md(fields="tools: [read_file]")}, tools)
+    monkeypatch.chdir(root)
+    real = paths._write
+
+    def stops(root, rel, *rest, **options):
+        if rel == GEMINI:
+            raise OSError(28, "No space left on device")
+        real(root, rel, *rest, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(paths, "_write", stops)
+        assert cli.main(["import"]) == 1
+    assert cli.main(["import"]) == 0
+    assert asked["checked"] == ["reviewer"] and check(root) == []
 
 
 def test_a_file_that_appears_at_the_question_can_be_moved_out(tmp_path, monkeypatch, capsys, asked):
