@@ -558,6 +558,114 @@ def test_bad_files_explain_the_problem(text, message):
         parse_agents(text)
 
 
+SEVERAL = """
+[agent.typo]
+[agents.x]
+readOnly = true
+description = 3
+can = ["write", "edit", "delete"]
+mcp = ["a b", "c d"]
+model = { claude = "x", codex = " y" }
+tools = ["cursor", "vim"]
+[agents.con]
+readonly = true
+can = []
+[agents.fine]
+description = "d"
+instructions = "i"
+[agents.last]
+description = "d"
+instructions = " "
+mcp = ["github"]
+"""
+ITS_PROBLEMS = [
+    "unknown section 'agent'.",
+    "[agents.x]: unknown field 'readOnly'.", "[agents.x]: description must be text",
+    '[agents.x]: can has "write".', '[agents.x]: can has "delete".',
+    """[agents.x]: "a b" isn't an MCP server name""", """[agents.x]: "c d" isn't an MCP server name""",
+    "[agents.x]: model has unknown tool 'claude'.", "[agents.x]: model for codex can't start or end with a space",
+    "[agents.x]: unknown tool 'cursor'.", "[agents.x]: unknown tool 'vim'.", "[agents.x]: needs instructions",
+    "[agents.con]: Windows keeps that name", "[agents.con]: needs description", "[agents.con]: needs instructions", "[agents.con]: has both readonly and can.",
+    "[agents.last]: needs instructions", "[agents.last]: mcp needs readonly or can.",
+]
+
+
+def starts(lines, start, problems):
+    """Whether there's one line for each of the problems, in order, each after start."""
+    return len(lines) == len(problems) and all(line.startswith(start + problem) for line, problem in zip(lines, problems))
+
+
+def test_every_problem_is_reported_at_once_and_nothing_is_written(tmp_path, monkeypatch, capsys):
+    root = make_project(tmp_path, SEVERAL)
+    monkeypatch.chdir(root)
+    before = sorted(root.rglob("*"))
+    assert cli.main(["sync"]) == 1
+    synced = capsys.readouterr()
+    assert synced.out == "" and starts(synced.err.splitlines(), "asink: .asink/agents.toml: ", ITS_PROBLEMS), synced.err
+    assert cli.main(["check"]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert starts(lines[:-2], "error  .asink/agents.toml: ", ITS_PROBLEMS) and lines[-2].startswith("ok     .asink/config.toml"), lines
+    assert cli.main(["init", "--tools", "codex"]) == 1
+    assert capsys.readouterr().err == synced.err and sorted(root.rglob("*")) == before
+
+
+def test_problems_in_both_files_are_reported_at_once(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(make_project(tmp_path, TYPO))
+    write(tmp_path / ".asink/agents.local.toml", "not toml")
+    assert cli.main(["sync"]) == 1
+    shared, local = capsys.readouterr().err.splitlines()
+    assert "agents.toml: [agents.demo-qa]: unknown field 'readOnly'" in shared and "agents.local.toml: Expected '='" in local
+    write(tmp_path / ".asink/agents.toml", QA + BUILDER)
+    write(tmp_path / ".asink/agents.local.toml", BUILDER + QA)
+    assert cli.main(["sync"]) == 1
+    names = ["demo-builder", "demo-qa"]
+    assert starts(capsys.readouterr().err.splitlines(), "asink: .asink/agents.local.toml: ", [f"[agents.{name}] is in .asink/agents.toml too." for name in names])
+
+
+def test_each_agent_with_a_limit_a_tool_cant_enforce_has_a_line(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(make_project(tmp_path, agent_with("readonly = true"), agent_with("readonly = true", "y")))
+    problems = [f"[agents.{name}]: Codex can't keep an agent from editing files" for name in "xy"]
+    assert cli.main(["sync"]) == 1
+    assert starts(capsys.readouterr().err.splitlines(), "asink: .asink/agents.toml: ", problems)
+    assert cli.main(["check"]) == 1
+    assert starts(capsys.readouterr().out.splitlines()[2:], "error  .asink/agents.toml: ", problems)
+
+
+def test_watch_gives_each_problem_a_line(tmp_path, capsys):
+    root = make_project(tmp_path, BUILDER)
+    run_watch(root, lambda: write(root / ".asink/agents.toml", SEVERAL))
+    lines = [line.partition(" ")[2] for line in capsys.readouterr().err.splitlines()]
+    assert starts(lines, "asink: .asink/agents.toml: ", ITS_PROBLEMS)
+
+
+def test_a_sync_hook_tells_the_ai_only_the_first_problems(tmp_path, monkeypatch, capsys):
+    root = make_project(tmp_path, SEVERAL)
+    said = json.loads(run_hook(root, monkeypatch, capsys, "SessionStart").out)["systemMessage"]
+    lines = said.split("\n")
+    assert starts([f"asink: {line}" if index else line for index, line in enumerate(lines[:-1])], "asink: .asink/agents.toml: ", ITS_PROBLEMS[:3])
+    assert lines[-1] == "There are more problems. Run asink check to see them."
+    write(root / ".asink/agents.toml", TYPO)
+    assert "more problems" not in run_hook(root, monkeypatch, capsys, "SessionStart").out
+
+
+@pytest.mark.parametrize("text", [
+    "".join(f"a{n} = 1\n" for n in range(80_000)), "".join(f"[agents.a{n}]\n" for n in range(50_000)),
+    "[agents.x]\n" + "".join(f"a{n} = 1\n" for n in range(80_000)), f"[agents.x]\ncan = [{', '.join(f'\"a{n}\"' for n in range(80_000))}]\n",
+    "".join(f"[agents.a{n}]\ndescription = 'd'\ninstructions = 'i'\nreadonly = true\n" for n in range(15_000)),
+    f"[agents.x]\ndescription = 'd'\ninstructions = 'i'\ncan = []\nmcp = [{', '.join(f'\"a{n}\"' for n in range(80_000))}]\n",
+    f"[agents.{'a' * 900_000}]\ndescription = 'd'\ninstructions = 'i'\nreadonly = true\n",
+], ids=["sections", "agents", "fields", "words", "limits", "servers", "a long name"])
+def test_a_file_full_of_problems_is_reported_quickly_and_briefly(tmp_path, text):
+    root = make_project(tmp_path, text)
+    (root / ".git").mkdir()
+    checked, hooked = (subprocess.run([sys.executable, "-m", "asink", *command], cwd=root, capture_output=True, text=True, timeout=30)
+                       for command in (["check"], ["sync", "--hook", "SessionStart"]))
+    assert (checked.returncode, hooked.returncode) == (1, 0)
+    lines = checked.stdout.splitlines()
+    assert len(lines) <= 24 and max(map(len, lines)) < 2100 and len(json.loads(hooked.stdout)["systemMessage"]) < 6500
+    assert len(lines) < 10 or "error  There are more than 20 problems. Fix these to see the rest." in lines
+
+
 @pytest.mark.parametrize("parse, section", [
     (parse_agents, "agents"), (functools.partial(parse_agents, filename=cli.LOCAL_SOURCE, local=True), "agents"),
     (mcp.parse_servers, "mcp"), (hooks.parse_hooks, "hooks"), (permissions.parse_permissions, "permissions"),

@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 from . import __version__
 from .entries import _check_hook_commands, _check_python, _hook_files, _hook_notice, _hook_problems, _sync_hooks, gate_notice, report_gates, review_codex, switched_off, sync_gates
@@ -25,7 +25,7 @@ from .paths import (
 )
 from .permissions import permission_notice, report_permissions, sync_permissions
 from .skills import SKILLS, make_changes, plan_skills, report_skills, watched_skills
-from .source import CONFIG, LOCAL, LOCAL_SOURCE, SOURCE, Agent, check_tools, load_agents, load_config, read_agents
+from .source import CONFIG, LOCAL, LOCAL_SOURCE, SOURCE, Agent, check_tools, load_agents, load_config, problems_in, read_agents, refuse
 
 GITIGNORE_HEADER = "# asink: local agents and their copies"
 CONFIG_HEADER = """\
@@ -109,6 +109,7 @@ STAND_INS = {
     f"asink{extension}"
     for extension in (".com", ".exe", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msc", ".cpl", ".py", ".pyw", ".ps1")
 }
+MOST_TOLD = 3  # problems that a sync hook tells the AI about
 # The exit code for a bug in asink, where 1 is for a problem in your files, 2 for a command it doesn't know, and 130 for Ctrl+C. It's
 # EX_SOFTWARE in sysexits.h. No tool gets it: asink sync --hook always exits with 0, and asink hook with 0 or 2, which blocks.
 BUG = 70
@@ -221,7 +222,7 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
     # next, so a project without asink's files hears about agents.toml, unless init is starting it
     agents = load_agents(root, missing_ok=SOURCE in (files or {}))
     tools = load_config(root) if tools is None else tools
-    _check_limits(agents, tools)
+    refuse(_check_limits(agents, tools))
     wanted, limited = {}, {}  # the copies' text, and the tool and agent of each one with limits
     for agent in agents:
         for tool, fmt in [(tool, fmt) for tool in tools for fmt in TOOLS[tool][1]]:
@@ -276,10 +277,9 @@ def plan(root: Path, tools: list[str] | None = None, files: dict[str, str | None
     return changes
 
 
-def _check_limits(agents: list[Agent], tools: list[str]) -> None:
-    """An error if an agent goes to a tool that can't enforce its limits, since its copy there would look
-    limited but not be. It names every such agent and tool, and how to fix each."""
-    problems = []
+def _check_limits(agents: list[Agent], tools: list[str]) -> Iterator[str]:
+    """A problem for each agent that goes to a tool that can't enforce its limits, since its copy there would look
+    limited but not be. It names every such tool, and how to fix it."""
     for agent in agents:
         # Each tool in config.toml the agent goes to, with what it asks that the tool can't do.
         unmet = {tool: asks for tool in dict.fromkeys(tools) if (not agent.tools or tool in agent.tools) and (asks := _unmet(tool, agent))}
@@ -299,9 +299,7 @@ def _check_limits(agents: list[Agent], tools: list[str]) -> None:
         fix = f"Leave {'it' if len(unmet) == 1 else 'them'} out with tools = {json.dumps(rest)}, or {drop}." if rest else f"{drop.capitalize()}."
         if "grok-build" in unmet and "claude-code" in rest and "claude-code" in tools:  # it reads .claude/agents/ too
             fix += f" If you leave it out, Grok Build can still load {agent.name}'s Claude Code copy, without all its limits."
-        problems.append(f"{LOCAL_SOURCE if agent.local else SOURCE}: [agents.{agent.name}]: {reason}, so {agent.name} can't {limit} there. {fix}")
-    if problems:
-        raise ValueError(" ".join(problems))
+        yield f"{LOCAL_SOURCE if agent.local else SOURCE}: [agents.{agent.name}]: {reason}, so {agent.name} can't {limit} there. {fix}"
 
 
 def _unmet(tool: str, agent: Agent) -> list[str]:
@@ -501,11 +499,14 @@ def report(root: Path) -> tuple[list[str], bool]:
     def ready(lines: list[str]) -> list[str]:
         return [shown(line, root) for line in lines]
 
-    def status(describe: Callable[[], str]) -> str:
+    def errors(error: Exception) -> list[str]:
+        return [f"error  {problem}" for problem in problems_in(error)]
+
+    def status(describe: Callable[[], str]) -> list[str]:
         try:
-            return f"ok     {describe()}"
+            return [f"ok     {describe()}"]
         except (OSError, ValueError) as error:
-            return f"error  {_message(error)}"
+            return errors(error)
 
     def count(agents: list[Agent], kind: str = "") -> str:
         return f"{len(agents)} {kind}agent{'' if len(agents) == 1 else 's'}"
@@ -519,10 +520,10 @@ def report(root: Path) -> tuple[list[str], bool]:
         _no_stand_ins(root)  # whether or not asink's files are fine, since it's about what a hook runs
     except ValueError as error:
         lines.append(f"error  {_message(error)}")
-    lines.append(status(lambda: f"{SOURCE}: {count(read_agents(root))}"))
+    lines += status(lambda: f"{SOURCE}: {count(read_agents(root))}")
     if (root / LOCAL_SOURCE).is_file() and not is_home(root):
-        lines.append(status(lambda: f"{LOCAL_SOURCE}: {count(read_agents(root, local=True), 'local ')}"))
-    lines.append(status(lambda: f"{CONFIG}: {', '.join(load_config(root))}"))
+        lines += status(lambda: f"{LOCAL_SOURCE}: {count(read_agents(root, local=True), 'local ')}")
+    lines += status(lambda: f"{CONFIG}: {', '.join(load_config(root))}")
     if not any(line.startswith("error") for line in lines):
         lines += report_skills(root, load_config(root))
     if any(line.startswith("error") for line in lines):
@@ -530,7 +531,7 @@ def report(root: Path) -> tuple[list[str], bool]:
     try:
         problems = check(root)
     except (OSError, ValueError) as error:
-        return ready([*lines, f"error  {_message(error)}"]), False
+        return ready([*lines, *errors(error)]), False
     hooks = _hook_problems(root) if is_home(root) else []
     servers, servers_ok = report_servers(root) if is_home(root) else ([], True)
     gates, gates_ok = report_gates(root) if is_home(root) else ([], True)
@@ -559,7 +560,8 @@ def watch(root: Path, interval: float = 0.5, should_stop: Callable[[], bool] = l
                 for change in sync(root):
                     print(f"{time.strftime('%H:%M:%S')} {shown(change, root)}", flush=True)
         except (OSError, ValueError) as error:
-            print(f"{time.strftime('%H:%M:%S')} asink: {shown(_message(error), root)}", file=sys.stderr, flush=True)
+            for problem in problems_in(error):
+                print(f"{time.strftime('%H:%M:%S')} asink: {shown(problem, root)}", file=sys.stderr, flush=True)
         time.sleep(interval)
 
 
@@ -801,5 +803,12 @@ def main(argv: list[str] | None = None) -> int:
             if not getattr(args, "hook", None):
                 return bug()
             error = ValueError(f"{type(error).__name__}: {error}")  # which a hook still replies with, so it never fails
-        return failed(ValueError(shown(_message(error), root) if root else escaped(_message(error))))  # no root: the folder you're in is gone
+        problems = [shown(problem, root) if root else escaped(problem) for problem in problems_in(error)]  # no root: the folder you're in is gone
+        if getattr(args, "hook", None):  # one reply, and a short one, since the AI reads it at every edit
+            if len(problems) > MOST_TOLD:
+                problems[MOST_TOLD:] = [f"There are more problems. Run {_command(root, 'check')} to see them."]
+            return failed(ValueError("\n".join(problems)))
+        for problem in problems:
+            failed(ValueError(problem))
+        return 1
     return 0

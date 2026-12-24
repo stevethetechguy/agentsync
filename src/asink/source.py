@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import re
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import Path
 
-from .paths import TOOLS, _command, _from_home, _inside, _named, _reason, _short, _start, is_home
+from .paths import TOOLS, _command, _from_home, _inside, _message, _named, _reason, _short, _start, is_home
 
 SOURCE = ".asink/agents.toml"
 # Agents in .asink/agents.local.toml are synced like the others, with .local in each
@@ -18,6 +19,7 @@ LOCAL = ".local"
 CONFIG = ".asink/config.toml"
 MOST_SOURCE = 1024 * 1024  # bytes in any of them, since asink hook reads agents.toml before every shell command
 MOST_PARTS = 50  # in one TOML key or [header], with dots between them. Python's reader takes time that grows with their number squared.
+MOST_PROBLEMS, MOST_SAID = 20, 2000  # reported at once, and characters in each, which only a name or list made to be long reaches
 # TOML's strings and comments, whose dots aren't between the parts of a key. An unfinished string runs to the end of the text, where
 # Python's reader stops too. Each ++ and *+ never goes back over what it matched, so this reads any text once.
 TOML_TEXT = re.compile(
@@ -102,6 +104,31 @@ def load_toml(text: str, parse_float: Callable[[str], object] = float) -> dict:
         raise ValueError("a number is too long") from None
 
 
+# Problems, which are reported together.
+
+
+class Problems(ValueError):
+    """Several problems, each with a line of its own where there's room for one."""
+
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__(" ".join(problems))
+        self.problems = problems
+
+
+def refuse(problems: Iterable[str]) -> None:
+    """An error if there are any problems, with the first MOST_PROBLEMS. It looks for no more, so a file full of them takes no longer."""
+    found = list(islice(problems, MOST_PROBLEMS + 1))
+    if len(found) > MOST_PROBLEMS:
+        found[MOST_PROBLEMS:] = [f"There are more than {MOST_PROBLEMS} problems. Fix these to see the rest."]
+    if found:
+        raise Problems([problem if len(problem) <= MOST_SAID else f"{problem[:MOST_SAID]}..." for problem in found])
+
+
+def problems_in(error: Exception) -> list[str]:
+    """Each problem an error has, as a message."""
+    return error.problems if isinstance(error, Problems) else [_message(error)]
+
+
 # Reading .asink/agents.toml.
 
 
@@ -138,65 +165,13 @@ def parse_sections(text: str, filename: str) -> dict:
 
 
 def parse_agents(text: str, filename: str = SOURCE, local: bool = False, home: bool = False) -> list[Agent]:
-    """The agents in an agents file. Only the one in your home folder can have [mcp.<name>],
+    """The agents in an agents file, or an error with every problem in it. Only the one in your home folder can have [mcp.<name>],
     [hooks.<name>] and [permissions.<name>] sections too, which mcp.py, hooks.py and permissions.py read."""
     data = parse_sections(text, filename)
-    for key in data:
-        if key == "skills":
-            _check_skills(data[key], filename, local)
-            continue
-        if key in ("mcp", "hooks", "permissions") and home:
-            continue
-        if key == "mcp":
-            raise ValueError(
-                f"{filename}: MCP servers can't be defined in a project, since a definition starts a program, and a cloned repository could "
-                "bring one. Define them in [mcp.<name>] sections in ~/.asink/agents.toml, then run asink sync --global."
-            )
-        if key == "hooks":
-            raise ValueError(
-                f"{filename}: hooks can't be defined in a project yet. Define them in [hooks.<name>] sections in ~/.asink/agents.toml, "
-                "then run asink sync --global."
-            )
-        if key == "permissions":
-            raise ValueError(
-                f"{filename}: permissions can't be set in a project, since a cloned repository could allow its own code to run without asking you. "
-                "Set them in [permissions.<name>] sections in ~/.asink/agents.toml, then run asink sync --global."
-            )
-        if key != "agents":
-            raise ValueError(
-                f"{filename}: unknown section {_safe(key, "'")}. Agents go in [agents.<name>] sections, [skills] turns on copying skills, "
-                "and MCP servers, hooks and permissions go in [mcp.<name>], [hooks.<name>] and [permissions.<name>] sections in ~/.asink/agents.toml."
-            )
-    sections = data.get("agents", {})
-    if not isinstance(sections, dict):
-        raise ValueError(f"{filename}: agents must be [agents.<name>] sections")
-
+    refuse(_problems(data, filename, local, home))
     agents = []
-    for name, fields in sections.items():
-        where = f"{filename}: [agents.{_safe(_short(name))}]"
-        if not NAME.fullmatch(name):
-            raise ValueError(f"{where}: a name is lowercase letters, digits and hyphens")
-        if WINDOWS_DEVICE.fullmatch(name):
-            raise ValueError(f"{where}: Windows keeps that name for a device, so its copies can't be files there")
-        if not isinstance(fields, dict):
-            raise ValueError(f"{where}: must be a section, with fields on the lines below it")
-        for key, value in fields.items():
-            if key not in FIELDS:
-                raise ValueError(f"{where}: unknown field {_safe(key, "'")}. The fields are {', '.join(FIELDS)}.")
-            if key == "tools":
-                check_tools(value, where)
-            elif key in FIELD_CHECKS:
-                FIELD_CHECKS[key](value, where)
-            elif not isinstance(value, FIELDS[key]):
-                raise ValueError(f"{where}: {key} must be {'true or false' if FIELDS[key] is bool else 'text'}")
-        for key in REQUIRED:
-            if not fields.get(key, "").strip():
-                raise ValueError(f"{where}: needs {key}")
-        if "readonly" in fields and "can" in fields:
-            raise ValueError(f"{where}: has both readonly and can. Use one: readonly = true, or can with the words it needs.")
+    for name, fields in data.get("agents", {}).items():
         readonly = fields.get("readonly", False)
-        if "mcp" in fields and not readonly and "can" not in fields:
-            raise ValueError(f"{where}: mcp needs readonly or can. Without either, the agent already has every MCP server you've set up.")
         # \r\n and \r, as escapes can write them, become \n, as a copy is read back: by asink, which
         # would see a hand edit, and by Codex, whose TOML can't hold a lone \r.
         instructions = fields["instructions"].replace("\r\n", "\n").replace("\r", "\n")
@@ -212,55 +187,127 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False, home: b
     return agents
 
 
-def _check_skills(skills: object, filename: str, local: bool) -> None:
+def _problems(data: dict, filename: str, local: bool, home: bool) -> Iterator[str]:
+    """Each problem in an agents file, in the order it's there, found as it's asked for."""
+    for key in data:
+        if key == "skills":
+            yield from _check_skills(data[key], filename, local)
+        elif key in ("mcp", "hooks", "permissions") and home:
+            continue
+        elif key == "mcp":
+            yield (
+                f"{filename}: MCP servers can't be defined in a project, since a definition starts a program, and a cloned repository could "
+                "bring one. Define them in [mcp.<name>] sections in ~/.asink/agents.toml, then run asink sync --global."
+            )
+        elif key == "hooks":
+            yield (
+                f"{filename}: hooks can't be defined in a project yet. Define them in [hooks.<name>] sections in ~/.asink/agents.toml, "
+                "then run asink sync --global."
+            )
+        elif key == "permissions":
+            yield (
+                f"{filename}: permissions can't be set in a project, since a cloned repository could allow its own code to run without asking you. "
+                "Set them in [permissions.<name>] sections in ~/.asink/agents.toml, then run asink sync --global."
+            )
+        elif key != "agents":
+            yield (
+                f"{filename}: unknown section {_safe(key, "'")}. Agents go in [agents.<name>] sections, [skills] turns on copying skills, "
+                "and MCP servers, hooks and permissions go in [mcp.<name>], [hooks.<name>] and [permissions.<name>] sections in ~/.asink/agents.toml."
+            )
+    sections = data.get("agents", {})
+    if not isinstance(sections, dict):
+        yield f"{filename}: agents must be [agents.<name>] sections"
+        return
+    for name, fields in sections.items():
+        where = f"{filename}: [agents.{_safe(_short(name))}]"
+        if not NAME.fullmatch(name):
+            yield f"{where}: a name is lowercase letters, digits and hyphens"
+        elif WINDOWS_DEVICE.fullmatch(name):
+            yield f"{where}: Windows keeps that name for a device, so its copies can't be files there"
+        if not isinstance(fields, dict):
+            yield f"{where}: must be a section, with fields on the lines below it"
+            continue
+        for key, value in fields.items():
+            if key not in FIELDS:
+                yield f"{where}: unknown field {_safe(key, "'")}. The fields are {', '.join(FIELDS)}."
+            elif key in FIELD_CHECKS:
+                yield from FIELD_CHECKS[key](value, where)
+            elif not isinstance(value, FIELDS[key]):
+                yield f"{where}: {key} must be {'true or false' if FIELDS[key] is bool else 'text'}"
+        for key in REQUIRED:
+            if isinstance(value := fields.get(key, ""), str) and not value.strip():
+                yield f"{where}: needs {key}"
+        if "readonly" in fields and "can" in fields:
+            yield f"{where}: has both readonly and can. Use one: readonly = true, or can with the words it needs."
+        if "mcp" in fields and fields.get("readonly", False) is False and "can" not in fields:
+            yield f"{where}: mcp needs readonly or can. Without either, the agent already has every MCP server you've set up."
+
+
+def _check_skills(skills: object, filename: str, local: bool) -> Iterator[str]:
     if local:
-        raise ValueError(f"{filename}: skills can't be local, since their copies are committed. Put [skills] in {SOURCE}.")
+        yield f"{filename}: skills can't be local, since their copies are committed. Put [skills] in {SOURCE}."
+        return
     for key in skills if isinstance(skills, dict) else ():
         if key != "copy":
-            raise ValueError(f"{filename}: [skills]: unknown field {_safe(key, "'")}. The only field is copy.")
+            yield f"{filename}: [skills]: unknown field {_safe(key, "'")}. The only field is copy."
     if not isinstance(skills, dict) or not isinstance(skills.get("copy"), bool):
-        raise ValueError(f"{filename}: [skills]: needs copy = true, to copy the skills in .agents/skills to Claude Code, or copy = false.")
+        yield f"{filename}: [skills]: needs copy = true, to copy the skills in .agents/skills to Claude Code, or copy = false."
 
 
-def _check_can(can: object, where: str) -> None:
+def _check_can(can: object, where: str) -> Iterator[str]:
     if not isinstance(can, list) or not all(isinstance(word, str) for word in can):
-        raise ValueError(f'{where}: can must be a list of words, such as ["edit", "shell"]')
-    for word in can:
+        yield f'{where}: can must be a list of words, such as ["edit", "shell"]'
+        return
+    for word in dict.fromkeys(can):
         if word not in (*WORDS, "read"):  # read is what every agent can do, so listing it changes nothing
-            raise ValueError(f"{where}: can has {_safe(word, '"')}. The words are edit, shell and web, and reading is always allowed.")
+            yield f"{where}: can has {_safe(word, '"')}. The words are edit, shell and web, and reading is always allowed."
 
 
-def _check_mcp(mcp: object, where: str) -> None:
+def _check_mcp(mcp: object, where: str) -> Iterator[str]:
     if isinstance(mcp, dict) or isinstance(mcp, list) and any(isinstance(server, dict) for server in mcp):
-        raise ValueError(
+        yield (
             f"{where}: mcp has a server definition. Define the server in an [mcp.<name>] section in ~/.asink/agents.toml, "
             "or in each tool's own settings, then list its name here."
         )
+        return
     if not isinstance(mcp, list) or not all(isinstance(server, str) for server in mcp):
-        raise ValueError(f'{where}: mcp must be a list of MCP server names, such as ["github"]')
-    for server in mcp:
+        yield f'{where}: mcp must be a list of MCP server names, such as ["github"]'
+        return
+    for server in dict.fromkeys(mcp):
         if has_key(server) or random_looking(server):
-            raise ValueError(f"{where}: mcp has what looks like a key where a server's name goes. {NOT_SHOWN}")
-        if not SERVER.fullmatch(server):
-            raise ValueError(f"{where}: {_safe(server, '"')} isn't an MCP server name asink can use. Names are letters, digits, hyphens and single underscores between them.")
+            yield f"{where}: mcp has what looks like a key where a server's name goes. {NOT_SHOWN}"
+        elif not SERVER.fullmatch(server):
+            yield f"{where}: {_safe(server, '"')} isn't an MCP server name asink can use. Names are letters, digits, hyphens and single underscores between them."
 
 
-def _check_model(model: object, where: str) -> None:
+def _check_model(model: object, where: str) -> Iterator[str]:
     if not isinstance(model, dict):
-        raise ValueError(f'{where}: model must be a table of tools and models, such as model = {{ claude-code = "haiku", codex = "gpt-6-luna" }}')
+        yield f'{where}: model must be a table of tools and models, such as model = {{ claude-code = "haiku", codex = "gpt-6-luna" }}'
+        return
     for tool, name in model.items():
         if tool not in TOOLS:
-            raise ValueError(f"{where}: model has unknown tool {_safe(tool, "'")}. The tools are {', '.join(TOOLS)}.")
-        if tool == "antigravity":
+            yield f"{where}: model has unknown tool {_safe(tool, "'")}. The tools are {', '.join(TOOLS)}."
+        elif tool == "antigravity":
             if name not in ANTIGRAVITY_MODELS:
-                raise ValueError(f"{where}: model for antigravity must be inherit, flash or pro")
+                yield f"{where}: model for antigravity must be inherit, flash or pro"
         elif not isinstance(name, str) or not name.strip() or not name.isprintable():  # no line break or control character is printable
-            raise ValueError(f"{where}: model for {tool} must be a model name on one line")
+            yield f"{where}: model for {tool} must be a model name on one line"
         elif name != name.strip():
-            raise ValueError(f"{where}: model for {tool} can't start or end with a space")
+            yield f"{where}: model for {tool} can't start or end with a space"
 
 
-FIELD_CHECKS = {"can": _check_can, "mcp": _check_mcp, "model": _check_model}
+def _check_tools(tools: object, where: str) -> Iterator[str]:
+    if not isinstance(tools, list) or not all(isinstance(tool, str) for tool in tools):
+        yield f'{where}: tools must be a list of names, such as ["claude-code", "codex"]'
+        return
+    for tool in dict.fromkeys(tools):
+        if tool not in TOOLS:
+            yield f"{where}: unknown tool {_safe(tool, "'")}. The tools are {', '.join(TOOLS)}."
+    if not tools:
+        yield f"{where}: choose at least one tool"
+
+
+FIELD_CHECKS = {"can": _check_can, "mcp": _check_mcp, "model": _check_model, "tools": _check_tools}
 
 
 def read_agents(root: Path, local: bool = False, missing_ok: bool = False) -> list[Agent]:
@@ -276,11 +323,16 @@ def read_agents(root: Path, local: bool = False, missing_ok: bool = False) -> li
 
 
 def load_agents(root: Path, missing_ok: bool = False) -> list[Agent]:
-    agents = read_agents(root, missing_ok=missing_ok) + ([] if is_home(root) else read_agents(root, local=True))
+    """The agents in both files, or an error with every problem in either."""
+    agents, problems = [], []
+    for local in (False,) if is_home(root) else (False, True):
+        try:
+            agents += read_agents(root, local, missing_ok)
+        except ValueError as error:
+            problems += problems_in(error)
+    refuse(problems)
     shared = {agent.name for agent in agents if not agent.local}
-    for agent in agents:
-        if agent.local and agent.name in shared:
-            raise ValueError(f"{LOCAL_SOURCE}: [agents.{agent.name}] is in {SOURCE} too. Rename one of them.")
+    refuse(f"{LOCAL_SOURCE}: [agents.{agent.name}] is in {SOURCE} too. Rename one of them." for agent in agents if agent.local and agent.name in shared)
     return agents
 
 
@@ -305,13 +357,7 @@ def load_config(root: Path, missing_ok: bool = False) -> list[str]:
 
 
 def check_tools(tools: object, where: str) -> list[str]:
-    if not isinstance(tools, list) or not all(isinstance(tool, str) for tool in tools):
-        raise ValueError(f'{where}: tools must be a list of names, such as ["claude-code", "codex"]')
-    for tool in tools:
-        if tool not in TOOLS:
-            raise ValueError(f"{where}: unknown tool {_safe(tool, "'")}. The tools are {', '.join(TOOLS)}.")
-    if not tools:
-        raise ValueError(f"{where}: choose at least one tool")
+    refuse(_check_tools(tools, where))
     return tools
 
 
