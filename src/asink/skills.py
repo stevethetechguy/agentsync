@@ -8,11 +8,10 @@ import json
 import os
 import re
 import time
-import unicodedata
 from pathlib import Path
 
 from .paths import SKILL_COPIES, _apply, _command, _contents, _copy_folders, _from_home, _inside, _is_link, _message, _named, _real, _remove, _write
-from .source import CONFIG, CONFLICT_MARKER, NAME, SOURCE, WINDOWS_DEVICE, _read_source, parse_sections
+from .source import CONFIG, CONFLICT_MARKER, NAME, SOURCE, WINDOWS_DEVICE, _read_source, hidden_characters, named_character, parse_sections
 
 SKILLS = ".agents/skills"
 SKILL_FILE = "SKILL.md"
@@ -36,6 +35,7 @@ RUNS = re.compile(
 )
 # @path, which makes Claude Code put a file into the skill's text.
 MENTION = re.compile(r"""(?<![A-Za-z0-9_@])@(?:"([^"\n]*)|((?:\\.|[^\s"'`()<>\[\]{},;@\\])+|\\\S*))""")
+READ = (".md", ".txt")  # the files of a skill that are text for the AI to read
 # What can't be anywhere in a skill, and why.
 REFUSED = {
     ".claude": "Claude Code can load skills from it that asink hasn't checked",
@@ -155,6 +155,9 @@ def _check_skill(name: str, where: str, files: Files) -> None:
     if fields["name"] != name:
         raise ValueError(f"{where}: name is {_named(fields['name'], chr(34))}, but its folder is {name}, and tools differ in which they use. Make them the same.")
     _check_loads(where, text, files)
+    for rel, (data, _) in files.items():  # not its other files, such as scripts, which may need such a character
+        if rel.casefold().endswith(READ) and (problem := next(hidden_characters(data.decode("utf-8", "replace").removeprefix("\ufeff"), ""), None)):
+            raise ValueError(f"{_named(f'{SKILLS}/{name}/{rel}')}: {problem}")
 
 
 def _check_loads(where: str, text: str, files: Files) -> None:
@@ -230,7 +233,7 @@ def _fields(where: str, lines: list[str]) -> dict[str, str]:
         if not line.strip(" "):
             continue
         if odd := next((char for char in line if not char.isprintable()), None):  # such as a tab, or a line break only some readers see
-            what = {"\t": "a tab", "\r": "a carriage return"}.get(odd, f"the invisible character U+{ord(odd):04X}{f' ({unicodedata.name(odd)})' if unicodedata.name(odd, '') else ''}")
+            what = {"\t": "a tab", "\r": "a carriage return"}.get(odd, named_character(odd))
             joined = " Emoji such as families are joined by it." if odd == "\u200d" else ""
             raise ValueError(f"{where}: line {number} has {what}, which tools can read differently.{joined} Take it out, or use a plain space.")
         found = FIELD.fullmatch(line.rstrip(" "))

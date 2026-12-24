@@ -45,6 +45,19 @@ SERVER = re.compile(r"[A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*")
 # Inside an instructions block, these lines would still be valid TOML, so they're checked first.
 CONFLICT_MARKER = re.compile(r"^(<{7}|>{7})( |$)", re.MULTILINE)
 
+# Characters a person can't see but an AI reads, which can hide words from whoever reviews an agent: controls but for tabs and line breaks,
+# those that change the text's direction, Unicode's tags, and others with no width, or blank. Some are part of ordinary text, so each of
+# these is fine once: after a letter in a script from Arabic to Khmer and the like, one that shapes or splits words; between two emoji, the
+# one that joins them; and after a symbol, one that picks how it's drawn.
+_LETTERS = r"\u0620-\u109f\u1780-\u17b3\u17b6-\u17ff\u1820-\u18aa\u1900-\u1cff\ua800-\uabff\U00011000-\U00011fff"
+_EMOJI = r"\u2190-\u21ff\u2300-\u23ff\u2460-\u27bf\u2900-\u2bff\U0001f000-\U0001faff"
+HIDDEN = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f"
+    r"\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]"
+    rf"(?<![{_LETTERS}][\u200b-\u200d\u180b-\u180f])(?<![{_EMOJI}\ufe0f]\u200d(?=[{_EMOJI}]))"
+    rf"(?<![#*0-9\u00a9\u00ae\u203c\u2049\u2122\u2139\u3030\u303d\u3297\u3299{_EMOJI}][\ufe0e\ufe0f])"
+)
+
 # How keys that services give out start. No list can be complete.
 KEY = re.compile(
     r"(?<![A-Za-z0-9])(?:gh[opusr]_[A-Za-z0-9]{8}|github_pat_\w{8}|glpat-[\w-]{8}|xox[a-z]-[\w-]{8}|shp(?:at|ca|pa|ss)_[A-Za-z0-9]{8}"
@@ -78,6 +91,27 @@ def _safe(name: str, quote: str = "") -> str:
     refusing one, so any long run of letters and digits counts."""
     hidden = has_key(name) or UUID.search(name) or re.search(r"(?=[A-Za-z]{0,15}\d)[A-Za-z0-9]{16}", name)
     return "(not shown, in case it's a key)" if hidden else _named(name, quote)
+
+
+def named_character(char: str) -> str:
+    """A character you can't see, by its code and its name in Unicode, if it has one."""
+    import unicodedata  # only here, since asink hook loads this module before every shell command
+
+    name = unicodedata.name(char, "")
+    return f"the invisible character U+{ord(char):04X}{f' ({name})' if name else ''}"
+
+
+def hidden_characters(text: str, where: str) -> Iterator[str]:
+    """A problem for each line of text with HIDDEN characters in it. where is what the text is, for "line 2 of instructions"."""
+    line, start, found = 1, 0, HIDDEN.search(text)
+    while found:
+        line += text.count("\n", start, found.start())
+        start = text.find("\n", found.start())
+        start = len(text) if start < 0 else start
+        more = sum(1 for _ in HIDDEN.finditer(text, found.end(), start))
+        others = f", and {more:,} more like it" if more else ""
+        yield f"line {line}{where} has {named_character(found.group())}{others}, which an AI reads but you can't see. Take {'them' if more else 'it'} out."
+        found = HIDDEN.search(text, start)
 
 
 def toml_reason(error: Exception) -> str:
@@ -234,6 +268,8 @@ def _problems(data: dict, filename: str, local: bool, home: bool) -> Iterator[st
                 yield from FIELD_CHECKS[key](value, where)
             elif not isinstance(value, FIELDS[key]):
                 yield f"{where}: {key} must be {'true or false' if FIELDS[key] is bool else 'text'}"
+            elif FIELDS[key] is str:
+                yield from (f"{where}: {problem}" for problem in hidden_characters(value, f" of {key}"))
         for key in REQUIRED:
             if isinstance(value := fields.get(key, ""), str) and not value.strip():
                 yield f"{where}: needs {key}"

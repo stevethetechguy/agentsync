@@ -80,6 +80,7 @@ asink is a command-line program that one person runs on their own computer, with
 | A skill gives itself power: tools without asking, hooks, a command that runs as it loads | Only shared fields are allowed. Commands Claude Code runs on loading, and `.claude` and `.claude-plugin` folders, are errors. | Mitigated |
 | A skill pulls a file from outside itself into the AI's context with `@path` | Refused where Claude Code is known or likely to read one. The rest is in the README. | Partly |
 | Text in an agent or skill steers the AI | None. It's instructions, and asink copies it as written. | Open |
+| Text in an agent or skill hides words from whoever reviews it, but not from the AI | Characters you can't see are refused in an agent's text, and in a skill's `.md` and `.txt` files: controls, those that change the text's direction, Unicode's tags, and others with no width. Those that emoji and some scripts need are allowed one at a time, where they belong, so a few bits a letter can still hide there. asink doesn't look in a skill's other files, or for letters that look alike. | Partly |
 | A name or path adds lines or terminal codes to asink's messages | Anything that isn't plain is quoted and escaped | Mitigated |
 
 ### MCP servers (B4)
@@ -178,6 +179,7 @@ Your own hooks are in your home folder only. They run before a shell command, an
 | Running a project's program by name | `_find_program` in `paths.py` | Tests with a program of the same name in the current folder |
 | Losing your files | Headers, fingerprints, and the records of MCP servers and permissions | Tests that edit, add and interrupt |
 | Injected fields and text | A closed list of fields, one escaping function per format, `_named` and `escaped` | Tests with hostile values |
+| Hidden text | `HIDDEN` in `source.py` | Tests that each kind is refused, and that ordinary text in several scripts is copied |
 | Limits a tool can't enforce | The `LIMITS` table in `cli.py` | A test for each row. Checked in the real tools on each release. |
 | Power from a project | MCP servers, hooks and permissions are refused outside your home folder | Tests |
 | Home settings changed behind your back | MCP servers, hook entries and permissions change only when you run asink, and permissions loosen only in a terminal of your own | Tests that a hook changes none of them, and of each way to loosen a rule |

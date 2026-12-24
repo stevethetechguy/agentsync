@@ -229,7 +229,7 @@ def full(text):
 
 
 @pytest.mark.parametrize("body", [
-    full("`") + "a!", full("``` ") + "a!", full("~") + "a!", full("` `\0") + "a!", full("$1") + "!@", "@" + full(".") + "a", full(" ") + "a", full("!"),
+    full("`") + "a!", full("``` ") + "a!", full("~") + "a!", full("` `$1") + "a!", full("$1") + "!@", "@" + full(".") + "a", full(" ") + "a", full("!"),
 ], ids=lambda text: ascii(text[:12]))
 def test_a_skill_that_is_slow_to_check_is_copied_quickly(tmp_path, body):
     root = with_skills(tmp_path)
@@ -273,6 +273,20 @@ def test_too_many_names_left_open_on_a_line_are_an_error(tmp_path, start, end):
     sync(root)
     put(root, text=REVIEW + "!" + start * 21)
     refused(root, f"SKILL\\.md: line 7 has too many of {re.escape(start)} with no {end} after them for asink to check\\. The limit is 20\\.")
+
+
+@pytest.mark.parametrize("rel", ["SKILL.md", "references/STYLE.MD", "notes.txt"])
+def test_a_character_you_cant_see_is_refused(tmp_path, rel):
+    root = with_skills(tmp_path)
+    fine = "\u0645\u06cc\u200c\u062e \U0001f468\u200d\U0001f469\t\u2764\ufe0f\n"  # as in any text
+    folder = put(root, text=REVIEW + fine, **{"references/STYLE.MD": ("\ufeff" + fine).encode(), "notes.txt": fine.encode(), "run.sh": b"printf '\x1b[2J'\n"})
+    sync(root)
+    assert check(root) == []
+    file = folder / rel
+    file.write_bytes(file.read_bytes() + "a\U000e0041\U000e0042\n".encode())
+    line = file.read_bytes().count(b"\n")
+    refused(root, rf"^\.agents/skills/review/{re.escape(rel)}: line {line} has the invisible character U\+E0041 \(TAG LATIN CAPITAL LETTER A\), and 1 more like it, "
+                  r"which an AI reads but you can't see\. Take them out\.$")
 
 
 def test_the_shared_fields_are_copied(tmp_path):
