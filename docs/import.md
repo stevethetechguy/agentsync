@@ -43,7 +43,7 @@ An agent is checked already if it would keep every limit it has. Read the line o
 | `would also get WebFetch` | The agent could use a tool it can't use now. asink's `web` gives both searching and fetching, for example. |
 | `would lose maxTurns` | asink can't write that field, and it may be a limit. This includes any field asink doesn't know. |
 | `"Bash(git *)" already allows every command in Claude Code, and so would this` | You may have meant a limit, but Claude Code ignores what's in the brackets there. |
-| `in Grok Build it gives no shell today, and would` | Grok Build reads `.claude/agents/` too, and there `Bash(git *)` gives no commands at all. asink writes `Bash`, which gives all of them. |
+| `in Grok Build it gives no shell today, and would` | The `grok` command line reads `.claude/agents/` too, and there `Bash(git *)` gives no commands at all. asink writes `Bash`, which gives all of them. |
 | `sandbox_mode = "read-only" does nothing in Codex today, and would go` | The same, in Codex. The line says how to get that limit from asink. |
 | `Grok Build would also read Claude Code's copy, without all its limits` | Grok Build reads `.claude/agents/` too, and this agent wasn't there before. |
 

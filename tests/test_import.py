@@ -278,6 +278,8 @@ def test_grok_build_is_named_only_where_its_shell_is_new(tmp_path):
     _, checked, line = one(tmp_path, CLAUDE, md(fields="tools: Read, Bash(git *)"), ("claude-code", "codex"))
     assert not checked and says in line and "Grok Build" not in line
     assert "gives no shell" not in one(tmp_path, CLAUDE, md(fields="tools: Read(./src/**)"))[2]
+    for plain in ("Bash, Bash(git *)", "Bash(git *), PowerShell"):  # which gives it a shell there today
+        assert "gives no shell" not in one(tmp_path, CLAUDE, md(fields=f"tools: Read, {plain}"))[2]
 
 
 @pytest.mark.parametrize("name", ["reviewer.md", "code_review.md"])  # replaced by its copy, or removed

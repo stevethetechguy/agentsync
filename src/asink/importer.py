@@ -331,7 +331,8 @@ def _limits(fmt: str, value: str | list[str], tools: list[str]) -> tuple[tuple[s
             rest.pop(name)
             if "(" in base[name]:
                 changes.append(f"{_safe(_short(base[name]), chr(34))} already allows every {EVERY[word]} in Claude Code, and so would this")
-                if word == "shell" and "grok-build" in tools:  # which reads Claude Code's folder, and knows only the plain name
+                # Grok Build reads Claude Code's folder, and knows only the plain name, so one of those in the list gives it a shell already.
+                if word == "shell" and "grok-build" in tools and not any(one in grants[word] for part in parts for one in TOOL_NAME[fmt].findall(part)):
                     changes.append("in Grok Build it gives no shell today, and would")
         can += [word] if listed and word != "read" else []
         if (listed or word == "read") and not any(way <= base.keys() for way in ENOUGH[fmt][word]):
