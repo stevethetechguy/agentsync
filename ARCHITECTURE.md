@@ -12,9 +12,9 @@ It describes:
 - Permission rules for each tool's main AI, **approved on 2026-12-23. Step 1, command rules at home, is built, on 2026-12-23, and the rest isn't**. The owner decided P1 to P9, each as recommended. It's all in one section, [Permissions](#permissions). PT1 to PT4 are answered, and PT5 to PT7 are open.
 - MCP servers you define once for every tool, **approved on 2026-12-23, and built** in [#46](https://github.com/stevethetechguy/asink-cli/pull/46), with a follow-up in [#49](https://github.com/stevethetechguy/asink-cli/pull/49). The owner decided M1 to M8, each as recommended. It's all in one section, [MCP servers](#mcp-servers). MT1 and MT3 are answered, and MT4 in part. MT2, MT5, MT6 and MT7 are still open.
 - What else the tools share, **approved on 2026-12-23**. Skills are built, in [#47](https://github.com/stevethetechguy/asink-cli/pull/47). It covers skills, slash commands, ignore files, project instructions, and the rules every synced thing must keep. It's all in one section, [Skills and the rest](#skills-and-the-rest). The owner decided S1 to S6, each as recommended. ST1 is answered, and ST2 to ST4 are still open.
-- Importing the agents you already have, **proposed on 2026-12-23, not accepted, and not built**. It's all in one section, [Importing agents](#importing-agents). IM1 to IM7 are open.
+- Importing the agents you already have, **approved on 2026-12-23, and not built**. The owner decided IM1 to IM7, each as recommended. It's all in one section, [Importing agents](#importing-agents). IM8 is open.
 
-**Release order, decided by the owner:** 0.15.1 first, then 0.16.0, both released, then MCP servers, then skills, then hooks, then packages (sharing agents between projects, with a lock file). MCP servers (M8) and skills (S6) went ahead of hooks on 2026-12-23. Permissions come after hooks (P9), before or after packages. 0.17.0 releases MCP servers, skills, and step 1 of hooks and of permissions together. 0.15.1 makes asink's own global sync entries name its Python by an absolute path, as the hooks design worked out, ahead of hooks; the owner chose to release 0.15.0 as it was and fix this there. Hooks use the same form. The hooks design builds on 0.16.0's `can` words and its strict rule, which are in the code now. Packages bring no hooks in their first release.
+**Release order, decided by the owner:** 0.15.1 first, then 0.16.0, both released, then MCP servers, then skills, then hooks, then packages (sharing agents between projects, with a lock file). MCP servers (M8) and skills (S6) went ahead of hooks on 2026-12-23. Importing agents comes next, before hooks step 2 (IM7). Permissions come after hooks (P9), before or after packages. 0.17.0 releases MCP servers, skills, and step 1 of hooks and of permissions together. 0.15.1 makes asink's own global sync entries name its Python by an absolute path, as the hooks design worked out, ahead of hooks; the owner chose to release 0.15.0 as it was and fix this there. Hooks use the same form. The hooks design builds on 0.16.0's `can` words and its strict rule, which are in the code now. Packages bring no hooks in their first release.
 
 The diagrams are in [`diagrams/`](diagrams), in PlantUML. Render them with `plantuml diagrams/*.puml`.
 
@@ -26,7 +26,7 @@ The diagrams are in [`diagrams/`](diagrams), in PlantUML. Render them with `plan
 | `04-sync-sequence.puml` | A sync from a tool's hook, with every error branch |
 | `04-hook-sequence.puml` | **Hooks:** a hook that can block a tool call, with every error branch |
 | `05-mcp-sequence.puml` | **MCP servers:** a global sync, with its error branches |
-| `06-import-sequence.puml` | **Import, proposed:** what it writes and in what order, with its error branches |
+| `06-import-sequence.puml` | **Import, not built:** what it writes and in what order, with its error branches |
 
 ## Where to start
 
@@ -39,9 +39,9 @@ For whoever picks this up next. As of 2026-12-23, in build order:
 | 3 | MCP servers at home | Built, released in 0.17.0 ([#46](https://github.com/stevethetechguy/asink-cli/pull/46), [#49](https://github.com/stevethetechguy/asink-cli/pull/49)) | [MCP servers](#mcp-servers) | MT2, MT5, MT6, MT7, and the rest of MT4 |
 | 4 | Skills | Built, released in 0.17.0 ([#47](https://github.com/stevethetechguy/asink-cli/pull/47)) | [Skills](#skills) | ST2, ST3 |
 | 5 | Hooks, step 1: at home, block a shell command | Built, released in 0.17.0, macOS and Linux only | [A smaller phase 1](#a-smaller-phase-1), [Approving hooks](#approving-hooks-h1), then the rest of [Hooks](#hooks) | T17, before Windows. |
-| 6 | Hooks, steps 2 to 4 | Approved, not started | The same | For step 4, the three points in [Approving hooks](#approving-hooks-h1) |
-| 7 | Permissions, step 1: command rules at home. Then in projects. | Step 1: built, released in 0.17.0. In projects: not started. | [Permissions](#permissions) | PT6, PT7 |
-| | Importing agents | Proposed, not accepted | [Importing agents](#importing-agents) | IM1 to IM7, then IT1 to IT4 |
+| 6 | Importing agents | Approved, not started | [Importing agents](#importing-agents) | IM8, then IT1 to IT4 |
+| 7 | Hooks, steps 2 to 4 | Approved, not started | [A smaller phase 1](#a-smaller-phase-1), then the rest of [Hooks](#hooks) | For step 4, the three points in [Approving hooks](#approving-hooks-h1) |
+| 8 | Permissions, step 1: command rules at home. Then in projects. | Step 1: built, released in 0.17.0. In projects: not started. | [Permissions](#permissions) | PT6, PT7 |
 | | Packages | Not designed. After hooks. | "Packages" in [Open questions](#open-questions) | |
 
 - **The designs:** MCP servers (#43) are merged. #45 holds the rest: skills (#44) and hooks.
@@ -1481,7 +1481,7 @@ Decided by the owner on 2026-12-23, each as recommended.
 
 ## Importing agents
 
-**Proposed on 2026-12-23. Not accepted, and nothing is built.** The owner decides [IM1 to IM7](#decisions-im1-to-im7) first. `asink import` takes the agents you already have in your tools' folders and puts them in `.asink/agents.toml`, so you don't retype them.
+**Approved on 2026-12-23, with IM1 to IM7 decided as recommended. Not built.** [IM8](#decisions-im1-to-im7), on private agents, is still open. `asink import` takes the agents you already have in your tools' folders and puts them in `.asink/agents.toml`, so you don't retype them.
 
 Marks as in [Permissions](#what-each-tool-supports): **D** docs, **S** source, **T** tested here, **?** unknown.
 
@@ -1489,7 +1489,7 @@ Marks as in [Permissions](#what-each-tool-supports): **D** docs, **S** source, *
 
 1. You run `asink init` as today. If it finds agents that aren't asink's, it ends with a note that names `asink import`.
 2. `asink import` reads the agents in the folders of the tools in `config.toml`, and says what it found.
-3. In a terminal, you check the ones asink should take over. Those that keep every limit are checked already.
+3. In a terminal, you check the ones asink should take over. Those that keep every limit are checked already, but for a [private one](#private-agents-and-git).
 4. asink saves each original in `.asink/imported/`, adds the agents to `agents.toml`, and replaces the originals with its copies.
 
 `asink import --global` does the same for your home folder. An import never takes agents from one to the other.
@@ -1584,15 +1584,29 @@ They can't just stay. Tested with 0.18.0's code:
 | B. Replace them once you say yes | Least to clean up | In your home folder there's often no git to bring one back |
 | **C. Save them first, then replace** (IM1) | You can always go back, and it works at once | A folder to delete later |
 
-**The saved files** go to `.asink/imported/`, at the same path as before, byte for byte and with the same mode. No tool reads agents there. asink never deletes them, and never writes over one: if a different file is already there, that agent is left out. git shows the folder as new until you delete or commit it.
+**The saved files** go to `.asink/imported/`, at the same path as before, byte for byte and with the same mode. No tool reads agents there. asink never deletes them, and never writes over one: if a different file is already there, that agent is left out.
 
 **The order of writing,** so that stopping anywhere loses nothing. [`06-import-sequence.puml`](diagrams/06-import-sequence.puml) shows it.
 1. Work out everything, and run `plan()` on the result. Any problem stops here, with nothing changed.
-2. Save the originals.
+2. Save the originals, after the folder's `.gitignore`.
 3. Write `agents.toml`.
 4. Read each original again. If one changed, stop. Then write the copies, and remove an original whose file name differs.
 
 If it stops after step 3, `sync` gives the "no asink header" error for the originals in its way, and running `asink import` again finishes: an agent that's already in `agents.toml` with the same content only has its original replaced.
+
+### Private agents and git
+
+**`.asink/imported/` is never for git.** asink puts a `.gitignore` holding `*` in it before anything else, so git ignores the whole folder, and your own `.gitignore` doesn't change (tested). Two things to do, which the docs say too:
+- **Commit** `agents.toml` and the copies.
+- **Delete** `.asink/imported/` once the new copies work. `git clean -x` deletes it too, so it isn't a lasting backup.
+
+**A private agent would become a shared one.** If git ignores `.claude/agents/mine.md`, importing it puts its text in `agents.toml`, and in copies in every tool's folder, all of which you commit. The home folder has no such problem.
+
+Recommended (IM8), in a project with a `.git`:
+- asink asks git which of the files it ignores. Those boxes aren't checked, and the line says `private: git ignores it, and agents.toml is committed`. To keep one private, write it in `.asink/agents.local.toml` by hand.
+- An agent found in several tools counts as private if any of its files is.
+- If git can't be asked, no box is checked, and asink says why.
+- **The command** is `git -c core.fsmonitor=false check-ignore -z --stdin`, with git found by `_find_program`. Without that option, git ran a program named in the repository's own settings (tested). A file git tracks isn't reported, even if a pattern matches it (tested).
 
 ### The same agent in several tools
 
@@ -1606,6 +1620,14 @@ If it stops after step 3, `sync` gives the "no asink header" error for the origi
 | Two files in one tool with the same name | Both left out |
 
 In the second row, nothing is overwritten and no question is needed. To join them later, delete the other file and edit `tools`. This row is also what happens when Claude Code's agent has a tool list and Codex's twin can't: Codex keeps its own.
+
+### Agents that are left out
+
+Each gets one line, `left out  <its file>: <why>. <the fix>`, with its first problem only, as for skills.
+- **The limits are those of [Errors](#errors):** at most 20 lines, then one that says how many more there are, and 2,000 characters each.
+- **They aren't an error.** The other agents go on, so these lines don't go through `refuse`, which raises. The exit code is 0 if the import went through.
+- **What stops the whole import** does go through it: a problem in your own `agents.toml`, found before any question is asked, or one from `plan()`. Each problem gets its line, and the exit code is 1.
+- **A bug in asink** exits with 70, as everywhere. The order of writing above still holds, so the originals are safe.
 
 ### In a terminal, and outside one
 
@@ -1621,11 +1643,12 @@ In the second row, nothing is overwritten and no question is needed. To join the
 **Reading.** Python has no YAML reader. asink reads the plain form its skills code reads now: `name: value` on one line, in quotes if it needs them, plus a list for `tools`. Anything else leaves the agent out, with the line's number. A guess could miss a limit that the tool sees. Codex's files are TOML, read by `load_toml`.
 
 **Writing.** asink adds the new sections at the end of `agents.toml`, and changes no byte above them, so your comments and line endings stay.
-- **Text goes in `'''`.** If it has `'''` or a control character in it, it goes in `"""` with escapes, as Codex's copies do.
+- **Text goes in `'''`.** If it has `'''` or a form feed in it, it goes in `"""` with escapes, as Codex's copies do.
 - **Checked before writing,** as for Codex's settings: the new file, read with `parse_agents`, must give your old agents unchanged plus exactly the new ones. So `agents = {...}` on one line, which can't be added to, is an error and not a broken file.
-- **The rules for text are the ones `agents.toml` has.** What it refuses, import leaves out. That will include the hidden characters of [#29](https://github.com/stevethetechguy/asink-cli/issues/29).
+- **The rules for text are the ones `agents.toml` has.** What it refuses, import leaves out.
+- **Characters you can't see are found in the original,** before `parse_agents` sees them, so the line number is the one in your file. For Markdown, that's the skills code's `_check_text` on the whole file, after a check that it's UTF-8. For Codex, it's `hidden_characters` on each value, since TOML can write one as an escape.
 
-Tested: the text of all 407 samples came back exactly, but for spaces at line ends and blank lines at either end, and so did made-up text with `'''`, `"""`, `\`, escape codes and U+2028. No sample had `'''` in it.
+Tested with [#60](https://github.com/stevethetechguy/asink-cli/pull/60)'s code: the text of all 407 Markdown and 179 Codex samples came back exactly, but for spaces at line ends and blank lines at either end, and none was refused. So did made-up text with `'''`, `"""`, `\` and a form feed. Escape codes and U+2028 were refused.
 
 ### Threats to import
 
@@ -1637,8 +1660,11 @@ A cloned repository controls every file import reads there.
 | A file swapped while it's read, a pipe, or a huge file | `_contents`: one open, no link followed, regular files only, up to 1 MiB. **New:** at most 1,000 files in a folder. The new `agents.toml` must stay under 1 MiB. |
 | Slow YAML or TOML | One line at a time, with the skills code's patterns. `load_toml` limits TOML. |
 | A field hides from asink, so a limit is lost | The strict reader, and unknown fields count as limits |
+| Text hidden from you, but not from the AI | Refused, as in `agents.toml` ([above](#reading-and-writing-the-text)) |
+| A flood of problems | 20 lines at most, and one for each agent |
+| The repository's git settings run a program | `core.fsmonitor=false`, if IM8 is (a) or (b) |
 | A name, path or field adds lines or terminal codes to the list | `_safe`, `_named` and `shown`. Import never prints a description, an instruction or a field's value it doesn't know. |
-| **Injected text spreads from one tool to five** | **Nothing stops it,** as for any agent asink copies. You choose each one by name and path. The README should say to read an agent from a project you didn't write before you check it. |
+| **Injected text spreads from one tool to five** | **Nothing stops it,** as for any agent asink copies. You choose each one by name and path. The docs should say to read an agent from a project you didn't write before you import it. |
 | A project's agent reaches your home folder | It can't: `--global` reads only your home folder |
 | Your work is lost | Saved first, checked again before it's replaced, never overwritten |
 
@@ -1646,14 +1672,14 @@ A cloned repository controls every file import reads there.
 
 | Component | Responsibility | Interface | Depends on | Failure mode |
 |---|---|---|---|---|
-| Importer (`importer.py`, new, below `skills.py`) | Reads agents in the tools' formats, and works out what each becomes and what it would gain or lose. | `find_agents(root, tools)`, `added_text(text, agents)` | Source reader, Path guard, the skills code's `FIELD` and `VALUE` | An agent it can't read is left out and named. The others go on. |
+| Importer (`importer.py`, new, below `skills.py`) | Reads agents in the tools' formats, and works out what each becomes and what it would gain or lose. | `find_agents(root, tools)`, `added_text(text, agents)` | Source reader, Path guard, the skills code's `FIELD`, `VALUE` and `_check_text` | An agent it can't read is left out and named. The others go on. |
 | Command line | Asks, then makes the changes in order | `asink import [--global]` | Importer, Planner, Writer, questionary | One message, exit 1. Nothing is lost. |
 | Planner | Takes agents that aren't on disk yet, and the originals it may replace | Two more arguments to `plan()` | as now | A wrong entry in the second would overwrite a file of yours. So only import passes it, and only files it has saved. |
 
-- **The `GRANTS` and `LIMITS` tables** move from `cli.py` to `source.py`, so `importer.py` can read them. That waits for the work on #26 to #29 and #32.
+- **The `GRANTS` and `LIMITS` tables** move from `cli.py` to `source.py`, so `importer.py` can read them. `_check_limits` stays, and yields its problems to `refuse` as now.
 - **I2 needs a line** under [What every synced thing must keep](#what-every-synced-thing-must-keep): import is the one command that replaces your files, once you say so, and it saves them first.
 - **`THREAT-MODEL.md`** gets the table above, in the pull request that builds this.
-- **Size:** about 250 lines, and about 350 of tests (an estimate). No new dependency.
+- **Size:** about 270 lines, with IM8 as recommended, and about 370 of tests (an estimate). No new dependency.
 
 **Later, if people ask:**
 - Agents in subfolders. The first version says how many it saw and didn't read.
@@ -1666,9 +1692,9 @@ A cloned repository controls every file import reads there.
 
 ### Decisions IM1 to IM7
 
-**Open.** Each needs the owner.
+Decided by the owner on 2026-12-23, each as recommended.
 
-| # | Decision | Options | Recommended |
+| # | Decision | Options | Chosen |
 |---|---|---|---|
 | IM1 | What happens to the originals? | (a) Save them in `.asink/imported/`, then replace them. (b) Replace them, with no copy. (c) Leave them, with instructions. | **(a).** Nothing is lost, and the tools work at once. Cost: a folder to delete later. |
 | IM2 | An agent that would get more, or lose a limit? | (a) Offer it unchecked, with what changes. (b) Never import it. (c) Import it, with a note. | **(a).** You choose each one, knowingly. Cost: someone can check a box without reading it. (b) is stricter, but leaves out more than half of the Codex sample. |
@@ -1677,6 +1703,12 @@ A cloned repository controls every file import reads there.
 | IM5 | Can it run outside a terminal, or by an AI? | (a) It only shows the list. (b) A `--yes` option. | **(a).** It replaces your files. Cost: no scripted import. |
 | IM6 | How do we read YAML? | (a) Only the plain form, with our own code. (b) Add PyYAML. | **(a).** It read 92% of the sample, with nothing new to trust. Cost: some people edit a line first. |
 | IM7 | When do we build it? | (a) Next, before hooks step 2. (b) After hooks and permissions. | **(a).** New users meet this first. Cost: hooks steps 2 to 4 wait. |
+
+**Open, for the owner:**
+
+| # | Decision | Options | Recommended |
+|---|---|---|---|
+| IM8 | An agent that git ignores, so it's private? | (a) Ask git, and offer it unchecked, saying it would be committed. (b) Ask git, and put it in `agents.local.toml`. (c) Don't look, and say so in the docs. | **(a).** Nothing private is shared by accident, and it's about 20 lines. Cost: asink runs `git`, which it never has, and you move a private agent to `agents.local.toml` by hand. (b) is the better end, and can come later. |
 
 ### Before import is built
 
@@ -1691,7 +1723,7 @@ A cloned repository controls every file import reads there.
 
 ## Decision record
 
-The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by one, each as recommended. The other hooks rows came with the approval of the design. The rows marked P1 to P9, who can loosen a permission rule, `cwd`, F1, M1 to M8, S1 to S6 and H1 to H5 were decided on 2026-12-23.
+The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by one, each as recommended. The other hooks rows came with the approval of the design. The rows marked P1 to P9, who can loosen a permission rule, `cwd`, F1, M1 to M8, S1 to S6, H1 to H5 and IM1 to IM7 were decided on 2026-12-23.
 
 | Decision | Chosen | Alternatives | Rationale | Cost accepted |
 |---|---|---|---|---|
@@ -1769,6 +1801,11 @@ The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by o
 | The first release of hooks (H5, decided 2026-12-23) | Step 1: at home, `before-tool`, `shell`, block | Steps 1 to 3; all of phase 1 | A working guard soon, to learn from | More releases |
 | Personal instructions (S5, decided 2026-12-23) | Later | Now | Most people already have those files, so asink would mostly find yours and stop | You keep them in step by hand |
 | When skills are built (S6, decided 2026-12-23) | After MCP servers, before hooks | After hooks; after permissions | Small, and it reuses the agents' code | Hooks wait a little longer |
+| Agents you already have (IM1, IM3, decided 2026-12-23) | `asink import` saves the originals in `.asink/imported/`, then replaces them. Where tools differ, it takes the first tool's and leaves the others. | Replace with no copy; leave them, with instructions; ask which one | Left in place, they stop every sync, or define the agent twice unseen | A folder to delete later. Differing versions stay out of asink until you join them. |
+| An imported agent that would get more, or lose a limit (IM2, decided 2026-12-23) | Offered unchecked, with what changes | Never import it; import it with a note | Each one is your choice, and no limit goes in silence | Someone can check a box without reading it |
+| Where import runs (IM4, IM5, decided 2026-12-23) | Only in your own terminal. Elsewhere it shows the list. `init` prints a note. | `--yes`; a question in `init` | It replaces files you wrote | No scripted import, and one more command |
+| Reading YAML for import (IM6, decided 2026-12-23) | Only the plain form, with asink's own code | PyYAML | No new dependency, and a limit asink can't read is never guessed at | Some people edit a line first |
+| When import is built (IM7, decided 2026-12-23) | Next, before hooks step 2 | After hooks and permissions | New users meet this first | Hooks steps 2 to 4 wait |
 
 ## Security
 
@@ -1920,7 +1957,9 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 | PT5 to PT7 | The [checks in the real tools](#before-its-built) for permissions that are still open: the Agents Window, Antigravity's App and what its CLI does when it saves a setting, and Windows | Before permissions are released, PT6 above all | Each tool's row in the rules table, and `partial` |
 | S1 to S6 | Whether and how asink syncs [skills](#skills-and-the-rest) | Answered on 2026-12-23: the owner approved [S1 to S6](#decisions-s1-to-s6). | Nothing more |
 | ST2 to ST4 | The [checks in the real tools](#before-skills-are-built) for skills and `AGENTS.md` | Before skills are released. ST1 was answered on 2026-12-23, and ST3 for two tools. | Where skills reach, and the README |
-| IM1 to IM7 | Whether and how asink [imports the agents you already have](#decisions-im1-to-im7) | The owner, before anything is built | The whole design, and when it's built |
+| IM1 to IM7 | Whether and how asink [imports the agents you already have](#decisions-im1-to-im7) | Answered on 2026-12-23: the owner approved all seven. | Nothing more |
+| IM8 | What import does with an agent [git ignores](#private-agents-and-git) | The owner, before import is built | Whether asink runs `git`, and which boxes are checked |
+| IT1 to IT4 | The [checks in the real tools](#before-import-is-built) for import | Before import is built | What each field becomes |
 | R6 | A `skills` list per agent | Parked | One more list field, like `mcp`. Nothing in the schema blocks it. |
 | | A `THREAT-MODEL.md` | Answered on 2026-12-23: [THREAT-MODEL.md](THREAT-MODEL.md) | Nothing more |
 | T9 | **Answered in the Terminal UI** (2.0.25): each hook ran once per event, and Claude Code's entry gets a top-level camelCase `hookEventName` string there. `.cursor` entries are off by default there, and each is reported as a load error. **Still open:** the Agents Window, and a broken pipe on stdin. | Before `grok-build` hooks drop their `note` | How Claude Code's entry stands aside |
