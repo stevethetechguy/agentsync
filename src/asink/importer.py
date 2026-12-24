@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .paths import CODEX_FOLDER, MARKDOWN_FOLDERS, TOOLS, _at, _contents, _inside, _is_link, _message, _named, _read, _short, is_home
+from .paths import CODEX_FOLDER, MARKDOWN_FOLDERS, TOOLS, _at, _command, _contents, _inside, _is_link, _message, _named, _read, _short, is_home
 from .skills import FIELD, MOST_BYTES, MOST_FILES, VALUE, _check_text
 from .source import (
     ANTIGRAVITY_MODELS, GRANTS, LOCAL_SOURCE, MOST_SOURCE, NAME, SERVER, SOURCE, WORDS, Agent, _block, _safe, _string, _unmet, generated, load_agents, load_toml, parse_agents,
@@ -30,6 +30,7 @@ HARMLESS = {
     "grok": {"color", "effort", "background"},
     "antigravity": set(),
 }
+LOOSE_SANDBOXES = ("workspace-write", "danger-full-access")  # the sandbox_mode of an agent that nobody meant to limit. Codex ignores the field anyway.
 # Fields that look like limits, but that the tool ignores.
 IGNORED = {
     "claude": {"Tools", "allowedTools", "allowed-tools"},
@@ -43,8 +44,9 @@ ENOUGH = {
         "web": [{"google_web_search", "web_fetch"}],
     },
 }
-OLD_NAMES = {"MultiEdit": "edit"}  # which gives nothing in Claude Code now
+MOST_NOTES, MOST_NAME = 1000, 64  # characters in what an agent would get, lose or go without, all of which its line shows, and in its name, for its files' names
 EVERY = {"read": "file", "edit": "file", "shell": "command", "web": "site"}  # what Claude Code allows, whatever is in brackets after a tool's name
+DOES = {"edit": "edit files", "shell": "run commands", "web": "use the web"}  # what each word lets an agent do, for its line
 MCP_TOOL = {"claude": re.compile(r"mcp__(.+?)(?:__(.+))?"), "gemini": re.compile(r"mcp_([^_]+)_(.+)")}
 # A tool's name in a list. Claude Code splits text at commas and spaces too, but not in brackets.
 TOOL_NAME = {"claude": re.compile(r"[\w*.:-]+(?:\([^()]*\))?"), "gemini": re.compile(r"[\w*.-]+")}
@@ -79,11 +81,14 @@ def find_agents(root: Path, tools: list[str]) -> tuple[list[Found], list[str]]:
     existing = {agent.name: agent for agent in load_agents(root)}
     originals, left, room = [], [], MOST_BYTES
     taken: dict[str, list[str]] = {}  # each file that isn't asink's, by its path in one case, as macOS and Windows take names
+    shared: dict[tuple[int, int], list[str]] = {}  # the tools' folders by where they are, since a link can make two of them one
     claimed = set()  # the tool of each file left out, and the name it seems to have
     for tool, fmt in [(tool, fmt) for tool in TOOLS if tool in tools for fmt in TOOLS[tool][1]]:  # in this order, wherever config.toml has them
         folder, below = _folder(root, fmt), 0
         place = _inside(root, folder)
         names = sorted(os.listdir(place)) if place.is_dir() else []
+        if names:
+            shared.setdefault((place.stat().st_dev, place.stat().st_ino), []).append(folder)
         if len(names) > MOST_FILES:
             raise ValueError(f"{folder} has more than {MOST_FILES:,} files, too many for asink to import from. Move some of them out.")
         for name in names:
@@ -106,7 +111,7 @@ def find_agents(root: Path, tools: list[str]) -> tuple[list[Found], list[str]]:
                     raise ValueError("is a link, and asink takes only a file. Put the file itself there.")
                 if len(data) > MOST_SOURCE:
                     raise ValueError("is over 1 MiB, more than asink reads.")
-                originals.append(Original(rel, tool, data, mode & 0o777, *_convert(tool, fmt, path.stem, _named(rel), data, tools)))
+                originals.append(Original(rel, tool, data, mode & 0o777, *_convert(tool, fmt, path.stem, _named(rel), data)))
             except (OSError, ValueError) as error:
                 if found := NAME_LINE.search(data):
                     claimed.add((tool, found[1].decode("utf-8", "replace")))
@@ -114,6 +119,9 @@ def find_agents(root: Path, tools: list[str]) -> tuple[list[Found], list[str]]:
             taken.setdefault(rel.casefold(), []).append(rel)
         if below:
             left.append(f"{folder}: asink doesn't read the {below} folder{'' if below == 1 else 's'} in it. Move an agent there up to {folder} itself.")
+    for folders in shared.values():
+        if len(folders) > 1 and any(original.rel.rpartition("/")[0] in folders for original in originals):  # replacing one would replace the other
+            raise ValueError(f"{' and '.join(folders)} are one folder, through a link, so asink can't import from them. Remove the link, then run {_command(root, 'import')}.")
     by_name: dict[str, list[Original]] = {}
     for original in originals:
         by_name.setdefault(original.agent.name, []).append(original)
@@ -134,7 +142,7 @@ def _offer(
 ) -> Found | None:
     """What to offer for the files with one agent's name, or None if none of them can be taken. own is the agent of that name in agents.toml. Where
     tools differ, it's the first one's, and the others keep theirs."""
-    name, base, kept, apart = files[0].agent.name, own, [], []
+    name, base, kept, apart, source = files[0].agent.name, own, [], [], LOCAL_SOURCE if own and own.local else SOURCE
 
     def in_the_way(tool: str) -> bool:
         """Whether a file that would stay is where this agent's copy goes, or has its name."""
@@ -149,8 +157,10 @@ def _offer(
             why = f"another file there has the name {name} too, or is where its copy would go. Rename one of them."
         elif any(file.agent != agent for file in here):
             why = "isn't the same as the one in Grok Build's other folder. Make them the same, or delete one."
-        elif own and not (_alike(own, agent) and own.model.get(tool) == agent.model.get(tool) and (not own.tools or tool in own.tools)):
-            why = f"{LOCAL_SOURCE if own.local else SOURCE} has an agent named {name} already, which isn't the same. Rename one of them."
+        elif own and not (_alike(own, agent) and own.model.get(tool) == agent.model.get(tool)):
+            why = f"{source} has an agent named {name} already, which isn't the same. Rename one of them."
+        elif own and own.tools and tool not in own.tools:
+            why = f"{source} has this agent already, but its tools leave out {TOOLS[tool][0]}. Add {json.dumps(tool)} to them, then run asink import."
         elif clash := next((file for file in here if saved(root, file.rel) not in (None, file.data)), None):
             why = f"{_named(f'{IMPORTED}/{clash.rel}')} is there already, from another import, and isn't the same. Move that one out."
         if why:
@@ -162,20 +172,38 @@ def _offer(
         apart.append(tool)
     if not kept:
         return None
-    changes, without = [*dict.fromkeys(note for file in kept for note in file.changes)], [*dict.fromkeys(note for file in kept for note in file.without)]
+    # What's lost goes first, and all of it is said, so nothing a file can hold hides it.
+    changes = sorted(dict.fromkeys(note for file in kept for note in file.changes), key=lambda note: not note.startswith("would lose"))
+    without = [*dict.fromkeys(note for file in kept for note in file.without)]
+    if len("; ".join(changes) + ", ".join(without)) > MOST_NOTES:
+        left += [f"{_named(file.rel)}: has more fields and tools that asink can't keep than its line has room for. Take out those it doesn't need." for file in kept]
+        return None
     if own:
-        agent, limits = own, [f"already in {LOCAL_SOURCE if own.local else SOURCE}"]
+        agent, limits = own, [f"already in {source}"]
     else:
         # A tool that has another file in the way keeps it, and one that can't enforce the agent's limits doesn't get it.
         apart += [tool for tool in tools if tool not in apart and in_the_way(tool)]
         weak = [tool for tool in tools if tool not in apart and _unmet(tool, base)]
         goes = tuple(tool for tool in tools if tool not in (*apart, *weak))
         agent = replace(base, model={file.tool: file.agent.model[file.tool] for file in kept if file.agent.model}, tools=() if len(goes) == len(tools) else goes)
-        limit = "readonly = true" if agent.readonly else f"can = {json.dumps(agent.can)}{f', mcp = {json.dumps(agent.mcp)}' if agent.mcp else ''}"
-        limits = [f"{limit}{f', so not in {_tools(weak)}' if weak else ''}"] if agent.limited else []
+        limits = [f"{_may(agent)}{f', so not in {_tools(weak)}' if weak else ''}"] if agent.limited else []
         limits += [f"not in {_tools(apart)}, which {'keeps its' if len(apart) == 1 else 'keep their'} own"] if apart else []
-    notes = [*changes, *limits, *([f"without {', '.join(without)}"] if without else [])]
-    return Found(agent, kept, not changes, f"{', '.join(_named(file.rel) for file in kept)}{': ' if notes else ''}{'; '.join(notes)}", not own)
+    goes = agent.tools or tools
+    if agent.limited and "claude-code" in goes and "grok-build" in tools and "grok-build" not in goes:
+        if any(file.tool == "claude-code" for file in kept):  # so Grok Build reads it there today
+            limits.append("Grok Build also reads Claude Code's copy, without all its limits")
+        else:
+            changes.append("Grok Build would also read Claude Code's copy, without all its limits")
+    notes = [*changes, *limits, *([f"without {', '.join(without)}"] if without else []), f"from {', '.join(_named(file.rel) for file in kept)}"]
+    return Found(agent, kept, not changes, "; ".join(notes), not own)
+
+
+def _may(agent: Agent) -> str:
+    """What an agent with limits can do, in words."""
+    if agent.readonly:
+        return "read-only"
+    does = ["read", *(DOES[word] for word in WORDS if word in agent.can), *([f"use MCP: {', '.join(agent.mcp)}"] if agent.mcp else [])]
+    return f"can {', '.join(does[:-1])} and {does[-1]}" if len(does) > 1 else "can only read"
 
 
 def _tools(tools: list[str]) -> str:
@@ -190,7 +218,7 @@ def _alike(one: Agent, other: Agent) -> bool:
 # Reading an agent's file. Whatever asink can't read for sure is an error that says why, and the file is left out.
 
 
-def _convert(tool: str, fmt: str, stem: str, where: str, data: bytes, tools: list[str]) -> tuple[Agent, list[str], list[str]]:
+def _convert(tool: str, fmt: str, stem: str, where: str, data: bytes) -> tuple[Agent, list[str], list[str]]:
     """The agent that a file makes, what it could do that it can't now or would lose, and what goes that it can do no more without."""
     try:
         text = data.decode("utf-8-sig").replace("\r\n", "\n")
@@ -212,6 +240,8 @@ def _convert(tool: str, fmt: str, stem: str, where: str, data: bytes, tools: lis
     if not NAME.fullmatch(name):
         better = re.sub(r"[^a-z0-9]+", "-", name[:100].lower()).strip("-")
         raise ValueError(f"a name is lowercase letters, digits and hyphens. Change its name{f' to {_safe(better)}' if better else ''} there, then run asink import.")
+    if len(name) > MOST_NAME:
+        raise ValueError(f"its name has more than {MOST_NAME} characters. Give it a shorter one there, then run asink import.")
     if fmt == "gemini" and fields.pop("kind", "local") != "local":
         raise ValueError("is a remote agent, which asink can't copy.")
     changes, without, model, readonly, can, mcp = [], [], fields.pop("model", None), False, None, None
@@ -229,14 +259,10 @@ def _convert(tool: str, fmt: str, stem: str, where: str, data: bytes, tools: lis
     lost = []
     for key in fields:
         shown = _safe(_short(key))
-        if key in HARMLESS[fmt]:
+        if key in HARMLESS[fmt] or fmt == "codex" and key == "sandbox_mode" and fields[key] in LOOSE_SANDBOXES:
             without.append(shown)
         elif key == "sandbox_mode" and fmt == "codex" and fields[key] == "read-only":
-            strict = [name for name in tools if not _unmet(name, Agent("", "", True, ""))]
-            changes.append(
-                f'sandbox_mode = "read-only" does nothing in Codex today, and would go. For that limit, give it readonly = true in {SOURCE}'
-                + (f", with tools = {json.dumps(strict)}" if strict else ", and choose a tool that can enforce it")
-            )
+            changes.append(f'sandbox_mode = "read-only" does nothing in Codex today, and would go. For that limit, give it readonly = true in {SOURCE}')
         elif key in IGNORED.get(fmt, ()):
             changes.append(f"{shown} does nothing in {TOOLS[tool][0]} today, and would go")
         else:
@@ -267,18 +293,20 @@ def _frontmatter(text: str) -> tuple[dict[str, str | list[str] | None], str]:
         found, item, value = FIELD.fullmatch(line), re.fullmatch(r"( *)- +(.*)", line), None
         good = line.isprintable()
         if item and key and (fields[key] is None or indent == item[1] and isinstance(fields[key], list)):
-            fields[key], indent = [*(fields[key] or ()), item[2]], item[1]
+            fields[key], indent = fields[key] or [], item[1]
+            fields[key].append(item[2])
             good = good and bool(VALUE.fullmatch(item[2]))
         elif found and not found[1]:
             key, value, indent = found[2], found[3], None
             if key in fields:
                 raise ValueError(f"has {_safe(_short(key))} twice. Take one out.")
+            good = good and (key != "readonly" or value in ("true", "false"))  # Grok Build takes no other form of it for a limit, or not always
             if value and value.startswith("[") and value.endswith("]"):
                 fields[key] = [part.strip(" ") for part in value[1:-1].split(",")] if value[1:-1].strip(" ") else []
                 good = good and all(part and VALUE.fullmatch(part) and not re.search(r"[\[\]{}]", part) for part in fields[key])
             else:
                 fields[key] = value
-                good = good and (value is None or bool(VALUE.fullmatch(value))) and (key != "readonly" or value in ("true", "false"))
+                good = good and (value is None or bool(VALUE.fullmatch(value)))
         else:
             good = False
         if not good:
@@ -291,15 +319,14 @@ def _frontmatter(text: str) -> tuple[dict[str, str | list[str] | None], str]:
 def _limits(fmt: str, value: str | list[str]) -> tuple[tuple[str, ...] | None, tuple[str, ...] | None, list[str], list[str]]:
     """What a list of tools comes to: can, mcp, what the agent could do that it can't now, and the tools that go. No limits, for every tool."""
     parts = value if isinstance(value, list) else [value]
-    names = [name for part in parts for name in TOOL_NAME[fmt].findall(part)]
-    if names == ["*"]:
+    if parts == ["*"]:
         return None, None, [], []
-    base = {name.partition("(")[0]: name for name in names}
-    if "*" in base or not all(TOOL_NAMES[fmt].fullmatch(part) for part in parts):
+    base = {name.partition("(")[0]: name for part in parts for name in TOOL_NAME[fmt].findall(part)}
+    if "*" in base or not all(TOOL_NAMES[fmt].fullmatch(part) for part in parts):  # findall leaves out what it can't read
         raise ValueError("tools isn't a list asink can read. Write it as names, with commas between them.")
     grants, rest, can, mcp, more, changes = GRANTS[fmt], dict(base), [], {}, [], []
     for word in ("read", *WORDS):
-        listed = [name for name in base if name in grants[word] or OLD_NAMES.get(name) == word]
+        listed = [name for name in base if name in grants[word]]
         for name in listed:
             rest.pop(name)
             if "(" in base[name]:

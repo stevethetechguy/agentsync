@@ -12,7 +12,7 @@ It describes:
 - Permission rules for each tool's main AI, **approved on 2026-12-23. Step 1, command rules at home, is built, on 2026-12-23, and the rest isn't**. The owner decided P1 to P9, each as recommended. It's all in one section, [Permissions](#permissions). PT1 to PT4 are answered, and PT5 to PT7 are open.
 - MCP servers you define once for every tool, **approved on 2026-12-23, and built** in [#46](https://github.com/stevethetechguy/asink-cli/pull/46), with a follow-up in [#49](https://github.com/stevethetechguy/asink-cli/pull/49). The owner decided M1 to M8, each as recommended. It's all in one section, [MCP servers](#mcp-servers). MT1 and MT3 are answered, and MT4 in part. MT2, MT5, MT6 and MT7 are still open.
 - What else the tools share, **approved on 2026-12-23**. Skills are built, in [#47](https://github.com/stevethetechguy/asink-cli/pull/47). It covers skills, slash commands, ignore files, project instructions, and the rules every synced thing must keep. It's all in one section, [Skills and the rest](#skills-and-the-rest). The owner decided S1 to S6, each as recommended. ST1 is answered, and ST2 to ST4 are still open.
-- Importing the agents you already have, **approved and built on 2026-12-23**. The owner decided IM1 to IM8. It's all in one section, [Importing agents](#importing-agents). IT4 is open.
+- Importing the agents you already have, **approved and built on 2026-12-23**. The owner decided IM1 to IM9. It's all in one section, [Importing agents](#importing-agents).
 
 **Release order, decided by the owner:** 0.15.1 first, then 0.16.0, both released, then MCP servers, then skills, then hooks, then packages (sharing agents between projects, with a lock file). MCP servers (M8) and skills (S6) went ahead of hooks on 2026-12-23. Importing agents comes next, before hooks step 2 (IM7). Permissions come after hooks (P9), before or after packages. 0.17.0 releases MCP servers, skills, and step 1 of hooks and of permissions together. 0.15.1 makes asink's own global sync entries name its Python by an absolute path, as the hooks design worked out, ahead of hooks; the owner chose to release 0.15.0 as it was and fix this there. Hooks use the same form. The hooks design builds on 0.16.0's `can` words and its strict rule, which are in the code now. Packages bring no hooks in their first release.
 
@@ -39,7 +39,7 @@ For whoever picks this up next. As of 2026-12-23, in build order:
 | 3 | MCP servers at home | Built, released in 0.17.0 ([#46](https://github.com/stevethetechguy/asink-cli/pull/46), [#49](https://github.com/stevethetechguy/asink-cli/pull/49)) | [MCP servers](#mcp-servers) | MT2, MT5, MT6, MT7, and the rest of MT4 |
 | 4 | Skills | Built, released in 0.17.0 ([#47](https://github.com/stevethetechguy/asink-cli/pull/47)) | [Skills](#skills) | ST2, ST3 |
 | 5 | Hooks, step 1: at home, block a shell command | Built, released in 0.17.0, macOS and Linux only | [A smaller phase 1](#a-smaller-phase-1), [Approving hooks](#approving-hooks-h1), then the rest of [Hooks](#hooks) | T17, before Windows. |
-| 6 | Importing agents | Built, not released | [Importing agents](#importing-agents) | IT4 |
+| 6 | Importing agents | Built, not released | [Importing agents](#importing-agents) | Nothing more |
 | 7 | Hooks, steps 2 to 4 | Approved, not started | [A smaller phase 1](#a-smaller-phase-1), then the rest of [Hooks](#hooks) | For step 4, the three points in [Approving hooks](#approving-hooks-h1) |
 | 8 | Permissions, step 1: command rules at home. Then in projects. | Step 1: built, released in 0.17.0. In projects: not started. | [Permissions](#permissions) | PT6, PT7 |
 | | Packages | Not designed. After hooks. | "Packages" in [Open questions](#open-questions) | |
@@ -732,7 +732,7 @@ The problems in an agents file, and in the skills, are raised together as one `P
 |---|---|
 | Schema | `.asink/agents.toml: [agents.reviewer]: unknown field 'readOnly'. The fields are description, readonly, can, mcp, model, tools, instructions.` |
 | Config | `no .asink/config.toml in <root>. Run asink init to choose your tools.` |
-| Ownership | `.claude/agents/reviewer.md has no asink header, so asink won't overwrite it. Rename the agent in .asink/agents.toml, or delete the file, then run asink sync.` |
+| Ownership | `.claude/agents/reviewer.md has no asink header, so asink won't overwrite it. Rename the agent in .asink/agents.toml, or move or delete the file, then run asink sync.` |
 | Hand edit | `... was edited by hand, so asink won't overwrite it. Make the change in .asink/agents.toml or .asink/agents.local.toml, then delete the copy and run asink sync.` |
 | Path | `.claude/agents/reviewer.md leads to ~/.claude/agents/reviewer.md, out of the project, through a symlink, so asink won't touch it.` |
 | Settings | `.claude/settings.json isn't valid JSON: <reason>` |
@@ -1482,7 +1482,7 @@ Decided by the owner on 2026-12-23, each as recommended.
 
 ## Importing agents
 
-**Approved and built on 2026-12-23.** Before it's released, [IT4](#checks-in-the-real-tools-for-import) is left. `asink import` takes the agents you already have in your tools' folders and puts them in `.asink/agents.toml`, so you don't retype them.
+**Approved and built on 2026-12-23.** The [checks in the real tools](#checks-in-the-real-tools-for-import) are done. `asink import` takes the agents you already have in your tools' folders and puts them in `.asink/agents.toml`, so you don't retype them.
 
 Marks as in [Permissions](#what-each-tool-supports): **D** docs, **S** source, **T** tested here, **?** unknown.
 
@@ -1498,11 +1498,12 @@ Marks as in [Permissions](#what-each-tool-supports): **D** docs, **S** source, *
 ```console
 $ asink import
 left out  .codex/agents/pr_explorer.toml: a name is lowercase letters, digits and hyphens. Change its name to pr-explorer there, then run asink import.
-These go in .asink/agents.toml, which you commit. Leave out any you want to keep private.
+The agents you choose go in .asink/agents.toml, which you commit. Leave out any you want to keep private.
+3 agents, 1 not checked: read what it would lose or get.
 ? Which agents should asink take over? (space to check, enter to confirm)
-   [x] implementer  .claude/agents/implementer.md, .codex/agents/implementer.toml
-   [ ] researcher   .claude/agents/researcher.md: would also get WebFetch; can = ["web"], so not in Codex
-   [x] reviewer     .claude/agents/reviewer.md: can = ["shell"], so not in Codex
+   [x] implementer  from .claude/agents/implementer.md, .codex/agents/implementer.toml
+   [ ] researcher   would also get WebFetch; can read and use the web, so not in Codex; from .claude/agents/researcher.md
+   [x] reviewer     can read and run commands, so not in Codex; from .claude/agents/reviewer.md
 saved   .asink/imported/.claude/agents/implementer.md
 saved   .asink/imported/.codex/agents/implementer.toml
 saved   .asink/imported/.claude/agents/reviewer.md
@@ -1515,7 +1516,7 @@ wrote .gemini/agents/reviewer.md
 Your originals are in .asink/imported/. Delete it once the new copies work for you.
 ```
 
-An agent you don't check, or that's left out, stays as it is and keeps working in its own tool. A line longer than the terminal is folded, since the checkboxes would cut it, and could hide what an agent would lose.
+An agent you don't check, or that's left out, stays as it is and keeps working in its own tool. What an agent would lose comes first on its line, then what it would get, and its files last. So nothing a file can hold, such as a long name or hundreds of made-up fields, can hide it. An agent that would lose more than its line has room for, 1,000 characters, is left out. A line wider than the terminal goes on several, since the checkboxes would cut it. asink counts columns for this, as a Chinese character takes two.
 
 ### What people have
 
@@ -1539,7 +1540,7 @@ An agent you don't check, or that's left out, stays as it is and keeps working i
 | A name asink doesn't take | 2 |
 | Frontmatter outside the plain form asink reads | 34, of which 31 are in one collection |
 
-So 367 of 407, or 90%, would be checked already. The built code gives the same 367. The only fields used were `name`, `description`, `tools`, `model` and `color`. Of 179 Codex agents, 100 set `sandbox_mode = "read-only"`.
+So 367 of 407, or 90%, would be checked already. The built code gives the same 367. The only fields used were `name`, `description`, `tools`, `model` and `color`. Of 179 Codex agents, 76 would be checked already, 101 not, and 2 left out for their names. 100 set `sandbox_mode = "read-only"`, and 75 `"workspace-write"` (IM9).
 
 ### What each field becomes
 
@@ -1560,7 +1561,7 @@ So 367 of 407, or 90%, would be checked already. The built code gives the same 3
 | `Bash` | `shell` | It can already run anything |
 | `WebFetch` and `WebSearch` | `web` | One alone would gain the other, so that's a difference |
 
-Gemini CLI's own names map the same way. Any other name of these words' tools still gives the word, and what's new is a difference: `NotebookEdit` alone, `PowerShell` where there may be none, and the older `MultiEdit`, which gives nothing in Claude Code now.
+Gemini CLI's own names map the same way. Any other name of these words' tools still gives the word, and what's new is a difference: `NotebookEdit` alone, or `PowerShell` where there may be none. The older `MultiEdit` gives nothing in Claude Code now, so its line says `without MultiEdit`.
 
 **An empty `tools` is left out.** In Claude Code it means no tools, and in Grok Build's `.grok/agents` every tool (T). So is a list with no name that asink knows, which Claude Code doesn't start (T).
 
@@ -1568,10 +1569,10 @@ Gemini CLI's own names map the same way. Any other name of these words' tools st
 
 | Case | Examples | What import does |
 |---|---|---|
-| **The agent can do no more than before** | In Claude Code, `color`, `effort`, `skills`, `memory`, `mcpServers`, or a tool with no word such as `Agent` | Checked. Its line says `without color`. |
-| **It could do more, or loses a limit** | One web tool of two; one tool of an MCP server; no `Read`; `disallowedTools`; `permissionMode`; `hooks`, which may be a guard; `maxTurns`; `isolation`; `features.*` and `skills.*` in Codex; `tools` in Grok Build or Antigravity; **any field asink doesn't know** |
-| **Its author may think it has a limit that it doesn't** | `Bash(git *)` in `tools`, which already allows every command; `sandbox_mode` in Codex; `allowedTools` in Claude Code | **Not checked.** Its line says that it has no effect today. For `sandbox_mode = "read-only"`, it also says how to get that limit: `readonly = true`, with the tools that can enforce it. | **Not checked.** Its line says what it would get or lose. Checking it is your choice, one agent at a time. |
-| **asink can't tell what it says** | YAML past the plain form, a field twice, an empty `tools`, a `readonly` that isn't just `true` or `false`, no name, a link, not UTF-8, a remote agent | Left out, with the reason and the fix |
+| **The agent can do no more than before** | In Claude Code, `color`, `effort`, `skills`, `memory`, `mcpServers`, or a tool with no word such as `Agent`. In Codex, `sandbox_mode = "workspace-write"` or `"danger-full-access"` (IM9). | Checked. Its line says `without color`. |
+| **It could do more, or loses a limit** | One web tool of two; one tool of an MCP server; no `Read`; `disallowedTools`; `permissionMode`; `hooks`, which may be a guard; `maxTurns`; `isolation`; `features.*` and `skills.*` in Codex; `tools` in Grok Build or Antigravity; **any field asink doesn't know** | **Not checked.** Its line says what it would get or lose. Checking it is your choice, one agent at a time. |
+| **Its author may think it has a limit that it doesn't** | `Bash(git *)` in `tools`, which already allows every command; `sandbox_mode = "read-only"`, or a value asink doesn't know, in Codex; `allowedTools` in Claude Code | **Not checked.** Its line says that it has no effect today. For `sandbox_mode = "read-only"`, it also says how to get that limit: `readonly = true`. |
+| **asink can't tell what it says** | YAML past the plain form, a field twice, an empty `tools`, a `readonly` that isn't just `true` or `false`, a tool list with a character asink doesn't expect, no name, a link, not UTF-8, a remote agent | Left out, with the reason and the fix |
 
 The first case is a closed list for each tool (`HARMLESS`), so a field a tool adds later counts as a limit until asink knows it. `skills` is in Claude Code's list and not in Codex's, where it can hide some. Antigravity's is empty, and Grok Build's leaves out `skills` and `mcpServers`, since nobody has tested what they take away.
 
@@ -1599,7 +1600,7 @@ They can't just stay. Tested with 0.18.0's code:
 
 The originals and `agents.toml` are also compared with what was read before step 2, since you may take a while to answer.
 
-If it stops after step 3, `sync` gives the "no asink header" error for the originals in its way, and running `asink import` again finishes: an agent that's already in `agents.toml` with the same content only has its original replaced. An agent that starts unchecked does so again then, so check it again.
+If it stops after step 3, `sync` gives the "no asink header" error for the originals in its way, and running `asink import` again finishes: an agent that's already in `agents.toml` with the same content only has its original replaced. An agent that starts unchecked does so again then, so check it again. If it stops once every original is replaced, only copies are missing, and it names `asink sync`, since import would find nothing.
 
 ### Private agents and git
 
@@ -1609,7 +1610,7 @@ If it stops after step 3, `sync` gives the "no asink header" error for the origi
 
 **A private agent would become a shared one.** If git ignores `.claude/agents/mine.md`, importing it puts its text in `agents.toml`, and in copies in every tool's folder, all of which you commit. So before the question, import prints one line (IM8):
 
-> These go in .asink/agents.toml, which you commit. Leave out any you want to keep private.
+> The agents you choose go in .asink/agents.toml, which you commit. Leave out any you want to keep private.
 
 asink doesn't run git, or look at what git ignores. To share a private agent between your own tools, write it in `.asink/agents.local.toml` by hand. With `--global` there's no such line, since nothing there is committed.
 
@@ -1619,10 +1620,13 @@ asink doesn't run git, or look at what git ignores. To share a private agent bet
 |---|---|
 | The same name, text and limits in several tools | One agent, with each tool's model |
 | **The same name, but something differs** | Takes the one from the first tool in the order Claude Code, Codex, Gemini CLI, Grok Build, Antigravity. The others stay as they are: asink leaves those tools out of the agent's `tools`, and says so. |
+| An agent with limits that goes to Claude Code but not to Grok Build, where you use both | Grok Build reads `.claude/agents/` too, without all the limits (IT4). The line says so. If the agent wasn't in `.claude/agents/` before, that's something new it could do, so it starts unchecked. |
 | Grok Build's two folders differ | Neither is taken from there |
 | A name asink doesn't allow, such as `pr_explorer` | Left out, with a name that works. asink doesn't rename it, since other agents' text may mention it. |
-| A name already in `agents.toml` or `agents.local.toml` | The same content: finishes the import, as above. Otherwise left out: rename one. |
+| A name already in `agents.toml` or `agents.local.toml` | The same content: finishes the import, as above. If its `tools` leave this tool out, it's left out, and the line says to add it. Otherwise left out: rename one. |
 | Two files in one tool with the same name | Both left out |
+| Two tools' folders that a link makes one | An error, before anything is written: replacing one tool's original would replace the other's |
+| A name over 64 characters | Left out, since its files' names must have room for it |
 
 In the second row, nothing is overwritten and no question is needed. To join them later, delete the other file and edit `tools`. This row is also what happens when Claude Code's agent has a tool list and Codex's twin can't: Codex keeps its own.
 
@@ -1636,7 +1640,7 @@ Each gets one line, `left out  <its file>: <why>. <the fix>`, with its first pro
 
 ### In a terminal, and outside one
 
-- **Nothing changes until you press enter.** Before the question, in a project, a line says that these go in a file you commit (IM8). So Ctrl+C is the dry run, and there's no option for one.
+- **Nothing changes until you press enter.** Before the question, in a project, a line says that these go in a file you commit (IM8), and the next says how many agents there are and how many aren't checked, since a short window shows only some of them. You check one at a time: questionary's keys that check or swap all of them, `a` and `i`, are off. So Ctrl+C is the dry run, and there's no option for one.
 - **Outside a terminal, or where an AI tool's variable is set,** import prints the same list, changes nothing, and exits 1 if there was something to import. It uses `by_hand()` and `ai_mark()`, as `asink approve` does.
 - **Why an AI can't run it.** It replaces files you wrote, and an unchecked box is a decision about power. An AI can still get around this, or edit `agents.toml` itself. That's accepted already.
 - **There's no `--yes`.** A script that needs one can write `agents.toml` itself.
@@ -1682,8 +1686,8 @@ A cloned repository controls every file import reads there.
 | Planner | Takes agents that aren't on disk yet, and the originals it may replace | Two more arguments to `plan()` | as now | A wrong entry in the second would overwrite a file of yours. So only import passes it, and only files it has saved. |
 
 - **The `GRANTS` and `LIMITS` tables,** and what tells asink's copies from yours, moved from `cli.py` to `source.py`, so `importer.py` can read them. `_check_limits` stayed.
-- **What each tool's fields do** is in the tables at the top of `importer.py`: `HARMLESS`, `IGNORED`, `ENOUGH`, `OLD_NAMES`.
-- **Size:** 405 new lines of code, and 58 moved, against an estimate of 270. The tests are 574, against 370. No new dependency. Most of the extra is reading each tool's fields as IT1 to IT3 found them, and what to do when files share a name or a path. Non-blank and non-comment lines, docstrings included.
+- **What each tool's fields do** is in the tables at the top of `importer.py`: `HARMLESS`, `LOOSE_SANDBOXES`, `IGNORED`, `ENOUGH`.
+- **Size:** 457 new lines of code, and 58 moved, against an estimate of 270. The tests are 691, against 370. No new dependency. Most of the extra is reading each tool's fields as IT1 to IT3 found them, and what to do when files share a name or a path. Non-blank and non-comment lines, docstrings included.
 
 **Later, if people ask:**
 - Agents in subfolders. The first version says how many it saw and didn't read.
@@ -1694,9 +1698,9 @@ A cloned repository controls every file import reads there.
 
 **First thing to break:** the list of fields that take nothing away. If a tool gives one of them a new meaning, import would lose a limit without unchecking the box. Read it again on each asink release.
 
-### Decisions IM1 to IM8
+### Decisions IM1 to IM9
 
-Decided by the owner on 2026-12-23. IM1 to IM7 are as recommended, and IM8 is a fourth option the owner chose.
+Decided by the owner on 2026-12-23, and IM9 on 2026-12-24. IM1 to IM7 are as recommended, and IM8 is a fourth option the owner chose.
 
 | # | Decision | Options | Chosen |
 |---|---|---|---|
@@ -1708,6 +1712,7 @@ Decided by the owner on 2026-12-23. IM1 to IM7 are as recommended, and IM8 is a 
 | IM6 | How do we read YAML? | (a) Only the plain form, with our own code. (b) Add PyYAML. | **(a).** It read 92% of the sample, with nothing new to trust. Cost: some people edit a line first. |
 | IM7 | When do we build it? | (a) Next, before hooks step 2. (b) After hooks and permissions. | **(a).** New users meet this first. Cost: hooks steps 2 to 4 wait. |
 | IM8 | An agent that git ignores, so it's private? | (a) Ask git, and offer it unchecked. (b) Ask git, and put it in `agents.local.toml`. (c) Don't look, and say so in the docs. (d) Don't look, and say it before the question. | **(d).** You know which are private, and asink never runs git. Cost: someone can miss the line. |
+| IM9 | A Codex agent with a `sandbox_mode`, which does nothing there? | (a) Offer them all unchecked. (b) Start `workspace-write` and `danger-full-access` checked, `without sandbox_mode`. `read-only`, and any value asink doesn't know, start unchecked. | **(b).** The field does nothing in Codex 0.180.0 in any session mode, and only `read-only` was plainly meant as a limit. Cost: if Codex starts to apply the field, `workspace-write` would be a limit that an import drops, so check it on each release. |
 
 ### Checks in the real tools, for import
 
@@ -1715,16 +1720,16 @@ Run on 2026-12-23 in Claude Code 2.1.358, Codex 0.180.0 and Grok Build 2.0.25.
 
 | # | Check | Found |
 |---|---|---|
-| IT1 | Codex: does an agent's `sandbox_mode = "read-only"` do anything? | **Answered: no.** Nor do `mcp_servers`, `approval_policy` and `web_search`. `features.shell_tool = false` is a real limit, and `skills.*` can hide skills. |
+| IT1 | Codex: does an agent's `sandbox_mode = "read-only"` do anything? | **Answered: no.** Nor does `"workspace-write"`, in any session mode, nor do `mcp_servers`, `approval_policy` and `web_search`. `features.shell_tool = false` is a real limit, and `skills.*` can hide skills. |
 | IT2 | Claude Code: how is `tools` read? | **Answered.** Empty, in any way, or a number: no tools. Missing, or `"*"`: every tool. Names count by case, those it doesn't know are ignored, and with none it knows, the agent doesn't start. What's in brackets is ignored: `Bash(git *)` gives all of Bash, and in `disallowedTools`, `Bash(touch *)` takes all of it away. `mcp__demo` is the whole server, and `mcp__*` none. `Tools`, `allowedTools` and `allowed-tools` do nothing. With `tools` twice, the last one wins. |
 | IT3 | Grok Build's Terminal UI: every field an agent file can have | **Answered.** `tools`, `readonly: true`, `hooks` and `isolation` are limits. An empty `tools` is none, and nor is a `readonly` of `"true"`, `yes` or `true # note`. With `tools`, MCP servers stay on. `disallowedTools`, `permissionMode`, `maxTurns`, `capabilityMode` and `mcpInheritance` did nothing in the one way of running it that was tested, so import treats them as limits. |
-| IT4 | All five: a real agent of each, imported, still starts and keeps its limits | Open, before import is released. What Gemini CLI and Antigravity do with their fields is from their docs and source. |
+| IT4 | All five: a real agent of each, imported, still starts and keeps its limits | **Answered on 2026-12-24 in Claude Code, Codex and Grok Build.** Nine agents were imported, and each started with its text and its limits. Nothing was lost at 133 stopping points. Gemini CLI and Antigravity were checked against their docs only. Grok Build also ran an agent from Claude Code's copy without all its limits, so import says so. |
 
 **Sources:** code.claude.com/docs/en/sub-agents; learn.chatgpt.com/docs/agent-configuration/subagents; geminicli.com/docs/core/subagents, and `agentLoader.ts` on Gemini CLI's `main`; docs.grok.com/build/features/subagents and /build/agents-window/subagents, and the user guide that ships with Grok Build; antigravity.google/docs/subagents. All read on 2026-12-23. The samples: `VoltAgent/awesome-claude-code-subagents` at `bb1ae62`, `VoltAgent/awesome-codex-subagents` at `89cb1ca`, `contains-studio/agents` at `a5a480c` and `wshobson/agents` at `dcc9d91`.
 
 ## Decision record
 
-The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by one, each as recommended. The other hooks rows came with the approval of the design. The rows marked P1 to P9, who can loosen a permission rule, `cwd`, F1, M1 to M8, S1 to S6, H1 to H5 and IM1 to IM8 were decided on 2026-12-23.
+The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by one, each as recommended. The other hooks rows came with the approval of the design. The rows marked P1 to P9, who can loosen a permission rule, `cwd`, F1, M1 to M8, S1 to S6, H1 to H5 and IM1 to IM8 were decided on 2026-12-23, and IM9 on 2026-12-24.
 
 | Decision | Chosen | Alternatives | Rationale | Cost accepted |
 |---|---|---|---|---|
@@ -1807,6 +1812,7 @@ The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by o
 | Where import runs (IM4, IM5, decided 2026-12-23) | Only in your own terminal. Elsewhere it shows the list. `init` prints a note. | `--yes`; a question in `init` | It replaces files you wrote | No scripted import, and one more command |
 | Reading YAML for import (IM6, decided 2026-12-23) | Only the plain form, with asink's own code | PyYAML | No new dependency, and a limit asink can't read is never guessed at | Some people edit a line first |
 | Private agents in an import (IM8, decided 2026-12-23) | One line before the question, which says the agents go in a file you commit | Ask git which files it ignores; put those in `agents.local.toml`; only say so in the docs | You know which are private, and asink never runs git | Someone can miss the line, and commit a private agent |
+| A Codex agent's `sandbox_mode` in an import (IM9, decided 2026-12-24) | `workspace-write` and `danger-full-access` start checked. `read-only`, and values asink doesn't know, don't. | Start them all unchecked | The field does nothing in Codex 0.180.0 in any session mode, and only `read-only` was plainly meant as a limit | If Codex starts to apply it, an import would drop a limit |
 | When import is built (IM7, decided 2026-12-23) | Next, before hooks step 2 | After hooks and permissions | New users meet this first | Hooks steps 2 to 4 wait |
 
 ## Security
@@ -1959,8 +1965,8 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 | PT5 to PT7 | The [checks in the real tools](#before-its-built) for permissions that are still open: the Agents Window, Antigravity's App and what its CLI does when it saves a setting, and Windows | Before permissions are released, PT6 above all | Each tool's row in the rules table, and `partial` |
 | S1 to S6 | Whether and how asink syncs [skills](#skills-and-the-rest) | Answered on 2026-12-23: the owner approved [S1 to S6](#decisions-s1-to-s6). | Nothing more |
 | ST2 to ST4 | The [checks in the real tools](#before-skills-are-built) for skills and `AGENTS.md` | Before skills are released. ST1 was answered on 2026-12-23, and ST3 for two tools. | Where skills reach, and [docs/skills.md](docs/skills.md) |
-| IM1 to IM8 | Whether and how asink [imports the agents you already have](#decisions-im1-to-im8) | Answered on 2026-12-23, by the owner | Nothing more |
-| IT4 | The [check in the real tools](#checks-in-the-real-tools-for-import) for import that's left. IT1 to IT3 were answered on 2026-12-23. | Before import is released | Whether an imported agent keeps its limits |
+| IM1 to IM9 | Whether and how asink [imports the agents you already have](#decisions-im1-to-im9) | Answered on 2026-12-23, and IM9 on 2026-12-24, by the owner | Nothing more |
+| IT4 | The [check in the real tools](#checks-in-the-real-tools-for-import) for import | Answered on 2026-12-24 for Claude Code, Codex and Grok Build. Gemini CLI and Antigravity were checked against their docs only. | Nothing more |
 | R6 | A `skills` list per agent | Parked | One more list field, like `mcp`. Nothing in the schema blocks it. |
 | | A `THREAT-MODEL.md` | Answered on 2026-12-23: [THREAT-MODEL.md](THREAT-MODEL.md) | Nothing more |
 | T9 | **Answered in the Terminal UI** (2.0.25): each hook ran once per event, and Claude Code's entry gets a top-level camelCase `hookEventName` string there. `.cursor` entries are off by default there, and each is reported as a load error. **Still open:** the Agents Window, and a broken pipe on stdin. | Before `grok-build` hooks drop their `note` | How Claude Code's entry stands aside |

@@ -7,11 +7,12 @@ If you already have agents in your tools' folders, such as `.claude/agents/`, `a
 ```console
 $ asink import
 left out  .codex/agents/pr_explorer.toml: a name is lowercase letters, digits and hyphens. Change its name to pr-explorer there, then run asink import.
-These go in .asink/agents.toml, which you commit. Leave out any you want to keep private.
+The agents you choose go in .asink/agents.toml, which you commit. Leave out any you want to keep private.
+3 agents, 1 not checked: read what it would lose or get.
 ? Which agents should asink take over? (space to check, enter to confirm)
-   [x] implementer  .claude/agents/implementer.md, .codex/agents/implementer.toml
-   [ ] researcher   .claude/agents/researcher.md: would also get WebFetch; can = ["web"], so not in Codex
-   [x] reviewer     .claude/agents/reviewer.md: can = ["shell"], so not in Codex
+   [x] implementer  from .claude/agents/implementer.md, .codex/agents/implementer.toml
+   [ ] researcher   would also get WebFetch; can read and use the web, so not in Codex; from .claude/agents/researcher.md
+   [x] reviewer     can read and run commands, so not in Codex; from .claude/agents/reviewer.md
 saved   .asink/imported/.claude/agents/implementer.md
 saved   .asink/imported/.codex/agents/implementer.toml
 saved   .asink/imported/.claude/agents/reviewer.md
@@ -35,7 +36,7 @@ If a project isn't yours, read an agent before you import it. Its text then goes
 
 ## Which boxes are checked
 
-An agent is checked already if it would keep every limit it has. Read the line of one that isn't before you check it. The line says what would change:
+An agent is checked already if it would keep every limit it has. Read the line of one that isn't before you check it. What it would lose or gain comes first on the line, and its files last:
 
 | The line says | Meaning |
 |---|---|
@@ -43,14 +44,16 @@ An agent is checked already if it would keep every limit it has. Read the line o
 | `would lose maxTurns` | asink can't write that field, and it may be a limit. This includes any field asink doesn't know. |
 | `"Bash(git *)" already allows every command, and so would this` | You may have meant a limit, but Claude Code ignores what's in the brackets there. |
 | `sandbox_mode = "read-only" does nothing in Codex today, and would go` | The same, in Codex. The line says how to get that limit from asink. |
+| `Grok Build would also read Claude Code's copy, without all its limits` | Grok Build reads `.claude/agents/` too, and this agent wasn't there before. |
 
 Other notes don't uncheck a box:
 
 | The line says | Meaning |
 |---|---|
-| `can = ["shell"], so not in Codex` | What the agent may do, as [a limit](agents.md#limiting-an-agent), and which of your tools can't enforce it. The agent doesn't go to those. |
+| `can read and run commands, so not in Codex` | What the agent may do, as [a limit](agents.md#limiting-an-agent), and which of your tools can't enforce it. The agent doesn't go to those. |
+| `Grok Build also reads Claude Code's copy, without all its limits` | It reads your original there today, so nothing changes. |
 | `not in Codex, which keeps its own` | Codex has another agent with that name, or a file where the copy would go. asink leaves that file alone. |
-| `without color` | asink can't write that field, and the agent can do no more without it. |
+| `without color` | asink can't write that field, and the agent can do no more without it. In Codex, this includes a `sandbox_mode` of `workspace-write` or `danger-full-access`, which does nothing there. |
 | `already in .asink/agents.toml` | An earlier import stopped before its end. This one finishes it. |
 
 If the same agent is in several tools, asink makes one agent of them, with each tool's model. If they differ, it takes the first, in the order Claude Code, Codex, Gemini CLI, Grok Build, Antigravity, and the other tools keep theirs. To join them later, delete the other file and edit the agent's `tools`.
@@ -59,18 +62,27 @@ If the same agent is in several tools, asink makes one agent of them, with each 
 
 asink leaves out an agent it can't read for sure, rather than guess and miss a limit. Its line says why and what to change. Common reasons:
 
-- **Its name** has a capital letter, a space or an underscore. asink doesn't rename it, since other agents may mention it.
+- **Its name** has a capital letter, a space or an underscore, or more than 64 characters. asink doesn't rename it, since other agents may mention it.
 - **Its fields** aren't each on one line, as `name: value`. Put a value with a colon or another symbol in `"double quotes"`. Lists are fine.
 - **Its `tools` is empty,** which means no tools in Claude Code and every tool in Grok Build.
 - **It's a link,** or in a folder below the tool's folder of agents.
-- **Its name is taken** by an agent in `.asink/agents.toml` that isn't the same.
+- **Its name is taken** by an agent in `.asink/agents.toml` that isn't the same, or whose `tools` leave this tool out.
+- **It has too much that asink can't keep** for its line to say all of it.
 - **It has a character you can't see,** as [Agents](agents.md#asinkagentstoml) explains.
 
 ## Your originals
 
-asink saves each original in `.asink/imported/`, byte for byte, before it replaces anything. It never writes over a saved file, and stops if an original changed since it was read. If an import stops partway, run it again to finish. An agent whose box wasn't checked at the start isn't checked then either, so check it again.
+asink saves each original in `.asink/imported/`, byte for byte, before it replaces anything. It never writes over a saved file, and stops if an original changed since it was read. If an import stops partway, it says which command finishes it: `asink import`, or `asink sync` once all your originals are replaced. An agent whose box wasn't checked at the start isn't checked then either, so check it again.
 
-To go back, take the agent out of `.asink/agents.toml`, run `asink sync`, then move its file back from `.asink/imported/`.
+If a link makes two tools' folders one, such as `.agents/agents` to `.claude/agents`, asink stops before it changes anything. Remove the link first.
+
+To go back, do this **in this order**, so your original is never in the way of asink's copy:
+
+1. Take the agent out of `.asink/agents.toml`.
+2. Run `asink sync`, which removes the copies.
+3. Move its file back from `.asink/imported/`.
+
+If you moved it back first, `asink sync` stops and says that the file has no asink header. Don't delete the file: it's your only original. Do step 1, then run `asink sync`.
 
 `.asink/imported/` has a `.gitignore` of its own, so git ignores all of it. `git clean -x` deletes it, so it isn't a lasting backup.
 

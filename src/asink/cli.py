@@ -12,7 +12,6 @@ import re
 import shutil
 import subprocess
 import sys
-import textwrap
 import time
 from pathlib import Path
 from typing import Callable, Collection, Iterator
@@ -196,7 +195,8 @@ def plan(
         one = len(theirs) == 1
         raise ValueError(
             f"{', '.join(map(_named, theirs))} {'has' if one else 'have'} no asink header, so asink won't overwrite {'it' if one else 'them'}. "
-            f"Rename the agent in {SOURCE}, or delete {'the file' if one else 'those files'}, then run {_command(root, 'sync')}."
+            + (f"Move or delete {'it' if one else 'them'}, then run {_command(root, 'import')} again." if originals else  # the agent may not be in agents.toml yet
+               f"Rename the agent in {SOURCE}, or move or delete {'the file' if one else 'those files'}, then run {_command(root, 'sync')}.")
         )
     edited = [rel for rel in [*writes, *stale] if generated(current.get(rel)) and edited_by_hand(current[rel])]
     if edited:
@@ -510,20 +510,24 @@ def ignore_local(root: Path) -> str | None:
 # Installing hooks.
 
 
-def _checkboxes(question: str, choices: list[tuple[str, object, bool]], needs: str | None = None) -> list:
-    """The values you check, from the choices, each a line, its value and whether it starts checked. needs is what to say if you check none."""
+def _checkboxes(question: str, choices: list[tuple[str, object, bool]], needs: str | None = None, one_by_one: bool = False) -> list:
+    """The values you check, from the choices, each a line, its value and whether it starts checked. needs is what to say if you
+    check none. one_by_one turns off questionary's keys that check every box, a, and swap them all, i."""
     import questionary  # only here, so sync and the hooks don't spend time loading it
     from questionary.prompts import common
 
     # questionary has no option for its marks, so draw [x] and [ ] instead of ● and ○.
     common.INDICATOR_SELECTED, common.INDICATOR_UNSELECTED = "[x]", "[ ]"
-    chosen = questionary.checkbox(
+    asked = questionary.checkbox(
         question,
         choices=[questionary.Choice(line, value=value, checked=checked) for line, value, checked in choices],
         instruction="(space to check, enter to confirm)",
         validate=lambda chosen: bool(chosen) or needs or True,
         style=questionary.Style([("selected", "noreverse"), ("highlighted", "noreverse")]),  # only the mark changes
-    ).ask()
+    )
+    for key in "ai" if one_by_one else "":
+        asked.application.key_bindings.remove(key)
+    chosen = asked.ask()
     if chosen is None:  # Ctrl+C
         raise KeyboardInterrupt
     return chosen
@@ -560,18 +564,19 @@ def init(root: Path, tools: list[str] | None = None) -> list[str]:
 def import_agents(root: Path) -> None:
     """Show the agents in the tools' folders that aren't asink's, ask which to take, and put those in agents.toml, with asink's copies in place of
     the originals. The order is what keeps your work: everything is checked, then each original is saved, then agents.toml has the agent, and only then is
-    the original replaced, if it's still as it was. Stopped anywhere, it finishes when it's run again."""
+    the original replaced, if it's still as it was. Stopped before all of them are, it finishes when it's run again. After that, only
+    copies are missing, which sync writes."""
     _check_ways(root)
     tools, before = load_config(root), _source_bytes(root)
     found, left = find_agents(root, tools)
     more = [f"There are {len(left) - MOST_PROBLEMS} more that asink left out. Fix these to see the rest."] if len(left) > MOST_PROBLEMS else []
-    for line in [*(f"left out  {line}"[:MOST_SAID] for line in left[:MOST_PROBLEMS]), *more]:
+    for line in [*(_cut(f"left out  {line}") for line in left[:MOST_PROBLEMS]), *more]:
         print(shown(line, root))
     if not found:
         print("asink found no agents to import.")
         return
     width = min(max(len(one.agent.name) for one in found), 30)
-    choices = [(shown(f"{one.agent.name:<{width}}  {one.line}"[:MOST_SAID], root), one, one.checked) for one in found]
+    choices = [(shown(_cut(f"{one.agent.name:<{width}}  {one.line}"), root), one, one.checked) for one in found]
     mark = ai_mark()
     if mark or not by_hand():
         for line, _, checked in choices:
@@ -579,10 +584,12 @@ def import_agents(root: Path) -> None:
         command = _command(root, "import")
         raise ValueError(f"nothing changed, since asink import asks you first, in a terminal. {own_terminal(mark, command)}")
     if not is_home(root):
-        print(f"These go in {SOURCE}, which you commit. Leave out any you want to keep private.")
+        print(f"The agents you choose go in {SOURCE}, which you commit. Leave out any you want to keep private.")
+    unchecked = sum(not checked for _, _, checked in choices)  # said first, as a short window shows only some of the list
+    print(f"{len(found)} agent{'' if len(found) == 1 else 's'}" + (f", {unchecked} not checked: read what {'it' if unchecked == 1 else 'each'} would lose or get." if unchecked else "."))
     # The checkboxes cut a line at the terminal's edge, which could hide what an agent would lose, so it's put on several.
-    fold = functools.partial(textwrap.fill, width=max(shutil.get_terminal_size().columns - 8, 40), subsequent_indent=" " * 9, break_on_hyphens=False)
-    chosen: list[Found] = _checkboxes("Which agents should asink take over?", [(fold(line), one, checked) for line, one, checked in choices])
+    columns = max(shutil.get_terminal_size().columns - 8, 20)
+    chosen: list[Found] = _checkboxes("Which agents should asink take over?", [(_on_rows(line, columns), one, checked) for line, one, checked in choices], one_by_one=True)
     if not chosen:
         print("Nothing changed.")
         return
@@ -592,6 +599,7 @@ def import_agents(root: Path) -> None:
     changes = plan(root, tools, agents=[*load_agents(root), *new], originals={original.rel for original in originals})
     places = {original.rel: save_place(root, original.rel) for original in originals}
     check_same(root, originals)  # you may have taken a while to answer
+    finish = _command(root, "import")
     try:
         _write(root, save_place(root, ".gitignore"), "*\n")  # first, so git never sees what's saved
         for original in originals:
@@ -609,12 +617,34 @@ def import_agents(root: Path) -> None:
             check_same(root, [original])
             if original.rel in changes:
                 print(shown(*_apply(root, {original.rel: changes.pop(original.rel)}), root))
+        finish = _command(root, "sync")  # import would find none of them now
         for change in make_changes(root, changes):
             print(shown(change, root))
     except BaseException:
-        print(shown(f"Stopped before the end. Each original is in its place, or in {IMPORTED}/. Run {_command(root, 'import')} again to finish.", root))
+        print(shown(f"Stopped before the end. Each original is in its place, or in {IMPORTED}/. Run {finish} to finish.", root))
         raise
     print(shown(f"Your originals are in {IMPORTED}/. Delete it once the new copies work for you.", root))
+
+
+def _cut(line: str) -> str:
+    return line if len(line) <= MOST_SAID else f"{line[:MOST_SAID]}... and more, not shown"
+
+
+def _on_rows(line: str, columns: int) -> str:
+    """line on as many lines as it needs, each this many columns wide at most, as a terminal counts them: a Chinese character, for one, takes two."""
+    from prompt_toolkit.utils import get_cwidth  # which questionary draws with, and only here, as it's slow to load
+
+    rows = [""]
+    for word in re.findall(r" *[^ ]+", line):
+        if get_cwidth(rows[-1] + word) <= columns:
+            rows[-1] += word
+            continue
+        rows.append(" " * 9)
+        for char in word.lstrip():
+            if get_cwidth(rows[-1] + char) > columns:
+                rows.append(" " * 9)
+            rows[-1] += char
+    return "\n".join(rows)
 
 
 def _source_bytes(root: Path) -> bytes:

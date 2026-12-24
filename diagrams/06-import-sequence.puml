@@ -33,7 +33,7 @@ else in your terminal
     writer -> asink : agents.toml
     main -> folders : 3. just before each is replaced:\nis it still as it was read?
     alt one changed, or asink is stopped here
-      main --> you : the error. The originals are still in place.\nRunning asink import again finishes.
+      main --> you : the error. The originals are still in place.\nIt names the command that finishes: asink import,\nor asink sync if only copies are missing.
     else unchanged
       main -> writer : 4. replace the originals with copies
       writer -> folders : asink's copies

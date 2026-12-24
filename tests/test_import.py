@@ -4,6 +4,8 @@ import re
 import stat
 import subprocess
 import sys
+import unicodedata
+from types import SimpleNamespace
 
 import pytest
 from test_asink import home, set_tools, symlink, write  # noqa: F401, home is a fixture
@@ -15,6 +17,7 @@ from asink.source import parse_agents
 
 ALL = tuple(cli.TOOLS)
 SAVED = ".asink/imported"
+CLAUDE, GEMINI, CURSOR, GROK, ANTIGRAVITY = (f".{folder}/agents/reviewer.md" for folder in ("claude", "gemini", "cursor", "grok", "agents"))
 
 
 def md(name="reviewer", fields="", text="Review it.\n", description="Reviews."):
@@ -48,7 +51,7 @@ def asked(monkeypatch):
 
     class Answer:
         def __init__(self, value):
-            self.value = value
+            self.value, self.application = value, SimpleNamespace(key_bindings=SimpleNamespace(remove=lambda key: None))
 
         def ask(self):
             return self.value
@@ -97,13 +100,14 @@ def test_agents_are_imported_and_a_sync_then_changes_nothing(tmp_path, monkeypat
     out = capsys.readouterr().out
     assert out.startswith(
         "left out  .codex/agents/pr_explorer.toml: a name is lowercase letters, digits and hyphens. Change its name to pr-explorer there, then run asink import.\n"
-        "These go in .asink/agents.toml, which you commit. Leave out any you want to keep private.\n"
+        "The agents you choose go in .asink/agents.toml, which you commit. Leave out any you want to keep private.\n"
+        "3 agents, 1 not checked: read what it would lose or get.\n"
     )
     assert asked["checked"] == ["reviewer", "implementer"]
     assert asked["lines"] == {
-        "reviewer": 'reviewer     .claude/agents/code_review.md: can = ["shell"], so not in Codex',
-        "implementer": "implementer  .claude/agents/implementer.md, .codex/agents/implementer.toml: without color",
-        "researcher": 'researcher   .claude/agents/researcher.md: would also get WebFetch; can = ["web"], so not in Codex',
+        "reviewer": 'reviewer     can read and run commands, so not in Codex; from .claude/agents/code_review.md',
+        "implementer": "implementer  without color; from .claude/agents/implementer.md, .codex/agents/implementer.toml",
+        "researcher": 'researcher   would also get WebFetch; can read and use the web, so not in Codex; from .claude/agents/researcher.md',
     }
     assert out.endswith("Your originals are in .asink/imported/. Delete it once the new copies work for you.\n")
     # Each original is saved as it was, and is gone from the tool's folder if its copy has another name.
@@ -164,7 +168,7 @@ def test_only_a_person_can_import(tmp_path, monkeypatch, capsys, asked, mark):
         monkeypatch.setattr(cli, "by_hand", lambda: False)
     assert cli.main(["import"]) == 1
     out, err = capsys.readouterr()
-    assert out == "[x] a  .claude/agents/a.md\n[ ] b  .claude/agents/b.md: would lose maxTurns\n"
+    assert out == "[x] a  from .claude/agents/a.md\n[ ] b  would lose maxTurns; from .claude/agents/b.md\n"
     assert "nothing changed" in err and (mark is None or f"{mark} is set here" in err)
     assert everything(root) == before and asked["lines"] == {}
 
@@ -176,7 +180,101 @@ def test_a_long_line_is_folded_so_the_terminal_cant_cut_what_would_be_lost(tmp_p
     cli.main(["import"])
     line = asked["lines"]["reviewer"]
     assert max(map(len, line.split("\n"))) <= 52  # questionary puts 7 characters before each
-    assert "would also get WebSearch; would lose maxTurns, isolation, disallowedTools" in re.sub(r"\n +", " ", line)
+    assert "would lose maxTurns, isolation, disallowedTools; would also get WebSearch" in re.sub(r"\n +", " ", line)
+
+
+def width(row):
+    return sum(2 if unicodedata.east_asian_width(char) in "WF" else 1 for char in row)
+
+
+@pytest.mark.parametrize("file, fields", [
+    ("\u5be9" * 60, "hooks:"),  # a file's name that takes two columns a character
+    ("reviewer", f"tools: Read, Bash, {', '.join(chr(0x4e00 + number) * 60 for number in range(10))}\nhooks:"),
+    ("reviewer", "\n".join(f"junk{number}: x" for number in range(100)) + "\nhooks:"),
+])
+def test_nothing_a_file_holds_hides_that_a_limit_would_go(tmp_path, monkeypatch, asked, file, fields):
+    root = project(tmp_path, {f".claude/agents/{file}.md": md(fields=fields)})
+    monkeypatch.setenv("COLUMNS", "80")
+    monkeypatch.chdir(root)
+    cli.main(["import"])
+    rows = asked["lines"]["reviewer"].split("\n")
+    assert rows[0].startswith("reviewer  would lose ") and asked["checked"] == []
+    assert "hooks;" in " ".join(row.strip() for row in rows)
+    assert max(map(width, rows)) <= 72  # questionary puts 7 columns before the first
+
+
+@pytest.mark.parametrize("fields", [
+    "\n".join(f"junk{number}: x" for number in range(300)) + "\nhooks:",
+    "\n".join(f"{'j' * 3000}{number}: x" for number in range(300)) + "\nhooks:",
+    "tools: Grep, " + ", ".join(f"mcp__{'s' * 200}{number}__x" for number in range(300)) + "\nhooks:",
+    "tools: Read, " + ", ".join(f"Nonsense{number}" for number in range(300)),
+])
+def test_an_agent_that_would_lose_more_than_its_line_can_say_is_left_out(tmp_path, fields):
+    root = project(tmp_path, {CLAUDE: md(fields=fields)})
+    assert find_agents(root, [*ALL]) == ([], [
+        f"{CLAUDE}: has more fields and tools that asink can't keep than its line has room for. Take out those it doesn't need."
+    ])
+
+
+@pytest.mark.parametrize("one_by_one, keys, chosen", [(True, "a\r", [2]), (True, "i\r", [2]), (True, " \r", [1, 2]), (False, "a\r", [1, 2]), (False, "i\r", [1])])
+def test_no_key_checks_every_agent_at_once(monkeypatch, one_by_one, keys, chosen):
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
+    with create_pipe_input() as typed, create_app_session(input=typed, output=DummyOutput()):
+        typed.send_text(keys)
+        assert sorted(cli._checkboxes("Which?", [("one", 1, False), ("two", 2, True)], one_by_one=one_by_one)) == chosen
+
+
+def test_import_asks_one_agent_at_a_time(tmp_path, monkeypatch, capsys, asked):
+    real, options = cli._checkboxes, []
+    monkeypatch.setattr(cli, "_checkboxes", lambda *args, **named: options.append(named) or real(*args, **named))
+    monkeypatch.chdir(project(tmp_path, {CLAUDE: md()}))
+    assert cli.main(["import"]) == 0 and options == [{"one_by_one": True}]
+    assert "\n1 agent.\n" in capsys.readouterr().out
+
+
+GROK_READS = "read Claude Code's copy, without all its limits"
+
+
+@pytest.mark.parametrize("files, tools, checked, says", [
+    ({GEMINI: "tools: [read_file, run_shell_command]"}, ALL, False, f"reviewer  Grok Build would also {GROK_READS}; can read and run commands, so not in"),
+    ({CLAUDE: "tools: Read, Bash"}, ALL, True, f"Grok Build also {GROK_READS.replace('read', 'reads', 1)}; from "),
+    ({CLAUDE: "tools: Read", GEMINI: "tools: [read_file]"}, ALL, True, f"Grok Build also {GROK_READS.replace('read', 'reads', 1)}; from "),
+    ({GEMINI: "tools: [read_file]"}, ("claude-code", "gemini-cli"), True, None),  # who doesn't use Grok Build
+    ({GEMINI: "tools: [read_file]"}, ("gemini-cli", "grok-build"), True, None),  # no copy for Claude Code
+    ({GEMINI: "color: red"}, ALL, False, None),  # which loses color, a field asink doesn't know there, but has no limits
+    ({CLAUDE: "color: red", GROK: "readonly: true"}, ALL, True, None),  # no limits, and Grok Build keeps its own
+    ({CURSOR: "readonly: true"}, ALL, True, None),  # Grok Build has a copy of its own
+])
+def test_an_agent_grok_build_would_read_without_its_limits(tmp_path, files, tools, checked, says):
+    [found], left = find_agents(project(tmp_path, {rel: md(fields=fields) for rel, fields in files.items()}, tools), [*tools])
+    line = f"reviewer  {found.line}"
+    assert left == [] and found.checked == checked and (says in line if says else "Grok Build also" not in line and "Grok Build would" not in line)
+
+
+def test_a_file_that_appears_at_the_question_can_be_moved_out(tmp_path, monkeypatch, capsys, asked):
+    root = project(tmp_path, {CLAUDE: md()})
+    asked["meanwhile"] = lambda: write(root / GEMINI, "mine\n")
+    monkeypatch.chdir(root)
+    assert cli.main(["import"]) == 1
+    err = capsys.readouterr().err
+    assert f"{GEMINI} has no asink header, so asink won't overwrite it. Move or delete it, then run asink import again." in err and "Rename" not in err
+    assert (root / GEMINI).read_text() == "mine\n" and not (root / SAVED).exists()
+
+
+def test_a_line_that_is_cut_says_so():
+    assert cli._cut("a" * 2000) == "a" * 2000 and cli._cut("a" * 2001) == "a" * 2000 + "... and more, not shown"
+
+
+@pytest.mark.parametrize("length, taken", [(64, True), (65, False), (250, False)])
+def test_an_agents_name_leaves_room_for_its_files_names(tmp_path, monkeypatch, asked, length, taken):
+    root = project(tmp_path, {CLAUDE: md("a" * length)}, ALL)
+    monkeypatch.chdir(root)
+    assert cli.main(["import"]) == 0
+    assert (root / CLAUDE).exists() != taken and (root / f".codex/agents/{'a' * length}.toml").exists() == taken
+    assert taken or "its name has more than 64 characters" in find_agents(root, [*ALL])[1][0]
 
 
 def test_init_ends_with_a_note(tmp_path, monkeypatch, capsys):
@@ -201,8 +299,6 @@ def test_import_does_not_load_the_checkbox_library_outside_a_terminal(tmp_path):
 
 # What each field becomes, by what the real tools do (IT1 to IT3).
 
-CLAUDE, GEMINI, CURSOR, GROK, ANTIGRAVITY = (f".{folder}/agents/reviewer.md" for folder in ("claude", "gemini", "cursor", "grok", "agents"))
-
 
 @pytest.mark.parametrize("rel, fields, can, mcp", [
     (CLAUDE, "", None, None),
@@ -219,7 +315,7 @@ CLAUDE, GEMINI, CURSOR, GROK, ANTIGRAVITY = (f".{folder}/agents/reviewer.md" for
     (GEMINI, "kind: local\ntools:\n  - read_file\n  - replace\n  - mcp_github_*", ("edit",), ("github",)),
 ])
 def test_a_list_that_can_keeps_starts_checked(tmp_path, rel, fields, can, mcp):
-    agent, checked, line = one(tmp_path, rel, md(fields=fields))
+    agent, checked, line = one(tmp_path, rel, md(fields=fields), ("claude-code", "codex", "gemini-cli"))
     assert (agent.can, agent.mcp, agent.readonly, checked) == (can, mcp, False, True)
     assert "would" not in line
 
@@ -228,7 +324,6 @@ def test_a_list_that_can_keeps_starts_checked(tmp_path, rel, fields, can, mcp):
     (CLAUDE, "tools: Grep", (), "would also get Read, Glob"),
     (CLAUDE, "tools: Bash", ("shell",), "would also get Read, Grep, Glob"),
     (CLAUDE, "tools: Read, WebFetch", ("web",), "would also get WebSearch"),
-    (CLAUDE, "tools: Read, MultiEdit", ("edit",), "would also get Edit, Write, NotebookEdit"),  # a name Claude Code ignores now
     (CLAUDE, "tools: Read, NotebookEdit", ("edit",), "would also get Edit, Write"),
     (CLAUDE, "tools: Read, PowerShell", ("shell",), "would also get Bash"),  # which gives nothing where there's none
     (CLAUDE, "tools: Read, Bash(git *)", ("shell",), '"Bash(git *)" already allows every command, and so would this'),
@@ -272,17 +367,34 @@ def test_codex_fields_that_may_be_limits(tmp_path, fields, says):
     assert not checked and says in line and agent.instructions == "Review it.\n"
 
 
-@pytest.mark.parametrize("tools, fix", [
-    (ALL, 'readonly = true in .asink/agents.toml, with tools = ["claude-code", "gemini-cli", "grok-build"]'),
-    (("codex",), "readonly = true in .asink/agents.toml, and choose a tool that can enforce it"),
+@pytest.mark.parametrize("mode, loose", [
+    ("'workspace-write'", True), ("'danger-full-access'", True), ("'read-only'", False), ("'Workspace-Write'", False), ("'new-mode'", False),
+    ("['workspace-write']", False), ("true", False),
 ])
-def test_codexs_read_only_sandbox_says_how_to_keep_what_was_meant(tmp_path, tools, fix):
-    _, checked, line = one(tmp_path, ".codex/agents/reviewer.toml", codex(fields='sandbox_mode = "read-only"'), tools)
-    assert not checked and 'sandbox_mode = "read-only" does nothing in Codex today' in line and fix in line
+def test_only_a_sandbox_that_was_never_a_limit_starts_checked(tmp_path, mode, loose):
+    _, checked, line = one(tmp_path, ".codex/agents/reviewer.toml", codex(fields=f"sandbox_mode = {mode}"))
+    assert checked == loose and ("without sandbox_mode; from " in line) == loose and ("does nothing in Codex today, and would go" in line) != loose
+
+
+def test_codexs_read_only_sandbox_says_how_to_keep_what_was_meant(tmp_path):
+    _, checked, line = one(tmp_path, ".codex/agents/reviewer.toml", codex(fields='sandbox_mode = "read-only"'))
+    says = 'sandbox_mode = "read-only" does nothing in Codex today, and would go. For that limit, give it readonly = true in .asink/agents.toml; from '
+    assert not checked and says in line
+
+
+@pytest.mark.parametrize("fields, says", [
+    ("tools: Read", "can only read"),
+    ("tools: Read, Bash", "can read and run commands"),
+    ("tools: Read, Edit, Bash, WebFetch, WebSearch", "can read, edit files, run commands and use the web"),
+    ("tools: Read, Edit, mcp__a, mcp__b", "can read, edit files and use MCP: a, b"),
+])
+def test_what_an_agent_may_do_is_said_in_words(tmp_path, fields, says):
+    assert f"{says}, so not in Codex" in one(tmp_path, CLAUDE, md(fields=fields))[2]
 
 
 @pytest.mark.parametrize("rel, fields, without", [
     (CLAUDE, "color: red\neffort: high\nskills:\n  - a\nmemory: user\nmcpServers: [a]", "color, effort, skills, memory, mcpServers"),
+    (CLAUDE, "tools: Read, MultiEdit", "MultiEdit"),  # which gives nothing in Claude Code now
     (CLAUDE, "tools: Read, Agent(helper), TaskList, mcp__*", "Agent, TaskList, \"mcp__*\""),
     (GEMINI, "display_name: A\ntemperature: 0.2", "display_name, temperature"),
     (CURSOR, "is_background: true", "is_background"),
@@ -291,7 +403,7 @@ def test_codexs_read_only_sandbox_says_how_to_keep_what_was_meant(tmp_path, tool
 ])
 def test_what_an_agent_can_do_no_more_without_is_said_and_stays_checked(tmp_path, rel, fields, without):
     agent, checked, line = one(tmp_path, rel, md(fields=fields))
-    assert checked and line.endswith(f"without {without}") and agent.model == {}
+    assert checked and f"without {without}; from " in line and agent.model == {}
 
 
 def test_every_tool_has_its_own_list_of_fields():
@@ -307,10 +419,15 @@ def test_every_tool_has_its_own_list_of_fields():
 def test_readonly_in_grok_build(tmp_path, rel):
     agent, checked, line = one(tmp_path, rel, md(fields="readonly: true"))
     assert agent.readonly and checked and agent.tools == ("claude-code", "gemini-cli", "grok-build")
-    assert "readonly = true, so not in Codex, Antigravity" in line
+    assert "read-only, so not in Codex, Antigravity" in line
     assert not one(tmp_path, rel, md(fields="readonly: false"))[0].limited
-    for unclear in ('"true"', "yes", "TRUE", "true # note", ""):  # which set no limit there
+    for unclear in ('"true"', "yes", "TRUE", "true # note", "", "[true]", '["true"]', "[]", "[true, false]", "\n  - true", "\n- true"):  # which set no limit there
         assert one(tmp_path, rel, md(fields=f"readonly: {unclear}"))[0] is None
+
+
+@pytest.mark.parametrize("tools", ['["!*"]', '["?*"]', '["(*)"]', '["@*"]', '["*", "$"]', '["read_file", "$"]', '"!*"', "[read_file!]", '["read_file shell"]'])
+def test_a_list_gemini_cli_would_read_otherwise_is_left_out(tmp_path, tools):
+    assert "tools isn't a list asink can read" in one(tmp_path, GEMINI, md(fields=f"tools: {tools}"))[2]
 
 
 def test_a_name_can_come_from_the_file_in_the_agents_window_only(tmp_path):
@@ -330,7 +447,9 @@ def test_models(tmp_path, model, becomes):
 @pytest.mark.parametrize("text, why", [
     *((md(fields=f"tools: {empty}".rstrip()), "tools is empty") for empty in ("", "[]", '""', "null", "~")),
     *((md(fields=f"tools: {names}"), "tools has none that asink knows") for names in ("5", "false", "Nonsense", "read, bash", "MultiEdit", "Task", "mcp__*")),
-    *((md(fields=f"tools: {names}"), "tools isn't a list asink can read") for names in ("Read; Bash", "Bash (git *)", "Read, *", "Bash(git", "Bash(a(b))")),
+    *((md(fields=f"tools: {names}"), "tools isn't a list asink can read") for names in (
+        "Read; Bash", "Bash (git *)", '"!*"', '"?*"', '"(*)"', '"@*"', '["*", "$"]', '["!*"]', '["*", "*"]', '["Read", "$"]', '"Read!"', '"$Read, Bash"', "Read, *", "Bash(git", "Bash(a(b))",
+    )),
     (md(fields="tools: Read\ntools: Bash"), "has tools twice"),
     *((md(fields=fields), "line 4 isn't in the plain form") for fields in (
         "tools: Read # Bash", "tools: &a Read", "tools: *a", "tools: |", "tools: [Read", "tools: [Read, [Bash]]", 'tools: ["Read, Bash"]', "tools: [Read, ]",
@@ -388,7 +507,7 @@ def test_tools_that_differ_keep_their_own(tmp_path, monkeypatch, asked):
     root = project(tmp_path, {CLAUDE: md(), ".codex/agents/reviewer.toml": codex(text="Something else.\n")})
     monkeypatch.chdir(root)
     assert cli.main(["import"]) == 0
-    assert asked["lines"]["reviewer"].endswith("not in Codex, which keeps its own")
+    assert asked["lines"]["reviewer"].startswith("reviewer  not in Codex, which keeps its own; from ")
     assert parse_agents((root / ".asink/agents.toml").read_text())[0].tools == ("claude-code", "gemini-cli")
     assert (root / ".codex/agents/reviewer.toml").read_text() == codex(text="Something else.\n")
     assert check(root) == []
@@ -441,6 +560,19 @@ def test_a_name_asink_has_already(tmp_path, source, name):
     write(root / source, "[agents.reviewer]\ndescription = 'Reviews.'\ninstructions = 'Review it.'\n")
     [found], left = find_agents(root, ["claude-code"])
     assert left == [] and not found.new and found.checked and f"already in .asink/{name}" in found.line
+    # An agent that doesn't go to this tool, so an import would remove its file there and write none.
+    with (root / source).open("a") as file:
+        file.write("tools = ['codex']\n")
+    found, left = find_agents(root, [*ALL])
+    assert found == [] and left == [
+        f"{CLAUDE}: {source} has this agent already, but its tools leave out Claude Code. Add \"claude-code\" to them, then run asink import."
+    ]
+    # Another model, or one that agents.toml doesn't have, would go without a word.
+    for model in ("", "model = { claude-code = 'haiku' }\n", "model = { codex = 'opus' }\n"):
+        write(root / CLAUDE, md(fields="model: opus"))
+        write(root / source, f"[agents.reviewer]\ndescription = 'Reviews.'\ninstructions = 'Review it.'\n{model}")
+        found, left = find_agents(root, ["claude-code"])
+        assert found == [] and "which isn't the same" in left[0]
 
 
 # Nobody's work is lost.
@@ -474,11 +606,15 @@ def test_agents_toml_keeps_every_byte_and_its_line_endings(tmp_path, monkeypatch
     assert check(root) == []
 
 
-STEPS = [".gitignore", "a.md", "code_b.md", "agents.toml", "copy of a", "removal of b", "a copy for another tool"]
+# What an import of the files below changes, in order.
+STEPS = [
+    f"{SAVED}/.gitignore", f"{SAVED}/.claude/agents/a.md", f"{SAVED}/.codex/agents/a.toml", f"{SAVED}/.claude/agents/code_b.md", ".asink/agents.toml",
+    ".claude/agents/a.md", ".codex/agents/a.toml", ".claude/agents/code_b.md", ".gemini/agents/a.md", ".claude/agents/b.md", ".codex/agents/b.toml", ".gemini/agents/b.md",
+]
 
 
 @pytest.mark.parametrize("error", [OSError(28, "No space left on device"), KeyboardInterrupt()])
-@pytest.mark.parametrize("step", range(7))
+@pytest.mark.parametrize("step", range(len(STEPS)))
 def test_a_stop_at_any_step_loses_nothing_and_a_second_run_finishes(tmp_path, monkeypatch, capsys, asked, step, error):
     files = {".claude/agents/a.md": md("a", "model: opus"), ".claude/agents/code_b.md": md("b"), ".codex/agents/a.toml": codex("a", 'model = "x"')}
     root = project(tmp_path, files)
@@ -499,19 +635,19 @@ def test_a_stop_at_any_step_loses_nothing_and_a_second_run_finishes(tmp_path, mo
         patch.setattr(paths, "_remove", stops(real[1]))
         assert cli.main(["import"]) == (130 if isinstance(error, KeyboardInterrupt) else 1)
     out = capsys.readouterr().out
-    assert len(calls) == step + 1 and "Stopped before the end. Each original is in its place, or in .asink/imported/. Run asink import again to finish." in out
+    way_on = "sync" if step >= 8 else "import"  # once every original is replaced, import finds none of them
+    assert calls == STEPS[:step + 1] and f"Stopped before the end. Each original is in its place, or in .asink/imported/. Run asink {way_on} to finish." in out
     now = everything(root)
     for rel, text in files.items():
         assert text.encode() in (now.get(rel), now.get(f"{SAVED}/{rel}")), (rel, calls)
     assert not [rel for rel in now if rel.endswith(".tmp")]
 
-    assert cli.main(["import"]) == 0
+    assert cli.main([way_on]) == 0
     now = everything(root)
     assert {rel: now[f"{SAVED}/{rel}"].decode() for rel in files} == files
     assert [agent.name for agent in parse_agents(now[".asink/agents.toml"].decode())] == ["a", "b"]
     assert parse_agents(now[".asink/agents.toml"].decode())[0].model == {"claude-code": "opus", "codex": "x"}
     assert ".claude/agents/code_b.md" not in now
-    sync(root)  # which may still have a copy or two to write
     assert check(root) == [] and cli.main(["import"]) == 0
 
 
@@ -627,6 +763,18 @@ def test_a_link_is_left_out(tmp_path):
     assert "in.md: is a link" in left[0] and "symlinks asink can't follow" in left[1] and "out of the project" in left[2] and "secret" not in "".join(left)
 
 
+@pytest.mark.parametrize("link, target", [(".agents/agents", ".claude/agents"), (".agents", ".claude"), (".gemini/agents", ".claude/agents")])
+def test_two_tools_folders_that_are_one_stop_it_with_nothing_changed(tmp_path, monkeypatch, capsys, asked, link, target):
+    root = project(tmp_path, {CLAUDE: md()}, ALL)
+    symlink(root / link, root / target)
+    before = everything(root)
+    monkeypatch.chdir(root)
+    assert cli.main(["import"]) == 1
+    err = capsys.readouterr().err
+    assert "are one folder, through a link, so asink can't import from them. Remove the link, then run asink import." in err and ".claude/agents" in err
+    assert everything(root) == before and asked["lines"] == {}
+
+
 def test_asinks_own_linked_copy_isnt_an_agent_to_import(home, tmp_path):
     root = project(home, {}, ("claude-code",), "[agents.a]\ndescription = 'd'\ninstructions = 'i'\n")
     sync(root)
@@ -709,14 +857,14 @@ def test_a_file_name_cant_add_a_line(tmp_path, monkeypatch, capsys, asked):
 @pytest.mark.parametrize("text", [
     "---\n" + "a: b\n" * 200_000, "---\n" + "\n" * 1_000_000 + "---\n", "---\nname: " + "a" * 1_000_000 + ":\n---\n", "---\ntools: " + "a, " * 340_000 + "(\n---\n",
     "---\ntools: [" + "a," * 500_000 + "]\n---\nx", "---\ntools: " + "mcp__" * 200_000 + "\n---\nx", "---\nname: \"" + "\\" * 1_000_001 + "\n---\n",
-    "---\ntools: " + "a(" * 500_000 + "\n---\n", "---\n" + "name " * 200_000,
+    "---\ntools:\n" + "- a\n" * 262_000 + "---\nx", "---\ntools: " + "a(" * 500_000 + "\n---\n", "---\n" + "name " * 200_000,
 ])
 def test_reading_a_file_made_to_be_slow_takes_a_moment(tmp_path, text):
     import time
     root = project(tmp_path, {CLAUDE: text})
     start = time.monotonic()
     find_agents(root, ["claude-code"])
-    assert time.monotonic() - start < 10
+    assert time.monotonic() - start < 5
 
 
 def test_windows_paths_are_written_with_slashes(tmp_path, monkeypatch, capsys, asked):
