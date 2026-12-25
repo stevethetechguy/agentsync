@@ -14,6 +14,7 @@ It describes:
 - MCP servers you define once for every tool, **approved on 2026-12-23, and built** in [#46](https://github.com/stevethetechguy/asink-cli/pull/46), with a follow-up in [#49](https://github.com/stevethetechguy/asink-cli/pull/49). The owner decided M1 to M8, each as recommended. It's all in one section, [MCP servers](#mcp-servers). MT1 and MT3 are answered, and MT4 in part. MT2, MT5, MT6 and MT7 are still open.
 - What else the tools share, **approved on 2026-12-23**. Skills are built, in [#47](https://github.com/stevethetechguy/asink-cli/pull/47). It covers skills, slash commands, ignore files, project instructions, and the rules every synced thing must keep. It's all in one section, [Skills and the rest](#skills-and-the-rest). The owner decided S1 to S6, each as recommended. ST1 is answered, and ST2 to ST4 are still open.
 - Importing the agents you already have, **approved and built on 2026-12-23**. The owner decided IM1 to IM9. It's all in one section, [Importing agents](#importing-agents).
+- Agents that start agents, and open-source tools, **proposed on 2026-12-24, not accepted**. Both are in [Proposed for 1.0.0](#proposed-for-100).
 
 **Release order, decided by the owner:** 0.15.1 first, then 0.16.0, both released, then MCP servers, then skills, then hooks, then packages (sharing agents between projects, with a lock file). MCP servers (M8) and skills (S6) went ahead of hooks on 2026-12-23. Importing agents comes next, before hooks step 2 (IM7). Permissions come after hooks (P9), before or after packages. 0.17.0 releases MCP servers, skills, and step 1 of hooks and of permissions together. 0.15.1 makes asink's own global sync entries name its Python by an absolute path, as the hooks design worked out, ahead of hooks; the owner chose to release 0.15.0 as it was and fix this there. Hooks use the same form. The hooks design builds on 0.16.0's `can` words and its strict rule, which are in the code now. Packages bring no hooks in their first release.
 
@@ -40,9 +41,10 @@ For whoever picks this up next. As of 2026-12-23, in build order:
 | 3 | MCP servers at home | Built, released in 0.17.0 ([#46](https://github.com/stevethetechguy/asink-cli/pull/46), [#49](https://github.com/stevethetechguy/asink-cli/pull/49)) | [MCP servers](#mcp-servers) | MT2, MT5, MT6, MT7, and the rest of MT4 |
 | 4 | Skills | Built, released in 0.17.0 ([#47](https://github.com/stevethetechguy/asink-cli/pull/47)) | [Skills](#skills) | ST2, ST3 |
 | 5 | Hooks, step 1: at home, block a shell command | Built, released in 0.17.0, macOS and Linux only | [A smaller phase 1](#a-smaller-phase-1), [Approving hooks](#approving-hooks-h1), then the rest of [Hooks](#hooks) | T17, before Windows. |
-| 6 | Importing agents | Built, not released | [Importing agents](#importing-agents) | Nothing more |
+| 6 | Importing agents | Built, released in 0.19.0 | [Importing agents](#importing-agents) | Nothing more |
 | 7 | Hooks, steps 2 to 4 | Approved, not started | [A smaller phase 1](#a-smaller-phase-1), then the rest of [Hooks](#hooks) | For step 4, the three points in [Approving hooks](#approving-hooks-h1) |
 | 8 | Permissions, step 1: command rules at home. Then in projects. | Step 1: built, released in 0.17.0. In projects: not started. | [Permissions](#permissions) | PT6, PT7 |
+| | Agents that start agents, and open-source tools | **Proposed**, not accepted | [Proposed for 1.0.0](#proposed-for-100) | The owner decides AG1 to AG5 and OS1 to OS7. Then AT1 to AT3, and OT1 to OT6. |
 | | Packages | Not designed. After hooks. | "Packages" in [Open questions](#open-questions) | |
 
 - **The designs:** MCP servers (#43) are merged. #45 holds the rest: skills (#44) and hooks.
@@ -1728,6 +1730,289 @@ Run on 2026-12-23 in Claude Code 2.1.358, Codex 0.180.0 and Grok Build 2.0.25.
 
 **Sources:** code.claude.com/docs/en/sub-agents; learn.chatgpt.com/docs/agent-configuration/subagents; geminicli.com/docs/core/subagents, and `agentLoader.ts` on Gemini CLI's `main`; docs.grok.com/build/features/subagents and /build/agents-window/subagents, and the user guide that ships with Grok Build; antigravity.google/docs/subagents. All read on 2026-12-23. The samples: `VoltAgent/awesome-claude-code-subagents` at `bb1ae62`, `VoltAgent/awesome-codex-subagents` at `89cb1ca`, `contains-studio/agents` at `a5a480c` and `wshobson/agents` at `dcc9d91`.
 
+## Proposed for 1.0.0
+
+**Proposed on 2026-12-24. Nothing here is accepted or built.** It holds two designs: [agents that start agents](#agents-that-start-agents) ([#65](https://github.com/stevethetechguy/asink-cli/issues/65)) and [open-source tools](#open-source-tools).
+
+Marks: **D** from the tool's own docs, **S** read in its source, **T** tested, **?** not verified. All read on 2026-12-24. The tests used a pretend local model and a separate home folder, with no account.
+
+### What it must do
+
+| Dimension | Requirement |
+|---|---|
+| Functional | One agent can be limited and still start other agents. A new tool gets copies like the first five. |
+| Never drop a limit silently | A tool that can't give or withhold what an agent asks is an error that names the tool |
+| Existing files | The same `agents.toml` and `config.toml` give the same bytes in every file |
+| Small | No new dependency, no new module, no new command |
+| Scale | `ASSUMED`: as today, tens of agents and one person or a small team |
+| Latency | `ASSUMED`: as today. One more folder to read on each sync. |
+| Durability | As today: asink never overwrites a file you wrote |
+| Constraints | `ASSUMED`: one maintainer, so each tool added is a table to check again on every release |
+
+**Shape:** more rows in the tables asink has. The runner-up is a plug-in for each tool, so others could add tools without a release. It lost because a wrong limits row writes a copy that looks limited and isn't, so each row needs asink's own tests. It would also be an interface to keep stable from 1.0.0 on.
+
+### What 1.0.0 should promise
+
+Both designs add names, so the promise has to leave room for them:
+- A file that 1.0.0 accepts means the same in every 1.x release.
+- A 1.x release can add a word to `can`, a field or a tool. An older asink refuses a name it doesn't know, and never skips it. That's so today.
+- A 1.x release never adds a tool to a project that didn't choose it.
+
+It doesn't cover the bytes of a copy, which follow each tool, or what a tool does with it.
+
+**Before the promise:** question Q3 in [Open questions](#open-questions), whether to rename asink's own `tools` field, waits for "a later breaking release". 1.0.0 is the last one before 2.0.0.
+
+### Agents that start agents
+
+Today a limited agent can't start another one in Claude Code, since asink leaves `Agent` out of its list. A coordinator, which only hands out work, can't be written with limits.
+
+#### The word
+
+```toml
+[agents.coordinator]
+description = "Splits a task and hands out the parts"
+can = ["agents"]          # reads, and starts other agents. No edits, commands or web of its own.
+tools = ["claude-code"]
+instructions = "..."
+```
+
+- `"agents"` is a fourth word, after `edit`, `shell` and `web`. It combines with them and with `mcp` in any way.
+- It means every agent the tool offers there: yours, the tool's own and those you didn't write with asink.
+- `readonly = true` and `can = []` still don't allow it.
+- An agent with no limits is as it was.
+
+#### Which tools can
+
+A tool must do both: let a limited agent start agents, and withhold that from the others.
+
+| Tool | Withholds it | Allows it, with the other limits kept | `can = ["agents"]` | Source |
+|---|---|---|---|---|
+| Claude Code | yes, with no `Agent` in `tools` | yes, with `Agent` in `tools`. Nested up to three layers by default. At the last one, Claude Code withholds it. | works | D: [sub-agents](https://code.claude.com/docs/en/sub-agents), [tools reference](https://code.claude.com/docs/en/tools-reference) |
+| Gemini CLI | always | no. An agent can't start another, even with `tools: ["*"]`. | error | D: `docs/core/subagents.md`. S: `local-executor.ts` at `6506765` |
+| Grok Build | with `readonly: true` | no. `readonly` is its one limit, and it refuses this too. | error | T, 2.0.25, on 2026-12-22 |
+| Codex | takes no limited agent | no | error, as for any `can` today | [The limits table](#0160-the-new-fields) |
+| Antigravity | takes no limited agent | no | error, as for any `can` today | the same |
+
+So only Claude Code takes it today. Of the open-source tools below, Qwen Code (T), Kimi Code (T), OpenCode (S) and Kilo Code (S) could.
+
+**In the tables:** `agents` in `WORDS`; `Agent` for it in Claude Code's `GRANTS`; a new entry in `ASKS`, "agents"; and that entry in `LIMITS` for `gemini-cli` and `grok-build`. Codex and Antigravity need nothing, since "no MCP" stops them first.
+
+**The error:**
+
+```
+asink: .asink/agents.toml: [agents.coordinator]: Gemini CLI and Grok Build can't let
+coordinator start other agents and keep its own limits. Leave them out with
+tools = ["claude-code"], or take "agents" out of can.
+```
+
+`_check_can`'s message lists the fourth word.
+
+#### What a started agent can do
+
+**It has its own limits, not its parent's.** A coordinator that can't run commands can start an agent that can. The tool's own general agent has every tool, your MCP servers included.
+- Claude Code: D. An agent runs with the tools in its own definition.
+- Qwen Code: T, 0.31.1. An agent held to reading started one with 19 tools, among them the shell, writing files and both MCP servers.
+- Kimi Code: T, 2.11.0. The same, with 17 tools.
+
+asink can't close this, because no tool of the five holds a started agent to its parent's limits. So `"agents"` is a wide permission, like `"shell"`, and the docs must say so.
+
+**For `docs/agents.md`:**
+
+> `"agents"` lets an agent start other agents. Each one has its own limits, not those of the agent that started it. So an agent with `can = ["agents"]` can get anything done that some agent there can do, and the tool's own general agent can do everything. Use it to keep a coordinator on its task. Don't use it to keep an agent you don't trust from editing files.
+
+**For `THREAT-MODEL.md`, as an accepted risk:**
+
+> A limited agent with `can = ["agents"]` can start one with fewer limits, and tell it what to do. Text that misleads the first can reach the second. asink withholds this from every limited agent unless the word is there. Your tool's own permission rules still hold for both.
+
+The last sentence is from Claude Code's docs, and is check AT2.
+
+#### Named agents only
+
+Left for later. Claude Code reads `Agent(worker, reviewer)` only for a session's main agent. In an agent's own file it ignores the names, and allows every agent (D). So asink would have to refuse the field in all five tools.
+
+Kimi Code can do it (T): with `subagents: twin`, starting `coder` was refused. OpenCode and Kilo Code can too (S). If one of those is added, a field of its own, such as `starts = ["worker"]`, fits without changing what `"agents"` means. A word such as `"agents:worker"` would put a second syntax in `can`.
+
+#### Import
+
+| In a Claude Code agent's `tools` | Today | Proposed |
+|---|---|---|
+| `Agent`, or its older name `Task` | `without Agent`, checked | `can` gets `"agents"`. Nothing to report. |
+| `Agent(worker, reviewer)` | `without` it, checked | Unchecked, as `Bash(git *)` is: it already allows every agent, and so would this |
+| Neither | not allowed | the same |
+| `disallowedTools` with `Agent`, and no `tools` | as today | as today |
+
+- An agent already imported `without Agent` stays that way. Add the word by hand.
+- An agent with `Agent` in Claude Code and the same limits in Gemini CLI now differs between them, so IM3 applies: the first tool's is taken, and the other is left alone.
+
+#### Existing files
+
+No copy changes, because no file has the word. An older asink stops with an error on it, and changes nothing.
+
+#### Decisions AG1 to AG5
+
+| # | Decision | Options | Recommended |
+|---|---|---|---|
+| AG1 | The word | (a) `"agents"`. (b) `"delegate"`. (c) A field, `start_agents = true`. | **(a).** A plain noun, and the same list as the other three. Cost: it can be read as "can edit agents". |
+| AG2 | A tool that can't | (a) An error that names it. (b) Write the copy without it, with a note. | **(a).** It's asink's rule, and a coordinator that can't start agents is useless. Cost: the word works in one tool of five today. |
+| AG3 | A started agent with fewer limits | (a) Allow it, and say so in the docs and threat model. (b) Also print a note on each `asink check`. (c) Refuse the word unless every agent in the file is limited. | **(a).** Cost: someone can miss it. (b) repeats a line about something you chose. (c) gives false comfort, since the tool's own general agent has no limits. |
+| AG4 | Named agents | (a) Later, as its own field. (b) Now. | **(a).** Cost: a coordinator can start any agent until then. (b) would be an error in all five tools. |
+| AG5 | When | (a) Before 1.0.0. (b) In 1.1. | **(a).** It's small, and it tests the promise's rule for new words. Cost: 1.0.0 waits for checks AT1 to AT3. |
+
+**Size** (an estimate): 15 to 25 lines of code, about 60 of tests, and three docs.
+
+**Checks in the real tool, before it's built:**
+
+| # | Check | What it changes |
+|---|---|---|
+| AT1 | Claude Code: with `tools: Read, Grep, Glob, Agent`, does the agent start another, and is it still refused edits, commands and MCP servers? Without `Agent`, is it refused? | Whether it works at all |
+| AT2 | Claude Code: does your `permissions.deny` hold for the started agent? | The threat model's last sentence |
+| AT3 | Grok Build's Terminal UI reads `.claude/agents/` too. What does `Agent` in `tools` allow there? | What the docs say about the Grok Build gap. `_check_reach` stays as it is. |
+
+### Open-source tools
+
+#### What was found
+
+| Tool | Licence | Active | Project folder for agents | Home folder | Format |
+|---|---|---|---|---|---|
+| [OpenCode](https://github.com/anomalyco/opencode) | MIT (S) | 2.6.7, 2026-12-22. 1.x, last 2026-11-17, still has three times the npm downloads. | `.opencode/agents/` (D, T) | `~/.config/opencode/agents/` (D) | Markdown, YAML header (T) |
+| [Qwen Code](https://github.com/QwenLM/qwen-code) | Apache-2.0 (S) | 0.31.1, 2026-12-24 | `.qwen/agents/` (D, T) | `~/.qwen/agents/` (D) | Markdown, YAML header (T) |
+| [Kimi Code](https://github.com/MoonshotAI/kimi-code) | MIT (S) | 2.11.0, 2026-12-23 | `.kimi-code/agents/` (D, T), `.agents/agents/` (D, T) | the same two in home (D) | Markdown, YAML header (T) |
+| [Kilo Code](https://github.com/Kilo-Org/kilocode) | MIT (S) | 7.11.3, 2026-12-23 | `.kilo/agents/` (D) | `~/.config/kilo/agents/` (D) | Markdown, YAML header (D) |
+| [Mistral Vibe](https://github.com/mistralai/mistral-vibe) | Apache-2.0 (S) | 3.2.9, 2026-12-23 | `.vibe/agents/` (D) | `~/.vibe/agents/` (D) | TOML (D) |
+| [Cline](https://github.com/cline/cline) | Apache-2.0 (S) | 4.1.30, 2026-12-16 | `.cline/agents/` (D) | `~/.cline/agents/` (D) | `.yml` or `.yaml`, YAML header and text (S) |
+| [Goose](https://github.com/aaif-goose/goose) | Apache-2.0 (S) | 1.64.0, 2026-12-17 | `.goose/agents/`, `.agents/agents/`, `.claude/agents/` (D, S) | the same three in home (S) | Markdown, YAML header (D) |
+| [OpenHands](https://github.com/OpenHands/OpenHands) | MIT (S) | 1.60.0, 2026-12-24 | `.agents/agents/`, `.openhands/agents/`, in its SDK (D). In the app: ? | the same two in home (D) | Markdown, YAML header (D) |
+| [Crush](https://github.com/charmbracelet/crush) | FSL-1.1-MIT: not open source until it turns into MIT (S) | 1.2.1, 2026-12-24 | none: its agents are built in (S) | none (S) | none |
+
+| Tool | Can one agent be limited? | Reads other tools' agents | Skills | MCP settings | Hooks that can run `asink sync --hook` |
+|---|---|---|---|---|---|
+| OpenCode | Yes, to exact tools (T, 1.19.6 and 2.6.7). Not to MCP servers by name: `github_*` also matches a server `github_x` (S). It overrides your own rules: [below](#opencode). | no (S) | `.opencode/`, `.claude/`, `.agents/skills/` (D) | `opencode.json` (D) | None. Only plugins in JavaScript or TypeScript (D). |
+| Qwen Code | Yes, to exact tools (T). Not to a whole MCP server: `mcp__demo__*` gave nothing, and only full tool names work (T). | no (`.claude/agents/`: T; others: S) | `.qwen/`, `.agents/skills/` (D) | `mcpServers` in `.qwen/settings.json` (D) | `SessionStart`, `PostToolUse` in `.qwen/settings.json`. At home: T. In a project, only once you trust the folder (T). |
+| Kimi Code | Yes, to exact tools, whole MCP servers and named agents (T) | `.agents/agents/`, Antigravity's (T) | `.kimi-code/`, `.agents/skills/` (D) | `.kimi-code/mcp.json` (D), at home T | At home only, in `~/.kimi-code/config.toml` (D; `SessionStart` T) |
+| Kilo Code | Yes, in OpenCode 1's form, with the same override (S) | no (S) | `.kilo/`, `.claude/`, `.agents/skills/` (D) | `kilo.json` (D) | ? |
+| Mistral Vibe | Yes, `enabled_tools` narrows the session's (D). Not run. | no (D) | `.vibe/`, `.agents/skills/` (D) | `mcp_servers` in `config.toml` (D) | `session_start`, `post_tool` in `.vibe/hooks.toml` (D) |
+| Cline | Yes, `tools` filters the built-in ones (S). Not run. MCP servers: ? | no (S) | `.cline/`, `.agents/skills/` (D) | `~/.cline/data/settings/` (D) | Scripts in `.cline/hooks/` (D). Which event fits: ? |
+| Goose | **No.** It reads only the name, description and model (S). | **`.claude/agents/` and `.agents/agents/`** (D, S) | `.agents/`, `.claude/skills/` (D) | its own config (?) | `SessionStart`, in a plugin folder `.agents/plugins/<name>/` (D) |
+| OpenHands | Yes, in its SDK: `tools`, by its own names (S). In the app: ? | `.agents/agents/`, Antigravity's (D) | `.agents/skills/` (D) | per agent (D). In the app: ? | per agent (D). In the app: ? |
+| Crush | No agent files (S) | no (S) | `.crush/`, `.claude/`, `.agents/skills/` (S) | `crush.json` (?) | It has hooks (S). Which event fits: ? |
+
+**Where it comes from:**
+- **Source and docs in each repository, at:** OpenCode `16cf4be`, Qwen Code `2c4f804`, Kimi Code `b34cf0d`, Kilo Code `d2870f2`, Mistral Vibe `41cad90`, Cline `9989d14`, Goose `250d77d`, OpenHands `b2060e8`, with its `software-agent-sdk` and `docs` repositories, and Crush `1cda8eb`. Releases, licences and downloads: GitHub and npm.
+- **OpenCode:** `packages/core/src/config/plugin/agent.ts`, `permission.ts`, and the docs under `services/site/src/docs/content/`.
+- **Qwen Code:** `docs/users/features/sub-agents.md`, `skills.md`, `hooks.md` and `mcp.md`; `subagent-manager.ts`, `agent-core.ts`.
+- **Kimi Code:** `docs/en/customization/agents.md`, `skills.md`, `hooks.md` and `mcp.md`.
+- **Kilo Code:** `custom-subagents.md`, `cli.md`, `config/agent.ts`, `subagent-permissions.ts`.
+- **Mistral Vibe:** its built-in `vibe` skill (`SKILL.md`), `agents/models.py`, `vibe_schema.py`.
+- **Cline:** `docs/getting-started/config.mdx`, `docs/features/subagents.mdx`, `configured-agent-config.ts`, `runtime-builder.ts`.
+- **Goose:** `custom-agents.md`, `hooks.md`, `sources.rs`, `summon.rs`.
+- **OpenHands:** `sdk/guides/agent-file-based.mdx`, `overview/skills.mdx`, `subagent/registry.py`.
+- **Crush:** `internal/config/config.go`.
+
+#### Tools that already read asink's copies
+
+- **Goose reads `.claude/agents/` and drops the limits there** (S). An agent that's read-only in Claude Code isn't in Goose. That's worse than the Grok Build gap, and it's there today. asink can't stop it, but `docs/agents.md` and the threat model should say it in those words.
+- **Goose, Kimi Code and OpenHands read `.agents/agents/`,** where asink writes Antigravity's copies. Those are never limited, so no limit is lost. Choosing Antigravity already gives these three your unlimited agents. Kimi Code started one (T).
+- Goose may take `model: inherit` in a copy as a model's name (?).
+
+#### Which first
+
+**Qwen Code first, then OpenCode.**
+
+| | Qwen Code | OpenCode | Kimi Code, the runner-up |
+|---|---|---|---|
+| For it | The same shape as Gemini CLI. Limits exact. Hooks like Claude Code's. | By far the most used: about 20 million npm downloads a month, against 1.3 million each for the other two | The best limits of all, and named agents |
+| Against it | `mcp` is an error there | A form of its own, an override to accept, and no hooks | It ignores `model` (D), so asink would have to refuse one for it. No hooks in a project. |
+| Code (an estimate) | 50 to 80 lines | 130 to 220 lines, and a plugin if it syncs by itself | 60 to 90 lines |
+| Tests (an estimate) | 100 to 150 lines | 200 to 300 lines | 100 to 150 lines |
+
+Kilo Code could follow OpenCode, since it takes OpenCode 1's form. Goose and OpenHands need no code, only docs. Crush has nothing to sync.
+
+#### Qwen Code
+
+| Table | Entry |
+|---|---|
+| `MARKDOWN_FOLDERS` | `qwen`: `.qwen/agents` |
+| `TOOLS` | `qwen-code`: "Qwen Code", `["qwen"]`, `[".qwen/settings.json"]` |
+| `HOOK_FILES` | `.qwen/settings.json`: `SessionStart`, and `PostToolUse` with `write_file\|edit` |
+| `GRANTS` | read: `read_file`, `list_directory`, `glob`, `grep_search`. edit: `edit`, `write_file`, `notebook_edit`. shell: `run_shell_command`. web: `web_fetch`, `web_search`. agents: `agent`. |
+| `LIMITS` | `("some MCP",)` |
+| `render_markdown`, `_limits` | A YAML list, as for Gemini CLI, with no `kind`. Never an empty list, which means every tool there (D). `can = []` still lists the reading tools. |
+| Import | `HARMLESS`, `IGNORED`, `ENOUGH`, `EVERY`, `DOES`, `MCP_TOOL`, `TOOL_NAME` and `TOOL_NAMES` |
+
+Tested on 0.31.1 with a copy in asink's form, header included:
+- it was offered only its reading tools;
+- calls to the shell, to write a file, to start an agent and to an MCP tool were refused;
+- with a rule of your own that denies a file or a command, the rule still held;
+- `model` was used.
+
+#### OpenCode
+
+**Which form.** OpenCode 1 and 2 read the same folder and take limits in different fields.
+
+| Copy | In 1.19.6 | In 2.6.7 |
+|---|---|---|
+| Version 1's `permission`: deny `"*"`, then allow the reading tools | only those (T) | only those (T) |
+| Version 2's `permissions`, the same | **no limits: it got the shell, writing and MCP servers** (T) | only those (T) |
+| Version 1's `permission`: deny each tool by name | only the reading tools (T) | the reading tools, and `execute` and `question` too (T) |
+
+So asink would write version 1's form, though version 2 calls it deprecated. The third row shows why a list of what to deny isn't safe: a later release adds tools.
+
+**The catch.** The last rule that matches wins, and an agent's come after your own. With `read` allowed in the copy, an agent read a file that the user's global settings denied (T, both versions). Allowing the shell would override a denied command in the same way (S). No other tool asink writes for is known to do this. asink would be limiting an agent and, in the same line, loosening your own rule for it.
+
+**Syncing.** OpenCode runs no command at session start. Copies update when another tool's hook, `asink watch` or you run a sync. A plugin would be JavaScript that asink writes and keeps up to date.
+
+#### How a new tool leaves existing projects alone
+
+Copies and hooks follow `config.toml`, so an existing project gets neither. Three places need care:
+1. **`.gitignore`.** For a project with local agents, asink writes a line for every folder in `MARKDOWN_FOLDERS`, chosen or not (T, at `446c187`). A new folder there would change `.gitignore` on the next sync. The line for a new tool must wait until it's chosen. The first five stay as they are.
+2. **The first `asink init`.** With no terminal, it chooses every tool in `TOOLS`. It must keep choosing the first five. In the checkboxes, a new tool starts unchecked.
+3. **The Windows link check.** `PROJECT_PATHS` has every folder, so a network link at `.qwen` would become an error in a project that doesn't use it. It should look at a new tool's folder only if the tool is chosen, or was.
+
+At home, MCP servers, hooks and permissions go to every tool in `config.toml`. The first release for a new tool would cover agents, skills and the sync hook. A hook or a permission rule that would reach it is an error that names it, since those are limits. An MCP server isn't a limit, so that's a note.
+
+Skills need no code: every tool in the table reads `.agents/skills/`, from its docs, or its source for Crush.
+
+#### Open models
+
+**asink needs no code for them. A docs page is enough.**
+- `model` already takes any name for each tool but Antigravity, such as `model = { opencode = "ollama/<name>" }` once OpenCode is added.
+- Which server a name leads to is the tool's own setting, often with a key or an address. asink stays out of it, as it does for the five.
+- The page would show how to point each tool at a local model, link to its docs, and say that asink doesn't check that a model exists.
+- It would say one more thing: a limit holds whatever the model, because the tool enforces it, but a small model may follow an agent's instructions less well.
+
+It can be written now for the tools asink has, where their docs support it. Each example must be run first (check OT5).
+
+#### Decisions OS1 to OS7
+
+| # | Decision | Options | Recommended |
+|---|---|---|---|
+| OS1 | Which tools | (a) Qwen Code, then OpenCode. (b) OpenCode first. (c) Kimi Code first. (d) None. | **(a).** Qwen Code proves the path for a sixth tool at the least cost. Cost: the tool most people use comes second. (b) reaches them sooner, but starts with the hardest one. |
+| OS2 | When | (a) After 1.0.0, one in each release. (b) Qwen Code before it. (c) Both before it. | **(a).** A tool only adds, so it can't break the promise. Cost: 1.0.0 has no open-source tool. (b) costs about one more release before 1.0.0. |
+| OS3 | OpenCode's override of your own rules | (a) Take limited agents, and say it in the docs. (b) Refuse limited agents there, as in Codex. (c) Write a list of what to deny. | **(b), at first.** asink shouldn't loosen a rule you set. Cost: only agents without limits go there. (a) is more useful, and can come later without breaking a file. (c) let two tools through in the test. |
+| OS4 | Syncing in OpenCode | (a) No hook, and `asink init` says so. (b) A small plugin that asink writes. | **(a).** Cost: with OpenCode alone, you run `asink sync` or `asink watch`. (b) puts code in a second language into every project. |
+| OS5 | Tools chosen by a first `init` with no terminal | (a) Always the first five. (b) Every tool asink knows. | **(a).** Cost: a fixed list to explain. (b) would put `.qwen/` in new projects of people who never heard of it. |
+| OS6 | Goose | (a) Say in the docs that it drops limits. (b) Make a limited Claude Code agent an error or a note. | **(a).** asink can't know who runs Goose. Cost: a gap that only the docs close. |
+| OS7 | Open models | (a) A docs page. (b) Provider settings in `agents.toml`. | **(a).** Cost: you set up each tool's provider yourself. (b) would bring addresses and keys into asink. |
+
+With OS3 (b), OpenCode is smaller than the estimate above: about 60 to 90 lines. It needs its own entry in `ASKS`, since the reason isn't that OpenCode can't limit an agent: "limit {one} without overriding your own permission rules".
+
+**Checks before each is built:**
+
+| # | Check | What it changes |
+|---|---|---|
+| OT1 | Qwen Code: what does it do with the reply of `asink sync --hook`, and does it show an error to you or the AI? | The reply's form for `qwen-code` |
+| OT2 | Qwen Code: do a project's hooks run once the folder is trusted? | Whether a project syncs by itself, or needs the home hooks |
+| OT3 | Qwen Code on Windows: how does it start a hook? | The [Windows](#open-questions) row |
+| OT4 | OpenCode: does an agent with `mode: subagent` and no limits follow your own rules in 1 and 2? | OS3 (b) |
+| OT5 | Each example for a local model, in each tool | The docs page |
+| OT6 | Goose, with a limited copy in `.claude/agents/`: it was read in the source, not run | OS6's wording |
+
+### If this is accepted
+
+**First thing to break:** the limits tables, as today, now for more tools that release every few days. Qwen Code's tool names are the ones to check on each asink release.
+
+**No diagram changes.** No part, flow or file model is new. `01-context.puml` would name the new tools once they're built.
+
 ## Decision record
 
 The rows marked hooks D1 to D7 were decided by the owner on 2026-12-21, one by one, each as recommended. The other hooks rows came with the approval of the design. The rows marked P1 to P9, who can loosen a permission rule, `cwd`, F1, M1 to M8, S1 to S6, H1 to H5 and IM1 to IM8 were decided on 2026-12-23, and IM9 on 2026-12-24.
@@ -1968,6 +2253,8 @@ The gap: an error in a hook reaches only those the tool shows hook output to. A 
 | ST2 to ST4 | The [checks in the real tools](#before-skills-are-built) for skills and `AGENTS.md` | Before skills are released. ST1 was answered on 2026-12-23, and ST3 for two tools. | Where skills reach, and [docs/skills.md](docs/skills.md) |
 | IM1 to IM9 | Whether and how asink [imports the agents you already have](#decisions-im1-to-im9) | Answered on 2026-12-23, and IM9 on 2026-12-24, by the owner | Nothing more |
 | IT4 | The [check in the real tools](#checks-in-the-real-tools-for-import) for import | Answered on 2026-12-24 for Claude Code, Codex and Grok Build. Gemini CLI and Antigravity were checked against their docs only. | Nothing more |
+| AG1 to AG5 | Whether and how a limited agent can [start other agents](#decisions-ag1-to-ag5) | The owner, before 1.0.0. Proposed on 2026-12-24. | A fourth word in `can` |
+| OS1 to OS7 | Which [open-source tools](#decisions-os1-to-os7) asink adds, and when | The owner. Proposed on 2026-12-24. | The tools tables, and what a first `asink init` chooses |
 | R6 | A `skills` list per agent | Parked | One more list field, like `mcp`. Nothing in the schema blocks it. |
 | | A `THREAT-MODEL.md` | Answered on 2026-12-23: [THREAT-MODEL.md](THREAT-MODEL.md) | Nothing more |
 | T9 | **Answered in the Terminal UI** (2.0.25): each hook ran once per event, and Claude Code's entry gets a top-level camelCase `hookEventName` string there. `.cursor` entries are off by default there, and each is reported as a load error. **Still open:** the Agents Window, and a broken pipe on stdin. | Before `grok-build` hooks drop their `note` | How Claude Code's entry stands aside |
