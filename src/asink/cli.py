@@ -22,7 +22,7 @@ from .hooks import ai_mark, approve, by_hand, hook_reply, own_terminal, run_hook
 from .importer import IMPORTED, Found, Original, added_text, check_same, find_agents, save_place, saved
 from .mcp import report_servers, server_notice, sync_servers
 from .paths import (
-    CODEX_FOLDER, HOOK_FILES, MARKDOWN_FOLDERS, SKILL_COPIES, TOOLS, _apply, _argument_to_paste, _at, _check_way, _command, _contents, _copy_folders, _find_program,
+    CODEX_FOLDER, HOOK_FILES, MARKDOWN_FOLDERS, SKILL_COPIES, TOOLS, _apply, _at, _check_way, _command, _contents, _copy_folders, _find_program,
     _from_home, _inside, _message, _named, _read, _real, _to_paste, _windows_order, _write, check_version, escaped, find_root, is_home, shown,
 )
 from .permissions import permission_notice, report_permissions, sync_permissions
@@ -707,19 +707,17 @@ def upgrade(version: str | None = None, windows: bool = os.name == "nt") -> int:
     program = _find_program(command[0])  # by its full path, since Windows looks for a name in the current folder first
     if windows:
         if command[0] == "uv":  # so a second try works too, if a hook running just then broke the first, or uv could choose a Python too old for asink
-            commands = [["tool", "install", "--python", f"3.{max(14, sys.version_info.minor)}", *command[3:]]]
-        elif version:  # not install --force, which ignores --python and can choose pipx's own, on Windows often 3.12.10, too old for asink
-            own = _argument_to_paste(rf"{sys.base_prefix}\python.exe")  # which is there, where pipx may find no 3.14, with asink already gone
-            commands = [["uninstall", "asink-cli"], ["install", "--python", own or f"3.{sys.version_info.minor}", f"asink-cli=={target}"]]
-        else:  # which keeps asink's Python
-            commands = [["upgrade", "asink-cli"]]
+            command[3:3] = ["--python", f"3.{max(14, sys.version_info.minor)}"]
+        else:  # both keep asink's Python, where install --force can choose pipx's own, on Windows often 3.12.10, too old for asink
+            command = ["pipx", "install", "--upgrade", f"asink-cli=={target}"] if version else ["pipx", "upgrade", "asink-cli"]
         pasted = program and _to_paste(program)  # the full path, since cmd looks in the current folder first too
         if pasted and command[0] == "pipx" and '"' in pasted:  # started so from cmd, pipx.exe takes part of its own path for an argument
             pasted = None
+        where = "" if pasted else ", in your home folder"
+        needs = " This needs pipx 1.16 or later." if "--upgrade" in command else ""  # an older one stops, and changes nothing
         print(
             f"asink: nothing changed, since Windows can't replace asink while it runs. To go from {__version__} to {target}, close your AI tools, whose hooks "
-            f"run asink too, then run this in cmd or PowerShell{'' if pasted else ', in your home folder'}:\n",
-            *(" ".join([pasted or command[0], *arguments]) for arguments in commands), sep="\n", file=sys.stderr,
+            f"run asink too, then run the command below in cmd or PowerShell{where}.{needs}\n\n{' '.join([pasted or command[0], *command[1:]])}", file=sys.stderr,
         )
         return 1
     print(f"asink {__version__} -> {target}: {' '.join(command)}", flush=True)

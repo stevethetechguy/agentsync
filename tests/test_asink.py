@@ -4363,18 +4363,16 @@ UV_COMMAND = rf"C:\Users\Sam\.local\bin\uv.exe tool install --python {PYTHON} --
 def on_windows(pypi, monkeypatch):
     monkeypatch.setattr(cli.upgrade, "__defaults__", (None, True))
     monkeypatch.setattr(cli, "_find_program", lambda name: rf"C:\Users\Sam\.local\bin\{name}.exe")
-    monkeypatch.setattr(cli.sys, "base_prefix", r"C:\Python314")
     return pypi
 
 
-@pytest.mark.parametrize("installed_by, args, commands", [
+@pytest.mark.parametrize("installed_by, args, command", [
     ("uv-receipt.toml", [], UV_COMMAND),
     ("uv-receipt.toml", ["0.13.0"], UV_COMMAND.replace("@latest", "==0.13.0")),
     ("pipx_metadata.json", [], r"C:\Users\Sam\.local\bin\pipx.exe upgrade asink-cli"),  # which keeps its Python
-    ("pipx_metadata.json", ["0.13.0"],  # not install --force, which can choose a Python too old for asink
-     rf"C:\Users\Sam\.local\bin\pipx.exe uninstall asink-cli{chr(10)}C:\Users\Sam\.local\bin\pipx.exe install --python C:\Python314\python.exe asink-cli==0.13.0"),
+    ("pipx_metadata.json", ["0.13.0"], r"C:\Users\Sam\.local\bin\pipx.exe install --upgrade asink-cli==0.13.0"),  # as does this
 ])
-def test_upgrade_on_windows_changes_nothing_and_gives_the_command(on_windows, tmp_path, capsys, installed_by, args, commands):
+def test_upgrade_on_windows_changes_nothing_and_gives_the_command(on_windows, tmp_path, capsys, installed_by, args, command):
     # There, uv and pipx left asink half removed, since they couldn't replace its Python while it ran.
     (tmp_path / "uv-receipt.toml").unlink()
     (tmp_path / installed_by).write_text("")
@@ -4382,32 +4380,8 @@ def test_upgrade_on_windows_changes_nothing_and_gives_the_command(on_windows, tm
     out, err = capsys.readouterr()
     assert on_windows == [] and out == ""
     assert err.startswith("asink: nothing changed, since Windows can't replace asink while it runs. To go from 0.12.0 to 0.13.0, ")
-    assert err.endswith(f", then run this in cmd or PowerShell:\n\n{commands}\n")  # each on its own line, to copy
-
-
-@pytest.mark.parametrize("base, python", [
-    (r"C:\Users\Sam Lee\Python314", r'"C:\Users\Sam Lee\Python314\python.exe"'),
-    (r"C:\100%\Python314", f"3.{sys.version_info.minor}"),
-])
-def test_upgrade_on_windows_to_a_version_with_pipx_keeps_asinks_python(on_windows, tmp_path, monkeypatch, capsys, base, python):
-    # The first command removes asink, so the second mustn't need a Python that may not be there.
-    (tmp_path / "uv-receipt.toml").rename(tmp_path / "pipx_metadata.json")
-    monkeypatch.setattr(cli.sys, "base_prefix", base)
-    assert cli.main(["upgrade", "0.13.0"]) == 1
-    assert capsys.readouterr().err.endswith(f"pipx.exe install --python {python} asink-cli==0.13.0\n")
-
-
-@pytest.mark.skipif(os.name != "nt", reason="runs cmd and PowerShell")
-@pytest.mark.parametrize("shell", ["cmd", "powershell", "pwsh"])
-@pytest.mark.parametrize("path", [r"C:\Python314\python.exe", r"C:\Users\Sam Lee\R&D (x)\it's\python.exe"])
-def test_an_argument_to_paste_arrives_whole_in_cmd_and_powershell(tmp_path, path, shell):
-    if shutil.which(shell) is None:
-        pytest.skip(f"{shell} isn't here")
-    write(tmp_path / "said.py", "import sys\nprint(sys.argv[1:])\n")
-    command = f"{paths._to_paste(sys.executable)} said.py --python {paths._argument_to_paste(path)} last"
-    typed = f"cmd /d /c {command}" if shell == "cmd" else [shell, "-NoProfile", "-Command", command]
-    ran = subprocess.run(typed, cwd=tmp_path, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    assert ran.stdout.strip() == str(["--python", path, "last"]), ran
+    needs = " This needs pipx 1.16 or later." if "--upgrade" in command else ""  # an older pipx doesn't know it
+    assert err.endswith(f", then run the command below in cmd or PowerShell.{needs}\n\n{command}\n")  # on its own line, to copy
 
 
 @pytest.mark.skipif(os.name != "nt", reason="what upgrade does when it runs on Windows")
@@ -4433,7 +4407,7 @@ def test_upgrade_on_windows_with_no_path_to_paste_says_to_leave_the_project(on_w
         (tmp_path / "uv-receipt.toml").rename(tmp_path / "pipx_metadata.json")
     monkeypatch.setattr(cli, "_find_program", lambda name: found)
     assert cli.main(["upgrade"]) == 1
-    assert f", then run this in cmd or PowerShell, in your home folder:\n\n{name} " in capsys.readouterr().err
+    assert f", then run the command below in cmd or PowerShell, in your home folder.\n\n{name} " in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("path, pasted", [
@@ -4466,7 +4440,7 @@ def test_the_command_upgrade_gives_runs_your_uv_in_cmd_and_powershell(on_windows
     shutil.copy(Path(os.environ["SYSTEMROOT"], "System32/whoami.exe"), project / "uv.exe")  # planted, where cmd looks first
     monkeypatch.setattr(cli, "_find_program", lambda name: str(yours))
     assert cli.main(["upgrade"]) == 1
-    command = capsys.readouterr().err.strip().partition("then run this in cmd or PowerShell:\n\n")[2]
+    command = capsys.readouterr().err.strip().partition("in cmd or PowerShell.\n\n")[2]
     # It stops before it installs anything: nothing answers at this address, its cache is empty, and every folder is its own.
     env = {**os.environ, "UV_DEFAULT_INDEX": "http://127.0.0.1:9", "UV_HTTP_RETRIES": "0", "UV_PYTHON_DOWNLOADS": "never"}
     env |= {name: str(tmp_path / "empty" / name) for name in ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_CACHE_DIR")}
@@ -4480,7 +4454,7 @@ def test_the_command_upgrade_gives_runs_your_uv_in_cmd_and_powershell(on_windows
 @pytest.mark.parametrize("shell", ["cmd", "powershell", "pwsh"])
 @pytest.mark.parametrize("folder", ["plain", "Sam Lee"])
 @pytest.mark.parametrize("args", [[], ["0.13.0"]])
-def test_the_commands_upgrade_gives_run_your_pipx_in_cmd_and_powershell(on_windows, tmp_path, monkeypatch, capsys, args, folder, shell):
+def test_the_command_upgrade_gives_runs_your_pipx_in_cmd_and_powershell(on_windows, tmp_path, monkeypatch, capsys, args, folder, shell):
     real = shutil.which("uv")
     if real is None or shutil.which(shell) is None:
         pytest.skip(f"uv or {shell} isn't here")
@@ -4492,16 +4466,14 @@ def test_the_commands_upgrade_gives_run_your_pipx_in_cmd_and_powershell(on_windo
     shutil.copy(Path(os.environ["SYSTEMROOT"], "System32/whoami.exe"), project / "pipx.exe")  # planted, where cmd looks first
     monkeypatch.setattr(cli, "_find_program", lambda name: str(yours))
     assert cli.main(["upgrade", *args]) == 1
-    message, _, commands = capsys.readouterr().err.strip().partition(":\n\n")
-    folder_to_use = home if message.endswith("in your home folder") else project
+    message, _, command = capsys.readouterr().err.strip().partition("\n\n")
+    folder_to_use = home if "in your home folder" in message else project
     assert folder_to_use == (home if folder == "Sam Lee" else project)
     env = {**os.environ, "PATH": f"{yours.parent}{os.pathsep}{os.environ['PATH']}"}
-    ran = []
-    for command in commands.splitlines():
-        typed = f"cmd /d /c {command}" if shell == "cmd" else [shell, "-NoProfile", "-Command", command]
-        result = UNPATCHED_RUN(typed, cwd=folder_to_use, env=env, capture_output=True, stdin=subprocess.DEVNULL)
-        ran += re.findall(r"(?:unrecognized subcommand '|`uv )(\w+)", result.stderr.decode("utf-8", "replace"))  # uv has an upgrade of its own, which needs a project
-    assert ran == (["uninstall", "install"] if args else ["upgrade"])
+    typed = f"cmd /d /c {command}" if shell == "cmd" else [shell, "-NoProfile", "-Command", command]
+    result = UNPATCHED_RUN(typed, cwd=folder_to_use, env=env, capture_output=True, stdin=subprocess.DEVNULL)
+    ran = re.findall(r"(?:unrecognized subcommand '|`uv )(\w+)", result.stderr.decode("utf-8", "replace"))  # uv has an upgrade of its own, which needs a project
+    assert ran == (["install"] if args else ["upgrade"])
 
 
 def tools_named(header):

@@ -220,13 +220,6 @@ def _to_paste(path: str) -> str | None:
     return f'{path[:3]}"{path[3:]}"' if re.fullmatch(r'[A-Za-z]:\\[^"“”„%$`]+', path) else None
 
 
-def _argument_to_paste(path: str) -> str | None:
-    """A path as a program's argument, as you'd paste it into cmd or PowerShell, or None as for _to_paste. Here the quotes go around
-    all of it, since a program takes the \\" in C:\\"Sam Lee" for a quote that's part of the path."""
-    pasted = _to_paste(path)
-    return f'"{path}"' if pasted and pasted != path else pasted
-
-
 def _read(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None

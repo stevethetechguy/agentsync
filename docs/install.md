@@ -55,7 +55,7 @@ To get the version you name, add it, as in `asink upgrade 0.18.0`. To remove asi
 
 ### On Windows
 
-There, `asink upgrade` changes nothing, since Windows can't replace asink while it runs. It gives you the command to run, or two of them, and exits with 1 unless you already have that version. Close your AI tools and any `asink watch` first, since they run asink too. If a command fails, close them and run it again.
+There, `asink upgrade` changes nothing, since Windows can't replace asink while it runs. It gives you the command to run, and exits with 1 unless you already have that version. Close your AI tools and any `asink watch` first, since they run asink too. If the command fails, close them and run it again. For a version you name, it needs pipx 1.16 or later, if you use pipx: an older one says `unrecognized arguments: --upgrade`, and changes nothing.
 
 **In 0.19.0 and earlier, `asink upgrade` breaks asink on Windows:** it stops halfway, and then asink and its hooks fail, as with `No module named asink`. To upgrade from one of those, or to repair it, don't use `asink upgrade`. Close your AI tools and any `asink watch`, then use the tool that installed asink, in your home folder, not a project's.
 
