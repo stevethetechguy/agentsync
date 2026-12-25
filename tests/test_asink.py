@@ -329,39 +329,43 @@ def test_grok_builds_copies_of_a_limited_agent_are_readonly(tmp_path):
 @pytest.mark.parametrize("fields, tools, message", [
     ("readonly = true", list(cli.TOOLS),
      "Codex can't keep an agent from editing files, and Antigravity can't keep one off your MCP servers, so x can't be readonly there. "
-     'Leave them out with tools = ["claude-code", "gemini-cli", "grok-build"], or drop readonly.'),
+     'Leave them out with tools = ["claude-code", "gemini-cli", "grok-build"], or delete the readonly line, which removes all of x\'s limits.'),
     ("readonly = true", ["codex", "antigravity"],
-     "Codex can't keep an agent from editing files, and Antigravity can't keep one off your MCP servers, so x can't be readonly there. Drop readonly."),
+     "Codex can't keep an agent from editing files, and Antigravity can't keep one off your MCP servers, so x can't be readonly there. Delete the readonly line, which removes all of x's limits."),
     ("can = ['web', 'edit']", ["codex", "claude-code"],
      "Codex can't keep an agent off your MCP servers, so x can't be held to can = [\"web\", \"edit\"] there. "
-     'Leave it out with tools = ["claude-code"], or drop can.'),
+     'Leave it out with tools = ["claude-code"], or delete the can line, which removes all of x\'s limits.'),
     ("can = ['web']\nmcp = ['github']", ["claude-code", "grok-build"],
      "Grok Build can't keep an agent to the MCP servers it names, so x can't have mcp = [\"github\"] there. "
-     'Leave it out with tools = ["claude-code"], or drop mcp. If you leave it out, Grok Build can still load x\'s Claude Code copy, without all its limits.'),
+     'Leave it out with tools = ["claude-code"], or delete the mcp line, so x can\'t use those servers in any tool. Without its own copy, Grok Build can still load x\'s Claude Code copy, without all its limits.'),
     ("can = []\nmcp = ['github']", ["gemini-cli", "grok-build"],
      "Grok Build can't keep an agent to the MCP servers it names, so x can't be held to can = [] with mcp = [\"github\"] there. "
-     'Leave it out with tools = ["gemini-cli"], or drop can and mcp.'),
+     'Leave it out with tools = ["gemini-cli"], or delete the can and mcp lines, which removes all of x\'s limits.'),
     ("can = []\ntools = ['gemini-cli', 'grok-build']", ["claude-code", "gemini-cli", "grok-build"],  # nor here, by the agent's own tools
      "Grok Build can't keep an agent off the web, so x can't be held to can = [] there. "
-     'Leave it out with tools = ["gemini-cli"], or drop can. To keep Grok Build, add "web" to can: x could then use the web in every tool.'),
+     'Leave it out with tools = ["gemini-cli"], or delete the can line, which removes all of x\'s limits. To keep Grok Build, use can = ["web"], which allows the web in every tool.'),
     ("can = []\ntools = ['claude-code', 'gemini-cli', 'grok-build']", ["gemini-cli", "grok-build"],  # no Claude Code copy to load
      "Grok Build can't keep an agent off the web, so x can't be held to can = [] there. "
-     'Leave it out with tools = ["claude-code", "gemini-cli"], or drop can. To keep Grok Build, add "web" to can: x could then use the web in every tool.'),
+     'Leave it out with tools = ["claude-code", "gemini-cli"], or delete the can line, which removes all of x\'s limits. To keep Grok Build, use can = ["web"], which allows the web in every tool.'),
     ("can = ['read']", list(cli.TOOLS),
      "Codex can't keep an agent from editing files, Grok Build can't keep one off the web, and Antigravity can't keep one off your MCP servers, so x can't be held to "
-     'can = ["read"] there. Leave them out with tools = ["claude-code", "gemini-cli"], or drop can. To keep Grok Build, add "web" to can: x could then use the web '
-     "in every tool. If you leave it out, Grok Build can still load x's Claude Code copy, without all its limits."),
+     'can = ["read"] there. Leave them out with tools = ["claude-code", "gemini-cli"], or delete the can line, which removes all of x\'s limits. To keep Grok Build, use can = ["read", "web"], which allows the web '
+     "in every tool. Without its own copy, Grok Build can still load x's Claude Code copy, without all its limits."),
     ("can = ['read']", ["grok-build"],
      "Grok Build can't keep an agent off the web, so x can't be held to can = [\"read\"] there. "
-     'To keep Grok Build, add "web" to can: x could then use the web in every tool. Or drop can.'),
+     "Delete the can line, which removes all of x's limits. To keep Grok Build, use can = [\"read\", \"web\"], which allows the web in every tool."),
+    ("can = ['read', 'shell']", ["claude-code", "grok-build"],
+     "Grok Build can't let an agent edit files or run commands and still keep it off your MCP servers, so x can't be held to can = [\"read\", \"shell\"] there. "
+     "Leave it out with tools = [\"claude-code\"], or delete the can line, which removes all of x's limits. "
+     "Without its own copy, Grok Build can still load x's Claude Code copy, without all its limits."),
     ("can = ['read', 'shell']", ["grok-build"],  # where the web wouldn't be enough
-     "Grok Build can't let an agent edit files or run commands and still keep it off your MCP servers, so x can't be held to can = [\"read\", \"shell\"] there. Drop can."),
+     "Grok Build can't let an agent edit files or run commands and still keep it off your MCP servers, so x can't be held to can = [\"read\", \"shell\"] there. Delete the can line, which removes all of x's limits."),
     ("readonly = true\nmcp = ['a_b']", ["codex", "gemini-cli", "grok-build"],
      "Codex can't keep an agent from editing files, Gemini CLI can't keep one to an MCP server with _ in its name, and Grok Build can't "
-     "keep one to the MCP servers it names, so x can't be readonly with mcp = [\"a_b\"] there. Drop readonly and mcp."),
+     "keep one to the MCP servers it names, so x can't be readonly with mcp = [\"a_b\"] there. Delete the readonly and mcp lines, which removes all of x's limits."),
     # The list keeps an agent's tools that aren't in config.toml, but only those that could take it.
     ("readonly = true\ntools = ['antigravity', 'gemini-cli', 'codex', 'claude-code']", ["claude-code", "codex"],
-     "Codex can't keep an agent from editing files, so x can't be readonly there. Leave it out with tools = [\"gemini-cli\", \"claude-code\"], or drop readonly."),
+     "Codex can't keep an agent from editing files, so x can't be readonly there. Leave it out with tools = [\"gemini-cli\", \"claude-code\"], or delete the readonly line, which removes all of x's limits."),
 ])
 def test_a_limit_a_tool_cant_enforce_names_the_tools_and_the_fix(tmp_path, fields, tools, message):
     root = make_project(tmp_path, agent_with(fields))
@@ -399,6 +403,43 @@ def test_nothing_is_written_when_a_tool_cant_enforce_a_limit(tmp_path, monkeypat
     assert cli.main(["sync", "--hook", "SessionStart"]) == 0
     assert "Codex can't keep an agent from editing files" in json.loads(capsys.readouterr().out)["systemMessage"]
     assert files() == before
+
+
+def test_init_says_it_changed_nothing_only_after_a_limit_a_tool_cant_enforce(home, tmp_path, monkeypatch, capsys):
+    for root, command in ((tmp_path / "shop", ["init"]), (home, ["init", "--global"])):
+        write(root / ".asink/agents.toml", agent_with("can = ['read']"))
+        set_tools(root, "claude-code")
+        monkeypatch.chdir(root)
+        before = snapshot(root)
+        said = f"asink {' '.join(command)}"
+        assert cli.main([*command, "--tools", "claude-code,codex"]) == 1 and snapshot(root) == before
+        first, last = capsys.readouterr().err.splitlines()
+        assert "Codex can't" in first and last == f"{said} changed nothing. Fix the agents above, then run {said} again."
+        assert cli.main(["sync", *command[1:], "--hook", "SessionStart"]) == 0  # and the rest never say so
+        assert "changed nothing" not in "".join(capsys.readouterr())
+        write(root / ".asink/agents.toml", TYPO)
+        assert cli.main(command) == 1 and "changed nothing" not in capsys.readouterr().err
+
+
+@pytest.mark.skipif(os.name == "nt", reason="prompt_toolkit's pipe needs a console on Windows")
+@pytest.mark.parametrize("command", ["init", "import"])
+def test_ctrl_c_at_the_checkboxes_says_nothing_changed(tmp_path, monkeypatch, capsys, command):
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
+    root = make_project(tmp_path)
+    write(root / ".claude/agents/mine.md", "---\nname: mine\ndescription: d\n---\n\nHi.\n")
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    for mark in hooks.AI_MARKS:
+        monkeypatch.delenv(mark, raising=False)
+    before = snapshot(root)
+    with create_pipe_input() as keys, create_app_session(input=keys, output=DummyOutput()):
+        keys.send_text("\x03")
+        assert cli.main([command]) == 130
+    assert capsys.readouterr().out.endswith("Cancelled. Nothing changed.\n") and snapshot(root) == before
 
 
 def test_watch_reports_a_limit_a_tool_cant_enforce_and_recovers(tmp_path, capsys):
@@ -519,6 +560,13 @@ def test_instructions_get_a_final_newline():
     ("not toml =\n", r"^\.asink/agents\.toml: line 1 isn't valid TOML\. Check its quotes and brackets\. Expected '=' .+\(at line 1, column 5\)$"),
     ("x = 1\n[agents.x]\ndescription = Reviews\n", r"^\.asink/agents\.toml: line 3 isn't valid TOML\. Check its quotes and brackets\. Invalid value \(at line 3, column 15\)$"),
     ("x = '''\n", r"^\.asink/agents\.toml: this isn't valid TOML\. Check its quotes and brackets\. Expected .+\(at end of document\)$"),
+    *((f"x = 1\n[agents.x]\nreadonly = {word}\n", r"line 3 isn't valid TOML\. Check its quotes and brackets, and write true or false in lowercase\. Invalid value \(at line 3, column 12\)$")
+      for word in ("True", "False # as in Python")),
+    ("[agents.x]\ndescription = Always # True\n", r"Check its quotes and brackets\. Invalid"),
+    ("[agents.x]\ndescription = 'True\n", r"Check its quotes and brackets\. "),
+    *((f"[{name}]\n{field}\n", rf"^\.asink/agents\.toml: unknown section '{name}'\. For an agent, write \[agents\.reviewer\]\.$")
+      for name in ("reviewer", "Reviewer") for field in ("", "description = 'd'", "can = ['read']")),
+    ("[github]\ncommand = 'npx'\n", r"unknown section 'github'\. Agents go in \[agents\.<name>\] sections"),
     ("[agents.x]\n[agents.x]\n", r"^\.asink/agents\.toml: line 2 isn't valid TOML\. Cannot declare \('agents', 'x'\) twice"),  # its quotes are fine
     ("[ghp_abcdefgh12345678]\n[ghp_abcdefgh12345678]\n", r"^\.asink/agents\.toml: line 2 isn't valid TOML\. .*A mistake \(at line 2, column \d+\), not shown"),
     ("[agents.x]\ninstructions = 'i'\n", r"\[agents\.x\]: needs description"),
@@ -535,8 +583,8 @@ def test_instructions_get_a_final_newline():
         ("can = [1]", 'can must be a list of words, such as ["read", "shell"]'),
         ("can = ['write']", 'can has "write". The words are read, edit, shell and web, and reading is always allowed.'),
         ("can = ['a\"b']", r'can has "a\"b". The words are read, edit, shell and web, and reading is always allowed.'),
-        ("readonly = true\ncan = []", "has both readonly and can. Use one: readonly = true, or can with the words it needs."),
-        ("readonly = false\ncan = []", "has both readonly and can. Use one: readonly = true, or can with the words it needs."),
+        ("readonly = true\ncan = []", "has both readonly and can. Delete the readonly line: can already sets the limits."),
+        ("readonly = false\ncan = []", "has both readonly and can. Delete the readonly line: can already sets the limits."),
         ("can = []\nmcp = 'github'", 'mcp must be a list of MCP server names, such as ["github"]'),
         ("can = []\nmcp = [1]", 'mcp must be a list of MCP server names, such as ["github"]'),
         *((f"can = []\n{mcp}", "mcp has a server definition. Define the server in an [mcp.<name>] section in ~/.asink/agents.toml, or in each tool's own settings, then list its name here.")
@@ -1400,7 +1448,7 @@ def test_checkboxes_start_with_the_current_tools(monkeypatch):
         def __init__(self, value):
             self.value = value
 
-        def ask(self):
+        def ask(self, **options):
             return self.value
 
     def checkbox(message, choices, **options):
@@ -1624,6 +1672,7 @@ def test_init_starts_an_agents_toml_with_an_example(tmp_path):
 def test_the_examples_you_start_from_sync_to_every_tool(tmp_path):
     starter = "\n".join(line.removeprefix("#").removeprefix(" ") for line in cli.STARTER.splitlines())
     quick_start = (REPO_ROOT / "README.md").read_text(encoding="utf-8").split("## Quick start")[1].split("```toml\n")[1].split("```")[0]
+    assert parse_one(starter[starter.index("[agents."):]) == parse_one(re.sub(r"(?m)^   ", "", quick_start))
     for example in (starter[starter.index("[agents."):], quick_start):
         assert len(sync(make_project(tmp_path, example))) == 6
         shutil.rmtree(tmp_path)

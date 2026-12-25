@@ -169,9 +169,11 @@ def load_own(text: str, filename: str) -> dict:
     try:
         return load_toml(text)
     except NotTOML as error:
-        reason, line = str(error), re.search(r"\(at (line \d+)", str(error))
-        hint = "" if reason.startswith(("Cannot", "Duplicate")) else "Check its quotes and brackets. "  # those are for a name that's there twice
-        raise ValueError(f"{filename}: {line[1] if line else 'this'} isn't valid TOML. {hint}{reason[0].upper()}{reason[1:]}") from None
+        reason, line = str(error), re.search(r"\(at line (\d+)", str(error))
+        bare = TOML_TEXT.sub("", text.split("\n")[int(line[1]) - 1]) if line else ""
+        lower = ", and write true or false in lowercase" if re.search(r"\b(True|False)\b", bare) else ""
+        hint = "" if reason.startswith(("Cannot", "Duplicate")) else f"Check its quotes and brackets{lower}. "  # those are for a name that's there twice
+        raise ValueError(f"{filename}: {f'line {line[1]}' if line else 'this'} isn't valid TOML. {hint}{reason[0].upper()}{reason[1:]}") from None
     except ValueError as error:
         raise ValueError(f"{filename}: {error}") from None
 
@@ -187,13 +189,17 @@ class Problems(ValueError):
         self.problems = problems
 
 
-def refuse(problems: Iterable[str]) -> None:
+class Unenforced(Problems):
+    """Agents with limits that a tool they go to can't enforce."""
+
+
+def refuse(problems: Iterable[str], kind: type[Problems] = Problems) -> None:
     """An error if there are any problems, with the first MOST_PROBLEMS. It looks for no more, so a file full of them takes no longer."""
     found = list(islice(problems, MOST_PROBLEMS + 1))
     if len(found) > MOST_PROBLEMS:
         found[MOST_PROBLEMS:] = [f"There are more than {MOST_PROBLEMS} problems. Fix these to see the rest."]
     if found:
-        raise Problems([problem if len(problem) <= MOST_SAID else f"{problem[:MOST_SAID]}..." for problem in found])
+        raise kind([problem if len(problem) <= MOST_SAID else f"{problem[:MOST_SAID]}..." for problem in found])
 
 
 def problems_in(error: Exception) -> list[str]:
@@ -288,6 +294,8 @@ def _problems(data: dict, filename: str, local: bool, home: bool) -> Iterator[st
             )
         elif key != "agents" and _near(key, ["agents"]):
             yield f"{filename}: unknown section {_safe(key, "'")}. An agent starts with [agents.<name>], such as [agents.reviewer]."
+        elif key != "agents" and _like_an_agent(key, data[key]):
+            yield f"{filename}: unknown section {_safe(key, "'")}. For an agent, write [agents.{key.lower()}]."
         elif key != "agents":
             yield (
                 f"{filename}: unknown section {_safe(key, "'")}. Agents go in [agents.<name>] sections, [skills] turns on copying skills, "
@@ -323,9 +331,15 @@ def _problems(data: dict, filename: str, local: bool, home: bool) -> Iterator[st
             if key not in meant and isinstance(value := fields.get(key, ""), str) and not value.strip():
                 yield f"{where}: needs {key}"
         if "readonly" in fields and "can" in fields:
-            yield f"{where}: has both readonly and can. Use one: readonly = true, or can with the words it needs."
+            yield f"{where}: has both readonly and can. Delete the readonly line: can already sets the limits."
         if "mcp" in fields and fields.get("readonly", False) is False and "can" not in fields and not meant & {"readonly", "can"}:
             yield f"{where}: mcp needs can, such as can = [\"read\"]. Without it, the agent already has every MCP server you've set up."
+
+
+def _like_an_agent(name: str, section: object) -> bool:
+    """Whether a section seems to be an agent's, without the agents. before its name: it's empty, or has a field only an agent does."""
+    named = NAME.fullmatch(name.lower()) and _safe(_short(name)) == name
+    return bool(named) and isinstance(section, dict) and (not section or bool(section.keys() & (FIELDS.keys() - {"mcp", "tools"})))
 
 
 def _check_skills(skills: object, filename: str, local: bool) -> Iterator[str]:

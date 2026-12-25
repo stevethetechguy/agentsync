@@ -53,7 +53,7 @@ def asked(monkeypatch):
         def __init__(self, value):
             self.value, self.application = value, SimpleNamespace(key_bindings=SimpleNamespace(remove=lambda key: None))
 
-        def ask(self):
+        def ask(self, **options):
             return self.value
 
     def checkbox(message, choices, **options):

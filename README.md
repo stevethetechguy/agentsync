@@ -25,7 +25,8 @@ wrote .gemini/agents/reviewer.md
 $ asink sync        # the same agent, now with can = ["read"], so it can only read
 asink: .asink/agents.toml: [agents.reviewer]: Codex can't keep an agent from
 editing files, so reviewer can't be held to can = ["read"] there. Leave it out
-with tools = ["claude-code", "gemini-cli"], or drop can.
+with tools = ["claude-code", "gemini-cli"], or delete the can line, which removes
+all of reviewer's limits.
 
 $ asink sync        # with that tools line added
 wrote .claude/agents/reviewer.md
@@ -54,9 +55,11 @@ It runs on macOS, Linux and Windows, with Python 3.12.11 or later, but not 3.13.
    description = "Reviews code changes for bugs. Use after making edits."
    instructions = '''
    You review the current changes for bugs, missing tests and unclear names.
-   Report what you find. Don't edit files.
+   Report what you find.
    '''
    ```
+
+   This agent can use every tool your session has. To limit it, see [What works where](#what-works-where).
 
 3. Run `asink sync`.
 

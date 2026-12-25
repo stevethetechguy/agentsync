@@ -804,10 +804,10 @@ Grok Build keeps its place in the table, with both gaps documented here and in [
 **The error.** For each agent, it names every tool that can't hold it, with a `tools` list without them. If that list would be empty, it gives only the second fix. Several agents' problems come in one error:
 
 ```text
-asink: .asink/agents.toml: [agents.reviewer]: Codex can't keep an agent from editing files, Grok Build can't keep one off the web, and Antigravity can't keep one off your MCP servers, so reviewer can't be held to can = ["read"] there. Leave them out with tools = ["claude-code", "gemini-cli"], or drop can. To keep Grok Build, add "web" to can: reviewer could then use the web in every tool. If you leave it out, Grok Build can still load reviewer's Claude Code copy, without all its limits.
+asink: .asink/agents.toml: [agents.reviewer]: Codex can't keep an agent from editing files, Grok Build can't keep one off the web, and Antigravity can't keep one off your MCP servers, so reviewer can't be held to can = ["read"] there. Leave them out with tools = ["claude-code", "gemini-cli"], or delete the can line, which removes all of reviewer's limits. To keep Grok Build, use can = ["read", "web"], which allows the web in every tool. Without its own copy, Grok Build can still load reviewer's Claude Code copy, without all its limits.
 ```
 
-It offers `"web"` only if Grok Build could then enforce the rest.
+It offers `"web"` only if Grok Build could then enforce the rest. After these errors, `asink init` adds `asink init changed nothing. Fix the agents above, then run asink init again.`
 
 If Grok Build is one of those tools and the agent still goes to Claude Code, the error adds that Grok Build can still load the agent's Claude Code copy, without all its limits.
 
@@ -830,7 +830,7 @@ asink also keeps an old copy it would otherwise remove, if a link makes it the f
 **Validation messages** (each after `<file>: [agents.x]: `):
 - `can must be a list of words, such as ["read", "shell"]`
 - `can has "write". The words are read, edit, shell and web, and reading is always allowed.`
-- `has both readonly and can. Use one: readonly = true, or can with the words it needs.`
+- `has both readonly and can. Delete the readonly line: can already sets the limits.`
 - `mcp must be a list of MCP server names, such as ["github"]`
 - `mcp has a server definition. asink doesn't set up MCP servers: add the server in each tool's own settings, then list its name here.`
 - `"linear tools" isn't an MCP server name asink can use. Names are letters, digits, hyphens and single underscores between them.`
@@ -842,6 +842,7 @@ asink also keeps an old copy it would otherwise remove, if a link makes it the f
 - A top-level `[mcp]` section: `.asink/agents.toml: unknown section 'mcp'. asink doesn't set up MCP servers: add them in each tool's own settings, and list their names in an agent's mcp.`
 - The unknown-field message names the field it's probably a typo of, or else lists `description, readonly, can, mcp, model, tools, instructions`.
 - `[agent.x]`: `unknown section 'agent'. An agent starts with [agents.<name>], such as [agents.reviewer].`
+- `[reviewer]`: `unknown section 'reviewer'. For an agent, write [agents.reviewer].`
 - `tools = ["Read"]`, once however many it lists: `tools lists coding tools, such as claude-code. For what the agent can do, use can.`
 
 **Breaking, for existing users:**

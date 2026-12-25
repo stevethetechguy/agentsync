@@ -85,7 +85,7 @@ asink never writes a limit into a copy for a tool that won't enforce it. If an a
 The error names the tools and the fix:
 
 ```text
-asink: .asink/agents.toml: [agents.reviewer]: Codex can't keep an agent from editing files, Grok Build can't keep one off the web, and Antigravity can't keep one off your MCP servers, so reviewer can't be held to can = ["read"] there. Leave them out with tools = ["claude-code", "gemini-cli"], or drop can. To keep Grok Build, add "web" to can: reviewer could then use the web in every tool. If you leave it out, Grok Build can still load reviewer's Claude Code copy, without all its limits.
+asink: .asink/agents.toml: [agents.reviewer]: Codex can't keep an agent from editing files, Grok Build can't keep one off the web, and Antigravity can't keep one off your MCP servers, so reviewer can't be held to can = ["read"] there. Leave them out with tools = ["claude-code", "gemini-cli"], or delete the can line, which removes all of reviewer's limits. To keep Grok Build, use can = ["read", "web"], which allows the web in every tool. Without its own copy, Grok Build can still load reviewer's Claude Code copy, without all its limits.
 ```
 
 An agent's `tools` decides where asink writes its copies, not which tools read them. Grok Build also reads `.claude/agents/`, so an agent that goes to Claude Code but not to Grok Build still turns up there, without all its limits. From the `grok` command line, a read-only one can't edit files or run commands, but can use your MCP servers. When an agent goes to both, that command line uses Grok Build's own copy, with its limits. Its Agents Window ignores the list of tools in a Claude Code copy. Other tools, such as Copilot and Goose, read `.claude/agents/` or `.agents/agents/` too.

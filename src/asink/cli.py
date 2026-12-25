@@ -28,7 +28,7 @@ from .paths import (
 from .permissions import permission_notice, report_permissions, sync_permissions
 from .skills import SKILLS, make_changes, plan_skills, report_skills, watched_skills
 from .source import (
-    ASKS, CONFIG, FINGERPRINT_SLOT, GRANTS, LOCAL, LOCAL_SOURCE, MARKER, MCP_ASKS, MOST_PROBLEMS, MOST_SAID, MOST_SOURCE, SOURCE, Agent, _block, _header_in, _read_source, _string, _unmet, check_tools, generated, load_agents,
+    ASKS, CONFIG, FINGERPRINT_SLOT, GRANTS, LOCAL, LOCAL_SOURCE, MARKER, MCP_ASKS, MOST_PROBLEMS, MOST_SAID, MOST_SOURCE, SOURCE, Agent, Unenforced, _block, _header_in, _read_source, _string, _unmet, check_tools, generated, load_agents,
     load_config, parse_sections, problems_in, read_agents, refuse,
 )
 
@@ -43,9 +43,10 @@ STARTER = """\
 # Gemini CLI, Grok Build and Antigravity. Add one like this, then run {sync}:
 #
 # [agents.reviewer]
-# description = "Reviews code for bugs. Use after making changes."
+# description = "Reviews code changes for bugs. Use after making edits."
 # instructions = '''
-# Review the changes for bugs and missing tests. Never edit files.
+# You review the current changes for bugs, missing tests and unclear names.
+# Report what you find.
 # '''
 """
 # The most files and folders _check_reach looks at in each tool's folder of agents, since it runs in hooks.
@@ -161,7 +162,7 @@ def plan(
     # next, so a project without asink's files hears about agents.toml, unless init is starting it
     agents = load_agents(root, missing_ok=SOURCE in (files or {})) if agents is None else agents
     tools = load_config(root) if tools is None else tools
-    refuse(_check_limits(agents, tools))
+    refuse(_check_limits(agents, tools), Unenforced)
     wanted, limited = {}, {}  # the copies' text, and the tool and agent of each one with limits
     for agent in agents:
         for tool, fmt in [(tool, fmt) for tool in tools for fmt in TOOLS[tool][1]]:
@@ -232,18 +233,19 @@ def _check_limits(agents: list[Agent], tools: list[str]) -> Iterator[str]:
         only_mcp = all(ask in MCP_ASKS for asks in unmet.values() for ask in asks)  # so its other limits can stay
         servers = f"mcp = {json.dumps(agent.mcp)}"
         if only_mcp:
-            limit, drop = f"have {servers}", "drop mcp"
+            limit, drop = f"have {servers}", f"delete the mcp line, so {agent.name} can't use those servers in any tool"
         else:
             limit = "be readonly" if agent.readonly else f"be held to can = {json.dumps(agent.written)}"
             limit += f" with {servers}" if agent.mcp else ""
-            drop = f"drop {'readonly' if agent.readonly else 'can'}{'' if agent.mcp is None else ' and mcp'}"  # mcp needs one of them
+            line = "readonly" if agent.readonly else "can"
+            lines = f"{line} line" if agent.mcp is None else f"{line} and mcp lines"  # mcp needs one of them
+            drop = f"delete the {lines}, which removes all of {agent.name}'s limits"
         rest = [tool for tool in dict.fromkeys(agent.tools or tools) if not _unmet(tool, agent)]
-        fix = f"Leave {'it' if len(unmet) == 1 else 'them'} out with tools = {json.dumps(rest)}, or {drop}." if rest else f"{drop.capitalize()}."
+        fix = f"Leave {'it' if len(unmet) == 1 else 'them'} out with tools = {json.dumps(rest)}, or {drop}." if rest else f"{drop[0].upper()}{drop[1:]}."
         if unmet.get("grok-build") == ["no web"]:  # so with the web, it could enforce the rest
-            web = f'To keep Grok Build, add "web" to can: {agent.name} could then use the web in every tool.'
-            fix = f"{fix} {web}" if rest else f"{web} Or {drop}."  # what keeps a limit first
+            fix += f" To keep Grok Build, use can = {json.dumps([*agent.written, 'web'])}, which allows the web in every tool."
         if "grok-build" in unmet and "claude-code" in rest and "claude-code" in tools:  # it reads .claude/agents/ too
-            fix += f" If you leave it out, Grok Build can still load {agent.name}'s Claude Code copy, without all its limits."
+            fix += f" Without its own copy, Grok Build can still load {agent.name}'s Claude Code copy, without all its limits."
         yield f"{LOCAL_SOURCE if agent.local else SOURCE}: [agents.{agent.name}]: {reason}, so {agent.name} can't {limit} there. {fix}"
 
 
@@ -555,7 +557,7 @@ def _checkboxes(question: str, choices: list[tuple[str, object, bool]], needs: s
     )
     for key in "ai" if one_by_one else "":
         asked.application.key_bindings.remove(key)
-    chosen = asked.ask()
+    chosen = asked.ask(kbi_msg="Cancelled. Nothing changed.")  # both commands ask before they change anything
     if chosen is None:  # Ctrl+C
         raise KeyboardInterrupt
     return chosen
@@ -921,5 +923,8 @@ def main(argv: list[str] | None = None) -> int:
             return failed(ValueError("\n".join(problems)))
         for problem in problems:
             failed(ValueError(problem))
+        if args.command == "init" and isinstance(error, Unenforced):  # which init finds before it changes any file
+            command = _command(root, "init")
+            print(f"{command} changed nothing. Fix the agents above, then run {command} again.", file=sys.stderr)
         return 1
     return 0
