@@ -33,14 +33,14 @@ The second sync changed no files.
 ## Installation
 
 ```sh
-uv tool install asink-cli    # or: pipx install asink-cli
+uv tool install --python 3.14 asink-cli    # or: pipx install --python 3.14 asink-cli
 ```
 
-It runs on macOS, Linux and Windows, with Python 3.12.11 or later, but not 3.13.0 to 3.13.3. On an older Python you can get an old asink, so add `--python 3.14`. [More on installing](https://github.com/stevethetechguy/asink-cli/blob/main/docs/install.md)
+It runs on macOS, Linux and Windows. Keep the `--python 3.14`: on an older Python, such as 3.12.10, you can get an old asink without a word. uv downloads Python 3.14 if you don't have it. [More on installing](https://github.com/stevethetechguy/asink-cli/blob/main/docs/install.md)
 
 ## Quick start
 
-1. In your project, run `asink init`. It asks which tools you use, and adds a hook to each one's settings that keeps the copies in sync.
+1. In your project, run `asink init`. It asks which tools you use, with all five checked, so uncheck those you don't. Then it adds a hook to each one's settings that keeps the copies in sync.
 
 2. Add an agent to `.asink/agents.toml`:
 
