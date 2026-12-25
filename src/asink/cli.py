@@ -23,7 +23,7 @@ from .importer import IMPORTED, Found, Original, added_text, check_same, find_ag
 from .mcp import report_servers, server_notice, sync_servers
 from .paths import (
     CODEX_FOLDER, HOOK_FILES, MARKDOWN_FOLDERS, SKILL_COPIES, TOOLS, _apply, _at, _check_way, _command, _contents, _copy_folders, _find_program,
-    _from_home, _inside, _message, _named, _read, _real, _windows_order, _write, check_version, escaped, find_root, is_home, shown,
+    _from_home, _inside, _message, _named, _read, _real, _to_paste, _windows_order, _write, check_version, escaped, find_root, is_home, shown,
 )
 from .permissions import permission_notice, report_permissions, sync_permissions
 from .skills import SKILLS, make_changes, plan_skills, report_skills, watched_skills
@@ -196,7 +196,7 @@ def plan(
         raise ValueError(
             f"{', '.join(map(_named, theirs))} {'has' if one else 'have'} no asink header, so asink won't overwrite {'it' if one else 'them'}. "
             + (f"Move or delete {'it' if one else 'them'}, then run {_command(root, 'import')} again." if originals else  # the agent may not be in agents.toml yet
-               f"Rename the agent in {SOURCE}, or move or delete {'the file' if one else 'those files'}, then run {_command(root, 'sync')}.")
+               f"Rename the agent in {SOURCE}, take it out of there, or move {'the file' if one else 'those files'} out, then run {_command(root, 'sync')}.")
         )
     edited = [rel for rel in [*writes, *stale] if generated(current.get(rel)) and edited_by_hand(current[rel])]
     if edited:
@@ -677,9 +677,10 @@ PYPI = "https://pypi.org/pypi/asink-cli/json"
 ISSUES = "https://github.com/stevethetechguy/asink-cli/issues"
 
 
-def upgrade(version: str | None = None) -> None:
-    """Install the newest asink, or the version named. A version PyPI doesn't have is an
-    error, and nothing changes."""
+def upgrade(version: str | None = None, windows: bool = os.name == "nt") -> int:
+    """Install the newest asink, or the version named, and give the exit code. A version PyPI doesn't have is an
+    error, and nothing changes. On Windows, uv and pipx can't replace asink's Python while it runs, and leave asink
+    broken, so there it only says what to run once asink has exited, and gives 1."""
     import urllib.request  # only here, since it takes longer to load than most of asink
 
     try:
@@ -693,7 +694,7 @@ def upgrade(version: str | None = None) -> None:
         raise ValueError(f"version {target} doesn't exist, so nothing changed. The newest is {newest}.")
     if target == __version__ or (not version and _release(newest) < _release(__version__)):
         print(f"asink {__version__} is already installed.")  # plain upgrade never goes back
-        return
+        return 0
     # uv and pipx each leave a file in the environment they install a tool into. The newest
     # goes in as @latest, which also drops a pin an earlier install left in uv's records, and
     # --refresh-package makes uv ask PyPI again, so a release from minutes ago isn't missed.
@@ -703,10 +704,26 @@ def upgrade(version: str | None = None) -> None:
         command = ["pipx", "install", "--force", f"asink-cli=={target}"]
     else:
         raise ValueError(f"asink upgrades itself only when uv or pipx installed it. Run: pip install asink-cli=={target}")
-    print(f"asink {__version__} -> {target}: {' '.join(command)}", flush=True)
     program = _find_program(command[0])  # by its full path, since Windows looks for a name in the current folder first
+    if windows:
+        if command[0] == "uv":  # so a second try works too, if a hook running just then broke the first, or uv could choose a Python too old for asink
+            command[3:3] = ["--python", f"3.{max(14, sys.version_info.minor)}"]
+        else:  # both keep asink's Python, where install --force can choose pipx's own, on Windows often 3.12.10, too old for asink
+            command = ["pipx", "install", "--upgrade", f"asink-cli=={target}"] if version else ["pipx", "upgrade", "asink-cli"]
+        pasted = program and _to_paste(program)  # the full path, since cmd looks in the current folder first too
+        if pasted and command[0] == "pipx" and '"' in pasted:  # started so from cmd, pipx.exe takes part of its own path for an argument
+            pasted = None
+        where = "" if pasted else ", in your home folder"
+        needs = " This needs pipx 1.16 or later." if "--upgrade" in command else ""  # an older one stops, and changes nothing
+        print(
+            f"asink: nothing changed, since Windows can't replace asink while it runs. To go from {__version__} to {target}, close your AI tools, whose hooks "
+            f"run asink too, then run the command below in cmd or PowerShell{where}.{needs}\n\n{' '.join([pasted or command[0], *command[1:]])}", file=sys.stderr,
+        )
+        return 1
+    print(f"asink {__version__} -> {target}: {' '.join(command)}", flush=True)
     if program is None or subprocess.run([program, *command[1:]]).returncode:
         raise ValueError(f"the upgrade didn't finish. Run it yourself: {' '.join(command)}")
+    return 0
 
 
 def _release(version: str) -> tuple[tuple[int, ...], int]:
@@ -733,9 +750,11 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["hook"]:  # run by the tools' entries, not by you, so it isn't in the help
         run_hooks(argv[1:])
-    for stream in (sys.stdout, sys.stderr):  # a character the output can't hold, as cp1252 in a pipe on Windows, is escaped
+    for stream in (sys.stdout, sys.stderr):  # a character the output can't hold is escaped
         if hasattr(stream, "reconfigure"):
-            stream.reconfigure(errors="backslashreplace")
+            # A pipe or a file on Windows gets UTF-8, which Git Bash, CI and the AI tools read, and Python itself writes from 3.15, not cp1252.
+            utf8 = os.name == "nt" and not stream.isatty() and not os.environ.get("PYTHONIOENCODING")
+            stream.reconfigure(encoding="utf-8" if utf8 else None, errors="backslashreplace")
     parser = argparse.ArgumentParser(
         prog="asink",
         description="Write AI coding agents once in .asink/agents.toml and copy them into the format each coding tool reads.",
@@ -752,7 +771,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("check", parents=[home], help="report on asink's files and the copies, and exit 1 if anything is wrong")
     commands.add_parser("watch", parents=[home], help="sync on every change to .asink/agents.toml, or to a skill it copies, until Ctrl+C")
     commands.add_parser("approve", parents=[home], help="approve the hooks in ~/.asink/agents.toml, after showing what changed")
-    upgrade_command = commands.add_parser("upgrade", help="upgrade asink to the newest version, or to VERSION")
+    upgrade_command = commands.add_parser("upgrade", help="upgrade asink to the newest version, or to VERSION. On Windows, give the command that does")
     upgrade_command.add_argument("version", nargs="?", metavar="VERSION", help="such as 0.12.0")
     commands.add_parser("help", help="show this help")
     args = parser.parse_args(argv)
@@ -815,7 +834,7 @@ def main(argv: list[str] | None = None) -> int:
             print(shown(f"Watching {SOURCE}. Press Ctrl+C to stop.", root), flush=True)
             watch(root)
         elif args.command == "upgrade":
-            upgrade(args.version)
+            return upgrade(args.version)
         elif args.command == "init":
             if args.tools is not None:
                 tools = [tool.strip() for tool in args.tools.split(",") if tool.strip()]
