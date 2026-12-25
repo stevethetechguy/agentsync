@@ -4534,6 +4534,22 @@ def test_the_docs_table_of_limits_is_what_each_tool_takes(tmp_path):
             assert cell == takes(tmp_path, tool, "\n".join(re.findall(r"`([^`]* = [^`]*)`", limits))), (tool, limits)
 
 
+def test_the_examples_for_open_models_can_be_read():
+    page = (REPO_ROOT / "docs/open-models.md").read_text(encoding="utf-8")
+    examples = re.findall(r"^```(json|toml)\n(.*?)^```$", page, re.M | re.S)
+    read = [json.loads(text) if kind == "json" else tomllib.loads(text) for kind, text in examples]
+    assert [kind for kind, _ in examples] == ["json", "toml", "toml", "toml"] and all(read)
+    [agent] = parse_agents(examples[-1][1])
+    assert agent.model.keys() == {"claude-code", "codex"}
+
+
+def test_every_page_links_to_every_page():
+    pages = sorted(path.name for path in (REPO_ROOT / "docs").glob("*.md"))
+    for page in pages:
+        row = next(line for line in (REPO_ROOT / "docs" / page).read_text(encoding="utf-8").splitlines() if line.startswith("[README]"))
+        assert sorted([*re.findall(r"\]\(([\w-]+\.md)\)", row), page]) == pages and row.count("**") == 2, page
+
+
 def test_the_readmes_first_example_is_what_asink_prints(tmp_path, monkeypatch, capsys):
     example = (REPO_ROOT / "README.md").read_text(encoding="utf-8").split("```console\n")[1].split("```")[0]
     shown = [" ".join(part.partition("\n")[2].split()) for part in example.split("$ asink sync ")[1:]]

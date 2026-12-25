@@ -1,6 +1,6 @@
 # Agents
 
-[README](../README.md) · [Install](install.md) · **Agents** · [Import](import.md) · [Every project](global.md) · [Skills](skills.md) · [MCP servers](mcp-servers.md) · [Hooks](hooks.md) · [Permissions](permissions.md) · [Files](files.md) · [Commands](commands.md)
+[README](../README.md) · [Install](install.md) · **Agents** · [Import](import.md) · [Open models](open-models.md) · [Every project](global.md) · [Skills](skills.md) · [MCP servers](mcp-servers.md) · [Hooks](hooks.md) · [Permissions](permissions.md) · [Files](files.md) · [Commands](commands.md)
 
 Each coding tool reads its agents from its own folder, in its own format: Markdown with frontmatter, or TOML for Codex. asink keeps all your agents in one file, `.asink/agents.toml`, and writes the copy each tool expects.
 
@@ -92,7 +92,9 @@ The error names the tools and the fix:
 asink: .asink/agents.toml: [agents.reviewer]: Codex can't keep an agent from editing files, Grok Build can't keep one off the web, and Antigravity can't keep one off your MCP servers, so reviewer can't be held to can = ["read"] there. Leave them out with tools = ["claude-code", "gemini-cli"]. Or to keep Grok Build, use can = ["read", "web"], which allows the web in every tool. Or delete the can line, which removes all of reviewer's limits. Without its own copy, Grok Build can still load reviewer's Claude Code copy, without all its limits.
 ```
 
-An agent's `tools` decides where asink writes its copies, not which tools read them. Grok Build also reads `.claude/agents/`, so an agent that goes to Claude Code but not to Grok Build still turns up there, without all its limits. From the `grok` command line, a read-only one can't edit files or run commands, but can use your MCP servers. One with `agents` can start other agents there too, and can still use your MCP servers. When an agent goes to both, that command line uses Grok Build's own copy, with its limits. Its Agents Window ignores the list of tools in a Claude Code copy. Other tools, such as Copilot and Goose, read `.claude/agents/` or `.agents/agents/` too.
+An agent's `tools` decides where asink writes its copies, not which tools read them. Grok Build also reads `.claude/agents/`, so an agent that goes to Claude Code but not to Grok Build still turns up there, without all its limits. From the `grok` command line, a read-only one can't edit files or run commands, but can use your MCP servers. One with `agents` can start other agents there too, and can still use your MCP servers. When an agent goes to both, that command line uses Grok Build's own copy, with its limits. Its Agents Window ignores the list of tools in a Claude Code copy.
+
+Goose reads `.claude/agents/` too, and ignores the limits there. An agent that's read-only in Claude Code can edit files and run commands in Goose, as one did when we tested Goose 1.64.0. Other tools, such as Copilot, read `.claude/agents/` or `.agents/agents/` too.
 
 ### Choosing models
 
@@ -102,7 +104,7 @@ An agent's `tools` decides where asink writes its copies, not which tools read t
 model = { claude-code = "opus", codex = "gpt-6-luna", antigravity = "flash" }
 ```
 
-asink writes the name as you give it, and doesn't check that the tool has that model. For Antigravity it's `inherit`, `flash` or `pro`. Grok Build's goes to both its forms. In a tool you don't name, the agent uses the session's model.
+asink writes the name as you give it, and doesn't check that the tool has that model. For Antigravity it's `inherit`, `flash` or `pro`. Grok Build's goes to both its forms. In a tool you don't name, the agent uses the session's model. To run agents on a model on your own computer, see [Using open models](open-models.md).
 
 ### Local agents
 

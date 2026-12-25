@@ -1,6 +1,6 @@
 # What it writes
 
-[README](../README.md) · [Install](install.md) · [Agents](agents.md) · [Import](import.md) · [Every project](global.md) · [Skills](skills.md) · [MCP servers](mcp-servers.md) · [Hooks](hooks.md) · [Permissions](permissions.md) · **Files** · [Commands](commands.md)
+[README](../README.md) · [Install](install.md) · [Agents](agents.md) · [Import](import.md) · [Open models](open-models.md) · [Every project](global.md) · [Skills](skills.md) · [MCP servers](mcp-servers.md) · [Hooks](hooks.md) · [Permissions](permissions.md) · **Files** · [Commands](commands.md)
 
 | Tool | In `config.toml` | Agents | Hooks |
 |---|---|---|---|

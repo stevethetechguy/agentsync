@@ -1,6 +1,6 @@
 # Importing agents
 
-[README](../README.md) · [Install](install.md) · [Agents](agents.md) · **Import** · [Every project](global.md) · [Skills](skills.md) · [MCP servers](mcp-servers.md) · [Hooks](hooks.md) · [Permissions](permissions.md) · [Files](files.md) · [Commands](commands.md)
+[README](../README.md) · [Install](install.md) · [Agents](agents.md) · **Import** · [Open models](open-models.md) · [Every project](global.md) · [Skills](skills.md) · [MCP servers](mcp-servers.md) · [Hooks](hooks.md) · [Permissions](permissions.md) · [Files](files.md) · [Commands](commands.md)
 
 If you already have agents in your tools' folders, such as `.claude/agents/`, `asink import` puts them in `.asink/agents.toml`, so you don't retype them. Run `asink init` first, then:
 

@@ -1,6 +1,6 @@
 # Agents for every project
 
-[README](../README.md) · [Install](install.md) · [Agents](agents.md) · [Import](import.md) · **Every project** · [Skills](skills.md) · [MCP servers](mcp-servers.md) · [Hooks](hooks.md) · [Permissions](permissions.md) · [Files](files.md) · [Commands](commands.md)
+[README](../README.md) · [Install](install.md) · [Agents](agents.md) · [Import](import.md) · [Open models](open-models.md) · **Every project** · [Skills](skills.md) · [MCP servers](mcp-servers.md) · [Hooks](hooks.md) · [Permissions](permissions.md) · [Files](files.md) · [Commands](commands.md)
 
 Agents you want in every project go in your home folder:
 
