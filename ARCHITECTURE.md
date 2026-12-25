@@ -127,7 +127,7 @@ In `02-components.puml`, the 0.15.1 parts are green, the 0.16.0 parts grey, and 
 
 | Component | Responsibility (one sentence) | Interface | Depends on | Data it owns | Failure mode |
 |---|---|---|---|---|---|
-| Command line | Runs one command and turns any error into a message, or into JSON in hook mode. | `main(argv) -> exit code` | every component below | none | `asink: <message>` on stderr and exit 1. For a bug in asink, its traceback and exit 70. In hook mode, JSON on stdout and exit 0, for any error. **Hooks:** `asink hook` turns any error, `KeyboardInterrupt` and the Python version check included (it catches `BaseException`), and its own deadline, into the event's failure answer (see [Hooks](#hooks)). An argument it doesn't know gives exit 2 with the reason on stderr. |
+| Command line | Runs one command and turns any error into a message, or into JSON in hook mode. | `main(argv) -> exit code` | every component below | none | `asink: <message>` on stderr and exit 1. For a bug in asink, its traceback and exit 70. On Windows, output in a pipe or a file is UTF-8, unless `PYTHONIOENCODING` is set. In hook mode, JSON on stdout and exit 0, for any error. **Hooks:** `asink hook` turns any error, `KeyboardInterrupt` and the Python version check included (it catches `BaseException`), and its own deadline, into the event's failure answer (see [Hooks](#hooks)). An argument it doesn't know gives exit 2 with the reason on stderr. |
 | Root finder | Decides which folder is the project, and where each tool reads there. | `find_root`, `is_home`, `_at`, `HOME_PATHS` | none | The tables of tools, their folders and their hook files: `TOOLS`, `HOOK_FILES` | None. With no `.git` or `.asink/` above it, below your home folder, the folder you're in is taken as the project. |
 | Source reader | Reads asink's TOML files from inside the project, and rejects anything outside the schema. It refuses a file over 1 MiB, and a key or `[header]` of more than 50 parts, before `tomllib` reads it. `load_toml` does that for all of asink's TOML, so nothing else calls `tomllib`. It also refuses characters you can't see in an agent's text (`HIDDEN`), and the skills' checks use the same rule. | `read_agents`, `load_agents`, `load_config`, `parse_agents`, `check_tools`, `_read_source`, `load_toml` | Path guard, `tomllib` | `FIELDS`, `NAME`. **Hooks:** `HOOK_FIELDS`, the event and action words. | A `ValueError` naming the file and section, with every problem in an agents file. Nothing is written. **Hooks:** a hook run reads only the `[hooks]` sections, so a mistake in an agent never blocks a tool call. |
 | Renderers | Turn an agent into one format's copy text. | `render_markdown(fmt, agent)`, `render_codex(agent)`, `_string`, `_header`, `_fingerprinted` | 0.16.0: the grant table. | none | None at run time. Values are validated first, then written as JSON strings, which YAML and TOML both read back exactly. |
@@ -139,7 +139,7 @@ In `02-components.puml`, the 0.15.1 parts are green, the 0.16.0 parts grey, and 
 | Hook reply | Turns a sync error into the JSON each tool's hook protocol shows the AI and you. | `hook_reply(event, error) -> str` | none | each tool's reply shape | Never fails the hook: exit 0. **Hooks:** it also reports a hook that failed where nothing can be blocked, and hooks with no entry yet. |
 | Reporter | Lists each of asink's files and the state of the copies, for `asink check`. | `report(root) -> (lines, ok)`, `check(root)` | Source reader, Planner | none | `ok` is false, so the exit code is 1. **Hooks:** it also lists each hook and what it runs (as JSON), a `note` where a gate fails open, and the fingerprint. It walks the project, except `.git`, for a planted `asink.*`. |
 | Watcher | Syncs whenever the agents files' contents change, until Ctrl+C. | `watch(root)` | Planner, Writer | none | Prints the error, and retries on the next save. **Hooks:** it watches `.asink/hooks/` too, and never adds an entry. |
-| Upgrader | Asks PyPI for asink's versions and reinstalls through uv or pipx. | `upgrade(version)`, `_release` | `urllib`, `subprocess` | `PYPI` | An error, and nothing changes. It's the only network access. **Hooks:** `urllib.request` is imported only here, which saves about 11 ms on every hook run (measured). |
+| Upgrader | Asks PyPI for asink's versions and reinstalls through uv or pipx. On Windows, prints the command that does. | `upgrade(version)`, `_release` | `urllib`, `subprocess` | `PYPI` | An error, and nothing changes. It's the only network access. **Hooks:** `urllib.request` is imported only here, which saves about 11 ms on every hook run (measured). |
 | Message guards | Keep a name or path from a file from adding lines, escape codes, or words that pass for asink's own. | `_named(value)`, `shown(text, root)` | none | none | None. |
 | Global entry command (0.15.1) | Works out the command of a global sync entry, for the shells that may run it, and checks that its Python will do. | `_hook_command(root, setting, event)`, `_shell_word`, `_check_python()`, `_check_hook_commands(root, tools)` | `subprocess`, `GROK_SHELL` | `HOOK_SHELLS`: the shells that may run each settings file's hooks on Windows | A `ValueError` before `init --global` changes any file. `sync --global` rewrites the entries it can, and reports the rest. **Hooks:** it writes global hook entries too. |
 | Stand-in check (0.15.1) | Stops at a program named asink in the project's folder, `.asink/` or `.agents/`. | `_no_stand_ins(root)`, first in `plan()`, and in `report()` | `PATHEXT`, on Windows | `STAND_INS` | It only detects one. Where cmd.exe runs the program in asink's place, asink never starts. |
@@ -225,7 +225,7 @@ See `03-data-model.puml`.
 | `asink check [--global]` | Reports without changing anything. **0.15.1:** with `--global`, also the settings files whose sync entries `init --global` would change, and why. | `ok     ...` and `error  ...` lines. **Hooks:** and `note   ...` lines, which don't change the exit code, one of them if the project you're in [switches your hooks off](#security). | 0, or 1 if anything is wrong |
 | `asink import [--global]` | Puts the agents in the tools' folders that aren't asink's in `agents.toml`, after you choose, and replaces the originals, which it saves first ([Importing agents](#importing-agents)). Only in a terminal. | what it left out, the checkboxes, then one line per change | 0, or 1 on an error, or if there's something to import and it can't ask. 130 for Ctrl+C. |
 | `asink watch [--global]` | Syncs on every change to the agents files | timestamped lines | runs until Ctrl+C (130) |
-| `asink upgrade [VERSION]` | Reinstalls through uv or pipx | the command it runs | 0, or 1 |
+| `asink upgrade [VERSION]` | Reinstalls through uv or pipx. On Windows, changes nothing and gives the command to run, since neither can replace asink's Python while it runs. | the command it runs | 0, or 1. On Windows, 1 unless it's already installed, so a script doesn't go on as if it were upgraded. |
 | `asink`, `asink help`, `-h`, `-V` | Help, or the version | | `asink` alone: 2. Otherwise 0. |
 
 **Exit 70 is a bug in asink:** an exception it didn't expect, shown with its traceback. Exit 1 is for what you can fix. 70 is `EX_SOFTWARE` in `sysexits.h`, and no coding tool gives it a meaning. None sees it anyway: `sync --hook` exits 0 on any error, and `asink hook` only 0 or 2. An error from the system, such as a full disk, is exit 1. If asink's own code can't load, Python exits 1.
@@ -741,7 +741,7 @@ The problems in an agents file, and in the skills, are raised together as one `P
 | TOML | `.asink/agents.toml: line 2 isn't valid TOML. Check its quotes and brackets. Invalid value (at line 2, column 15)` |
 | Not set up | `asink isn't set up in ~/shop. Run asink init here, or go to the project where you did.` |
 | Config | `no .asink/config.toml in <root>. Run asink init to choose your tools.` |
-| Ownership | `.claude/agents/reviewer.md has no asink header, so asink won't overwrite it. Rename the agent in .asink/agents.toml, or move or delete the file, then run asink sync.` |
+| Ownership | `.claude/agents/reviewer.md has no asink header, so asink won't overwrite it. Rename the agent in .asink/agents.toml, take it out of there, or move the file out, then run asink sync.` |
 | Hand edit | `.claude/agents/reviewer.md was edited after asink wrote it. To keep the change, make it in .asink/agents.toml. Then delete the copy and run asink sync.` It names the file the copy came from. The fingerprint doesn't say who edited it, so nor does asink. |
 | Path | `.claude/agents/reviewer.md leads to ~/.claude/agents/reviewer.md, out of the project, through a symlink, so asink won't touch it.` |
 | Settings | `.claude/settings.json isn't valid JSON: <reason>` |
@@ -749,7 +749,7 @@ The problems in an agents file, and in the skills, are raised together as one `P
 | Global Python (0.15.1) | `your global hooks would run <python> -I -m asink, and that gave <what it printed>, not asink 0.15.1. <how to install asink>` |
 | Limits and links (0.16.0) | See below. |
 | Hooks | See [Hooks](#hooks). A blocked call's reason: `<the script's reason> (asink hook no-force-push)`. asink's deadline: `asink ran out of time before the tool's limit (asink hook no-force-push)`. Hooks that aren't approved: `asink's hooks changed since you approved them on this machine. Ask the user to run asink sync --global, then asink approve, in a terminal. Don't run them yourself.` A script that's gone says to put it back, or to take the hook out. |
-| Upgrade | `couldn't reach PyPI for asink's versions: <reason>` |
+| Upgrade | `couldn't reach PyPI for asink's versions: <reason>`. On Windows: `nothing changed, since Windows can't replace asink while it runs. To go from <version> to <version>, close your AI tools, whose hooks run asink too, then run the command below in cmd or PowerShell.`, then the command on a line of its own. For pipx, that's `pipx upgrade asink-cli`, or `pipx install --upgrade asink-cli==<version>` for a version you name, which needs pipx 1.16 or later. Both keep asink's Python. |
 
 ### 0.16.0: the new fields
 
@@ -1820,7 +1820,7 @@ Both are built, for 1.0.0.
 
    `Bash(git *)` counts by its name before the bracket. Only an agent's `tools` gets it, not `--tools`, `config.toml` or the sections at home, which have no `can`.
 
-The cost: in a hook's reply the AI sees the first sentence, and may run `asink upgrade` itself. That installs only asink's newest release from PyPI.
+The cost: in a hook's reply the AI sees the first sentence, and may run `asink upgrade` itself. That installs only asink's newest release from PyPI. On Windows, it installs nothing, and gives the command that does.
 
 ### Agents that start agents
 

@@ -51,7 +51,7 @@ asink is a command-line program that one person runs on their own computer, with
 | `~/.asink/` | You, and any program running as you | Everything in your home folder that asink writes |
 | `asink sync --hook`, run by a tool | The tool's session | A sync, at session start and after an edit |
 | `asink hook --global` | The tool's session | Your own hook scripts |
-| `asink upgrade` | You, or an AI that reads asink's hint | uv or pipx, by its full path, which installs from PyPI |
+| `asink upgrade` | You, or an AI that reads asink's hint | uv or pipx, by its full path, which installs from PyPI. On Windows, it only prints that command. |
 | Pull requests, tags | Contributors, the maintainer | The tests, a release |
 
 ## Threats
@@ -122,12 +122,12 @@ Your own hooks are in your home folder only. They run before a shell command, an
 
 ### Programs asink runs (B5)
 
-`asink upgrade` runs uv or pipx. For MCP servers and hooks in your home folder, asink also runs `claude` and `codex`.
+`asink upgrade` runs uv or pipx, except on Windows, where it prints the command for you to run. For MCP servers and hooks in your home folder, asink also runs `claude` and `codex`.
 
 | Threat | Mitigation | Status |
 |---|---|---|
-| A project holds a program with the name of one of these, and asink runs it instead | From 0.17.0, asink looks only in the full paths on your `PATH`, never in the current folder, and on Windows takes only a `.exe`. Another folder of the project still counts if its full path is on your `PATH`. | Partly |
-| A project's environment, such as `UV_DEFAULT_INDEX`, makes `asink upgrade` install from another place | None in asink. It works only once the tool or your shell takes the project's variables. | Open |
+| A project holds a program with the name of one of these, and asink runs it instead | From 0.17.0, asink looks only in the full paths on your `PATH`, never in the current folder, and on Windows takes only a `.exe`. Another folder of the project still counts if its full path is on your `PATH`. The command `asink upgrade` prints on Windows has the program's full path too, since cmd looks in the current folder first. If there's no way to write it that works in both cmd and PowerShell, or the program is pipx and its path needs quotes, asink gives only its name, and says to run it in your home folder. | Partly |
+| A project's environment, such as `UV_DEFAULT_INDEX`, makes `asink upgrade`, or the command it prints on Windows, install from another place | None in asink. It works only once the tool or your shell takes the project's variables. | Open |
 
 ### Permissions (B8)
 
@@ -181,7 +181,7 @@ Your own hooks are in your home folder only. They run before a shell command, an
 | A skill's `@path` after a quote or closing bracket can pass | Claude Code doesn't seem to read one there, though its docs don't say. A repository can commit `.claude/skills/` itself anyway. | Maintainer, 2026-12-23 | Claude Code documents where an `@path` counts |
 | A skill's folder, swapped for a link and back while asink reads it, can bring in outside text | It needs a program already running as you | Maintainer, 2026-12-23 | Skills are read from anywhere but your own files |
 | A link swapped in between asink's check and its read is followed | It needs a program already running as you, or another account that can write to the project, at that moment | Maintainer, 2026-12-23 | Python can open a path without following any link on Windows |
-| A project's folder whose full path is on your `PATH` can hold a program that asink runs as uv, pipx, `claude` or `codex` | You, or a tool you use, put it there, and your own shell would run that program too | Maintainer, 2026-12-23 | asink runs one of these from a hook |
+| A project's folder whose full path is on your `PATH` can hold a program that asink runs, or on Windows tells you to run, as uv or pipx, or runs as `claude` or `codex` | You, or a tool you use, put it there, and your own shell would run that program too | Maintainer, 2026-12-23 | asink runs one of these from a hook |
 | A forged mark can delete a file in a skill's copy | Only one whose exact contents the attacker knows | Maintainer, 2026-12-23 | The mark's format changes |
 | A secret asink doesn't recognise in `url` or `args` is written, printed and passed to `claude` | No list of patterns is complete. [docs/mcp-servers.md](docs/mcp-servers.md) says what it misses. | Maintainer, 2026-12-23 | A new kind of key is common |
 
@@ -191,7 +191,7 @@ Your own hooks are in your home folder only. They run before a shell command, an
 |---|---|---|
 | Writing outside the project | `_inside` in `paths.py` | Tests with planted links |
 | Opening a link that leads to another computer | `_check_way` in `paths.py`, called before a project's file is opened | Tests that plant a link in each place asink opens. On Windows, a named pipe would show a file's link being opened, and a record of Python's own calls a folder's. With the check switched off, both do. |
-| Running a project's program by name | `_find_program` in `paths.py` | Tests with a program of the same name in the current folder |
+| Running a project's program by name | `_find_program` in `paths.py`, and `_to_paste` for the command `asink upgrade` gives on Windows | Tests with a program of the same name in the current folder, one of them pasting that command into cmd and PowerShell on Windows |
 | Losing your files | Headers, fingerprints, the records of MCP servers and permissions, and the order in which `import_agents` in `cli.py` saves and replaces | Tests that edit, add and interrupt, and one that stops an import at each step |
 | Injected fields and text | A closed list of fields, one escaping function per format, `_named` and `escaped` | Tests with hostile values |
 | Hidden text | `HIDDEN` in `source.py` | Tests that each kind is refused, and that ordinary text in several scripts is copied |

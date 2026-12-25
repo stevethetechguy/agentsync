@@ -3,6 +3,7 @@ tools and their folders, the guard against symlinks out of the project, and path
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import ntpath
@@ -214,6 +215,16 @@ def _find_program(name: str, windows: bool = os.name == "nt") -> str | None:
     return None
 
 
+def _to_paste(path: str) -> str | None:
+    """A program's full path on Windows, as you'd paste it into cmd or PowerShell, or None if no way to write it works in both.
+    PowerShell takes a path that starts with a quote for text, not a program, so the quotes start after the drive."""
+    if not path.isprintable() or re.search(r"[\[\]]", path):  # which could hide something, or PowerShell can read as a wildcard
+        return None
+    if re.fullmatch(r"[A-Za-z]:\\[A-Za-z0-9_.~\\-]+", path):
+        return path
+    return f'{path[:3]}"{path[3:]}"' if re.fullmatch(r'[A-Za-z]:\\[^"“”„%$`]+', path) else None
+
+
 def _read(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
@@ -387,12 +398,13 @@ def _inside(root: Path, rel: str) -> Path:
 def _write(root: Path, rel: str, text: str, mode: int | None = None, lasting: bool = False) -> None:
     """Write a new file beside the old one, then move it into place, so asink running in another
     hook never reads half a file. A symlink is followed, and stays one, as dotfiles need.
-    The file gets the mode given, or else keeps its own. With lasting, it's on the disk before it's in place, so a power cut can't leave it empty."""
+    The file gets the mode given, or else keeps its own. With lasting, it's on the disk before it's in place, so a power cut can't leave it empty.
+    An error names your file, not the new one."""
     place = _inside(root, rel)
-    place.parent.mkdir(parents=True, exist_ok=True)
     new = place.with_name(f".{place.name}.{os.urandom(4).hex()}.tmp")  # starts with a dot, so plan() skips it
     given, mode = mode, mode if mode is not None else place.stat().st_mode & 0o777 if place.exists() else 0o666  # yours, so a file you keep private stays so
     try:
+        place.parent.mkdir(parents=True, exist_ok=True)
         # "x" never opens a symlink left there. surrogateescape writes back bytes that weren't UTF-8.
         made = lambda path, flags: os.open(path, flags, mode)  # private from the start, before it holds any text
         with open(new, "x", encoding="utf-8", errors="surrogateescape", newline="\n", opener=made) as file:
@@ -410,7 +422,15 @@ def _write(root: Path, rel: str, text: str, mode: int | None = None, lasting: bo
             except PermissionError:
                 time.sleep(wait)
         os.replace(new, place)
+    except OSError as error:
+        # Windows says only that there's no such file. 259 characters is the most it takes, unless you've turned long paths on.
+        too_long = os.name == "nt" and isinstance(error, FileNotFoundError) and len(str(new)) > 259
+        named = place if too_long or error.filename is None or str(error.filename) == str(new) else error.filename  # such as a folder it can't make
+        raise OSError(error.errno, "This path is too long for Windows" if too_long else error.strerror, str(named)) from None
     finally:
+        if os.name == "nt":  # which won't remove a read-only file, as the new one is if yours is
+            with contextlib.suppress(FileNotFoundError):
+                os.chmod(new, 0o600)
         new.unlink(missing_ok=True)
 
 

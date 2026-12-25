@@ -46,7 +46,13 @@ jobs:
       - run: uv run pytest -q -rfEs  # names each test that failed or was skipped, and why
       # By name, so the log shows that these ran on Windows, even if a test above failed.
       - if: ${{ !cancelled() && runner.os == 'Windows' }}
-        run: uv run pytest -v -k "check_is_what_keeps_a_link or program_in_the_current_folder"
+        run: uv run pytest -v -k "check_is_what_keeps_a_link or program_in_the_current_folder or read_only_copy or in_cmd_and_powershell"
+      # With long paths off, as Windows comes. The runners have them on, and then its tests are skipped, which fails here.
+      - if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: |
+          Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled 0
+          uv run pytest -v -k "path_too_long" | Tee-Object -Variable said
+          if (-not ($said -match "2 passed")) { exit 1 }
       # Fails if a package in uv.lock, pytest's included, has a known vulnerability, even if a test above failed. Only
       # on pull requests, so a new one can't stop a release. uv audit is experimental.
       - if: ${{ !cancelled() && github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest' && matrix.python == '3.12' }}

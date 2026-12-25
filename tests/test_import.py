@@ -305,6 +305,21 @@ def test_a_stop_just_after_the_last_original_goes_names_the_command_that_finishe
     assert all((root / rel).exists() for rel in (CLAUDE, ".codex/agents/reviewer.toml", GEMINI))
 
 
+def test_an_original_moved_back_too_soon_is_never_said_to_be_deleted(tmp_path, monkeypatch, capsys, asked):
+    # docs/import.md says to take the agent out of agents.toml first. The file may be your only original.
+    root = project(tmp_path, {CLAUDE: md()})
+    monkeypatch.chdir(root)
+    assert cli.main(["import"]) == 0
+    os.replace(root / SAVED / CLAUDE, root / CLAUDE)
+    capsys.readouterr()
+    assert cli.main(["sync"]) == 1
+    err = capsys.readouterr().err
+    assert err.endswith("Rename the agent in .asink/agents.toml, take it out of there, or move the file out, then run asink sync.\n") and "delete" not in err
+    write(root / ".asink/agents.toml", "")
+    assert cli.main(["sync"]) == 0
+    assert (root / CLAUDE).read_text() == md()
+
+
 def test_a_file_that_appears_at_the_question_can_be_moved_out(tmp_path, monkeypatch, capsys, asked):
     root = project(tmp_path, {CLAUDE: md()})
     asked["meanwhile"] = lambda: write(root / GEMINI, "mine\n")
