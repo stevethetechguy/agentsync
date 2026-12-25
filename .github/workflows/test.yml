@@ -20,7 +20,7 @@ jobs:
   test:
     name: test (${{ matrix.os }}, ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20  # the slowest takes about 5. Without this, a test that hangs would run for six hours.
+    timeout-minutes: 30  # the slowest, on Windows, has taken about 12. Without this, a test that hangs would run for six hours.
     permissions:
       contents: read
     env:
