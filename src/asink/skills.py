@@ -324,8 +324,8 @@ def plan_skills(root: Path, tools: list[str]) -> dict[str, str | None]:
         headers = [_header_in(where.rpartition("/")[2], _skill_file(root / where))[0] for where in edited]
         unfinished = any(header and header[2].startswith(UNFINISHED) for header in headers)
         raise ValueError(
-            f"{', '.join(map(_named, edited))} {'was' if one else 'were'} edited by hand, so asink won't change {'it' if one else 'them'}. "
-            f"{'Move any file of your own out first. ' if unfinished else ''}Make the change in {SKILLS}, then delete {'the copy' if one else 'those copies'} and run {_command(root, 'sync')}."
+            f"{', '.join(map(_named, edited))} {'was' if one else 'were'} edited after asink wrote {'it' if one else 'them'}. "
+            f"{'Move any file of your own out first. ' if unfinished else ''}To keep the change{'' if one else 's'}, make {'it' if one else 'them'} in {SKILLS}. Then delete {'the copy' if one else 'those copies'} and run {_command(root, 'sync')}."
         )
     return changes
 

@@ -16,7 +16,7 @@ note   Claude Code: this project's .claude/settings.json switches your own hooks
 
 The exit code stays the same. You get it only for a tool that has asink's hooks in your home folder. **No note doesn't mean your hooks are on.** asink doesn't see a setting given for one run, one an administrator makes, or every other case, and says nothing about a file it can't read safely. A note can be wrong too: Claude Code ignores a settings file with some other mistakes in it, which asink doesn't look for.
 
-Hooks need `asink init --global` first, as in [Agents for every project](global.md). Then define one in `~/.asink/agents.toml`:
+Hooks need `asink init --global` first, as in [Agents for every project](global.md). Then define one in `~/.asink/agents.toml`. In a project, `[hooks.<name>]` is an error, so a cloned project can't bring its own through asink.
 
 ```toml
 [hooks.no-force-push]
@@ -45,11 +45,11 @@ It blocks `git push -f` and `git push --force`, and lets `git push --force-with-
 Then run these in a terminal:
 
 ```sh
-asink approve --global   # shows what will run, and asks you
+asink approve            # shows what will run, and asks you
 asink sync --global      # adds an entry to each tool's settings
 ```
 
-**If you use Codex,** open `/hooks` there and review the new entry, then run `asink approve --global` again, which asks whether you have. Until you review it, Codex skips it without a word. `sync` and `check` say so until you tell `approve` that you have.
+**If you use Codex,** open `/hooks` there and review the new entry, then run `asink approve` again, which asks whether you have. Until you review it, Codex skips it without a word. `sync` and `check` say so until you tell `approve` that you have.
 
 | Field | | |
 |---|---|---|
@@ -76,11 +76,11 @@ It gets one JSON object on stdin, the same in every tool:
 
 ## Approving
 
-asink runs only what you approved. If a hook changes, or a file in `~/.asink/hooks/`, or either one is added or deleted, asink blocks every shell command in the tools that have its entry until you run `asink approve --global` again, after `asink sync --global` if you took a hook out. That includes deleting `~/.asink/` or a hook's section, so a missing hook never reads as "nothing to say".
+asink runs only what you approved. If a hook changes, or a file in `~/.asink/hooks/`, or either one is added or deleted, asink blocks every shell command in the tools that have its entry until you run `asink approve` again, after `asink sync --global` if you took a hook out. That includes deleting `~/.asink/` or a hook's section, so a missing hook never reads as "nothing to say".
 
 - **It asks you, not the AI.** It needs a terminal, and refuses if it finds a variable that an AI tool sets, such as `CLAUDECODE`. `asink sync` never approves.
 - **It's for one machine.** The approval is in `~/.local/state/asink/`, which holds only hashes, the path of each hook's program, and where asink's entry is in Codex's file. Don't sync that folder with your dotfiles: asink refuses it if it's a link.
-- **A program's path is settled as you approve,** from the full paths on your PATH. A name found inside the project you're in, or in a virtual environment that's active, is an error: deactivate the environment and run `asink approve --global` again, or write the full path in `run`. If the program goes, asink blocks until you approve again.
+- **A program's path is settled as you approve,** from the full paths on your PATH. A name found inside the project you're in, or in a virtual environment that's active, is an error: deactivate the environment and run `asink approve` again, or write the full path in `run`. If the program goes, asink blocks until you approve again.
 - **Keep a Python hook in one file in `~/.asink/hooks/`,** and import only the standard library. asink can't tell when anything else changes, such as a package or the program itself. It doesn't recognize code named with `-m` or `--option=path` either, so `approve` prints a note about those. A script or other file that `run` names elsewhere in your home folder is an error, and one outside it gets a note.
 - **Start a script with `python3` in `run`,** not by its own path. A script that starts with `#!/usr/bin/env python3` finds Python on the PATH of the tool's session, not the one you approved.
 - **That folder can have up to 1,000 files and folders, and 16 MiB,** with no symlinks and no compiled Python. `-B` keeps Python from leaving any.
@@ -96,7 +96,7 @@ asink runs only what you approved. If a hook changes, or a file in `~/.asink/hoo
 | Antigravity | `~/.gemini/config/hooks.json`, in a group of its own | The command goes ahead, and nothing says so |
 
 - **Codex relies on a setting its docs don't describe,** `onFailure`. It was last tested in Codex 0.180.0.
-- **Codex trusts a hook by its place in the file.** If you add one before asink's, or remove one, `sync` and `check` say so until you open `/hooks`, review asink's, and run `asink approve --global`.
+- **Codex trusts a hook by its place in the file.** If you add one before asink's, or remove one, `sync` and `check` say so until you open `/hooks`, review asink's, and run `asink approve`.
 - **After you update Codex, open `/hooks`.** It can skip a hook you reviewed before, without telling you. `sync` and `check` warn you if your Codex is older than 0.173.0, or your Claude Code older than 2.1.295.
 - **Grok Build's Agents Window hasn't been tested.** Its Terminal UI has. Without `grok-build` in `~/.asink/config.toml`, asink's hooks don't run in Grok Build, though it reads Claude Code's settings.
 
@@ -108,6 +108,6 @@ asink runs only what you approved. If a hook changes, or a file in `~/.asink/hoo
 
 ## Removing a hook
 
-Delete its section, then run `asink sync --global` and `asink approve --global` in a terminal. `sync` takes an entry out only in a terminal, and not where it finds a variable that an AI tool sets, so an AI doesn't do it by accident. Restart the sessions you have open, since they may keep the old entry.
+Delete its section, then run `asink sync --global` and `asink approve` in a terminal. `sync` takes an entry out only in a terminal, and not where it finds a variable that an AI tool sets, so an AI doesn't do it by accident. Restart the sessions you have open, since they may keep the old entry.
 
 If asink is gone or broken and every command is blocked, take the entries out by hand: in each file in the table above, delete the `PreToolUse` or `preToolUse` entry whose command ends in `asink hook --global <tool> before-tool`.

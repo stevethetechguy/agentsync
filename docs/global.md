@@ -8,6 +8,8 @@ Agents you want in every project go in your home folder:
 asink init --global
 ```
 
+In your home folder itself, plain `asink init` stops with an error, so you don't set up every project by mistake.
+
 It works as in a project, with your home folder in the project's place. It asks which tools you use and saves them in `~/.asink/config.toml`, adds the sync hooks to each tool's settings there, such as `~/.claude/settings.json`, and creates `~/.asink/agents.toml`. Each tool gets its copies in its folder in your home folder, such as `~/.claude/agents/`, and reads them in every project. Antigravity is the exception: it reads its agents from `~/.gemini/config/agents/` and its hooks from `~/.gemini/config/hooks.json`.
 
 `sync`, `check` and `watch` take `--global` too. The hooks run `asink sync --global`, so they keep the copies in your home folder up to date from any project. Codex runs them only after you trust them in `/hooks`, and Gemini CLI only in folders you trust. Grok Build runs them in every folder, as it does all your own hooks. `asink sync --global` updates the copies at any time. There's no `agents.local.toml` in your home folder, since nothing there is committed.

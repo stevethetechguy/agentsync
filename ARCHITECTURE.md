@@ -169,10 +169,10 @@ See `03-data-model.puml`.
 |---|---|---|
 | name | the section name | `[a-z0-9][a-z0-9-]*`, and not a Windows device name such as `con` or `com1`. Unique across `agents.toml` and `agents.local.toml`. |
 | `description` | text | required, not blank |
-| `readonly` | `true` or `false` | optional |
+| `readonly` | `true` or `false` | optional. The older way to write a read-only agent, and still read as before. The docs teach only `can`. |
 | `tools` | list of tool names | optional. Empty means every tool in `config.toml`. A tool that isn't in `config.toml` is skipped. |
 | `instructions` | text | required. Line endings become `\n`, whitespace at line ends is dropped, and blank lines at the end are dropped. |
-| `can` (0.16.0) | list of `edit`, `shell`, `web` | optional. `["read"]` means the same as `[]`. Not with `readonly`. |
+| `can` (0.16.0) | list of `read`, `edit`, `shell`, `web` | optional. `["read"]` means the same as `[]`, and a message repeats the one you wrote. Not with `readonly`. |
 | `mcp` (0.16.0) | list of server names | optional. Names are letters, digits, hyphens and single underscores between them. Needs `readonly` or `can`. |
 | `model` (0.16.0) | table of tool to model name | optional. One line, no control characters, and no space at either end. Antigravity's value is `inherit`, `flash` or `pro`. |
 
@@ -213,10 +213,10 @@ See `03-data-model.puml`.
 
 | Command | Does | Output | Exit |
 |---|---|---|---|
-| `asink init [--global] [--tools a,b]` | Saves the tools (checkboxes in a terminal; otherwise `--tools`, or the current `config.toml`, or all five on a first run), adds the hooks, writes a starter `agents.toml` if there's none, then syncs | one line per change. **0.15.1:** with `--global`, it first checks asink's Python ([Sync hooks](#sync-hooks)). | 0, or 1 |
-| `asink sync [--global]` | Writes and removes copies. **0.15.1:** with `--global`, it then rewrites asink's sync entries that are out of date, where they are, and never adds or removes one. If it can't rewrite one file's, it updates the others, reports it, and exits 1. **Hooks (D2):** and adds, updates and removes asink's entries in each tool's settings. | `wrote`, `updated` or `removed <path>`, one line each. Nothing when everything is in sync, but for a `note: ...` line if the project you're in [switches your hooks off](#security). | 0, or 1 |
+| `asink init [--global] [--tools a,b]` | Saves the tools (checkboxes in a terminal; otherwise `--tools`, or the current `config.toml`, or all five on a first run), adds the hooks, writes a starter `agents.toml` if there's none, then syncs. In your home folder it needs `--global`, or it stops before it asks or writes anything. | one line per change, then that asink is set up, and what to do next: import the agents it found, or add the first. **0.15.1:** with `--global`, it first checks asink's Python ([Sync hooks](#sync-hooks)). | 0, or 1 |
+| `asink sync [--global]` | Writes and removes copies. **0.15.1:** with `--global`, it then rewrites asink's sync entries that are out of date, where they are, and never adds or removes one. If it can't rewrite one file's, it updates the others, reports it, and exits 1. **Hooks (D2):** and adds, updates and removes asink's entries in each tool's settings. | `wrote`, `updated` or `removed <path>`, one line each. With nothing to change, `Already in sync: 1 agent.`, or `No agents yet.` and how to add one. And a `note: ...` line if the project you're in [switches your hooks off](#security). | 0, or 1 |
 | `asink sync [--global] --hook <event>` | The same, run by a tool's hook. **0.15.1:** it never rewrites an entry. **Hooks:** in a project, it updates and removes entries, but never adds one (F8). With `--global`, it never changes one (D2). | nothing, or the reply below | 0, even on an error. Only Ctrl+C (130), or no event's name after `--hook` (2), which asink never writes, give another. |
-| `asink approve [--global]` (Hooks) | Shows the hooks that changed, asks, and records your approval. Only in a terminal ([Approving hooks](#approving-hooks-h1)) | what changed, and a question | 0, or 1 if you refuse or it can't ask |
+| `asink approve [--global]` (Hooks) | Shows the hooks that changed, asks, and records your approval. Always for your home folder, with or without `--global`. Only in a terminal ([Approving hooks](#approving-hooks-h1)) | what changed, and a question | 0, or 1 if you refuse or it can't ask |
 | `asink hook [--global] <tool> <event>` (Hooks) | Run by a tool's hook entry: runs the hooks that match | the tool's answer, as JSON | 0, or 2 to block where the tool reads exit 2 reliably: not Antigravity, nor Codex on Windows (D3) |
 | `asink check [--global]` | Reports without changing anything. **0.15.1:** with `--global`, also the settings files whose sync entries `init --global` would change, and why. | `ok     ...` and `error  ...` lines. **Hooks:** and `note   ...` lines, which don't change the exit code, one of them if the project you're in [switches your hooks off](#security). | 0, or 1 if anything is wrong |
 | `asink import [--global]` | Puts the agents in the tools' folders that aren't asink's in `agents.toml`, after you choose, and replaces the originals, which it saves first ([Importing agents](#importing-agents)). Only in a terminal. | what it left out, the checkboxes, then one line per change | 0, or 1 on an error, or if there's something to import and it can't ask. 130 for Ctrl+C. |
@@ -225,6 +225,8 @@ See `03-data-model.puml`.
 | `asink`, `asink help`, `-h`, `-V` | Help, or the version | | `asink` alone: 2. Otherwise 0. |
 
 **Exit 70 is a bug in asink:** an exception it didn't expect, shown with its traceback. Exit 1 is for what you can fix. 70 is `EX_SOFTWARE` in `sysexits.h`, and no coding tool gives it a meaning. None sees it anyway: `sync --hook` exits 0 on any error, and `asink hook` only 0 or 2. An error from the system, such as a full disk, is exit 1. If asink's own code can't load, Python exits 1.
+
+**Before `asink init`, or in the wrong folder,** every command that needs asink's files, but `asink approve`, stops with one error, `asink isn't set up in ~/shop. Run asink init here, or go to the project where you did.` `_check_set_up` looks for `agents.toml` and `config.toml`. If only one is missing, or a link or permissions hide them, the error says so. `asink approve` goes on without them, since a hook blocks every shell command once `~/.asink/` is gone, until you approve that there are none.
 
 Every command finds the project with `find_root`: the nearest folder above with `.git` or `.asink/`. That's never your home folder, unless you're in it.
 
@@ -459,7 +461,7 @@ What each tool does with a gate when asink can't run (D3), as the security revie
 **Who adds entries (F8).**
 - `asink sync` and `asink init`, when you run them, add, update and remove asink's entries.
 - In a project, `asink sync --hook`, which the tools run, and `asink watch` only update or remove entries that are already there.
-- **Global entries change only when you run `asink sync --global` or `asink init --global` (D2, amended on 2026-12-22).** A running hook never rewrites them, and nor does `asink watch --global`, since the asink that runs in a session could be a project's own. After you change a global hook, its gates block until you run `asink approve --global` (H1).
+- **Global entries change only when you run `asink sync --global` or `asink init --global` (D2, amended on 2026-12-22).** A running hook never rewrites them, and nor does `asink watch --global`, since the asink that runs in a session could be a project's own. After you change a global hook, its gates block until you run `asink approve` (H1).
 - A hook with no entry yet is reported, as `asink: 2 hooks aren't installed in Claude Code yet. Run asink sync to install them.`
 - So trusting a folder whose only hook is asink's sync hook never gives it a way to install code.
 
@@ -731,16 +733,18 @@ The problems in an agents file, and in the skills, are raised together as one `P
 
 | Kind | Example |
 |---|---|
-| Schema | `.asink/agents.toml: [agents.reviewer]: unknown field 'readOnly'. The fields are description, readonly, can, mcp, model, tools, instructions.` |
+| Schema | `.asink/agents.toml: [agents.reviewer]: unknown field 'desciption'. Did you mean description?` A typo of a required field is one problem, not two. |
+| TOML | `.asink/agents.toml: line 2 isn't valid TOML. Check its quotes and brackets. Invalid value (at line 2, column 15)` |
+| Not set up | `asink isn't set up in ~/shop. Run asink init here, or go to the project where you did.` |
 | Config | `no .asink/config.toml in <root>. Run asink init to choose your tools.` |
 | Ownership | `.claude/agents/reviewer.md has no asink header, so asink won't overwrite it. Rename the agent in .asink/agents.toml, take it out of there, or move the file out, then run asink sync.` |
-| Hand edit | `... was edited by hand, so asink won't overwrite it. Make the change in .asink/agents.toml or .asink/agents.local.toml, then delete the copy and run asink sync.` |
+| Hand edit | `.claude/agents/reviewer.md was edited after asink wrote it. To keep the change, make it in .asink/agents.toml. Then delete the copy and run asink sync.` It names the file the copy came from. The fingerprint doesn't say who edited it, so nor does asink. |
 | Path | `.claude/agents/reviewer.md leads to ~/.claude/agents/reviewer.md, out of the project, through a symlink, so asink won't touch it.` |
 | Settings | `.claude/settings.json isn't valid JSON: <reason>` |
 | Stand-in (0.15.1) | `asink.cmd is in the project. On Windows, cmd.exe, which Antigravity runs hooks through, and Codex may, runs a program named asink from the current folder before the asink on your PATH, so it could run in asink's place. Rename or delete it, then run asink sync.` |
 | Global Python (0.15.1) | `your global hooks would run <python> -I -m asink, and that gave <what it printed>, not asink 0.15.1. <how to install asink>` |
 | Limits and links (0.16.0) | See below. |
-| Hooks | See [Hooks](#hooks). A blocked call's reason: `<the script's reason> (asink hook no-force-push)`. asink's deadline: `asink ran out of time before the tool's limit (asink hook no-force-push)`. Hooks that aren't approved: `asink's hooks changed since you approved them on this machine. Ask the user to run asink sync --global, then asink approve --global, in a terminal. Don't run them yourself.` A script that's gone says to put it back, or to take the hook out. |
+| Hooks | See [Hooks](#hooks). A blocked call's reason: `<the script's reason> (asink hook no-force-push)`. asink's deadline: `asink ran out of time before the tool's limit (asink hook no-force-push)`. Hooks that aren't approved: `asink's hooks changed since you approved them on this machine. Ask the user to run asink sync --global, then asink approve, in a terminal. Don't run them yourself.` A script that's gone says to put it back, or to take the hook out. |
 | Upgrade | `couldn't reach PyPI for asink's versions: <reason>`. On Windows: `nothing changed, since Windows can't replace asink while it runs. To go from <version> to <version>, close your AI tools, whose hooks run asink too, then run the command below in cmd or PowerShell.`, then the command on a line of its own. For pipx, that's `pipx upgrade asink-cli`, or `pipx install --upgrade asink-cli==<version>` for a version you name, which needs pipx 1.16 or later. Both keep asink's Python. |
 
 ### 0.16.0: the new fields
@@ -800,8 +804,10 @@ Grok Build keeps its place in the table, with both gaps documented here and in [
 **The error.** For each agent, it names every tool that can't hold it, with a `tools` list without them. If that list would be empty, it gives only the second fix. Several agents' problems come in one error:
 
 ```text
-asink: .asink/agents.toml: [agents.reviewer]: Codex can't keep an agent from editing files, and Antigravity can't keep one off your MCP servers, so reviewer can't be readonly there. Leave them out with tools = ["claude-code", "gemini-cli", "grok-build"], or drop readonly.
+asink: .asink/agents.toml: [agents.reviewer]: Codex can't keep an agent from editing files, Grok Build can't keep one off the web, and Antigravity can't keep one off your MCP servers, so reviewer can't be held to can = ["read"] there. Leave them out with tools = ["claude-code", "gemini-cli"]. Or to keep Grok Build, use can = ["read", "web"], which allows the web in every tool. Or delete the can line, which removes all of reviewer's limits. Without its own copy, Grok Build can still load reviewer's Claude Code copy, without all its limits.
 ```
+
+It offers `"web"` only if Grok Build could then enforce the rest. After these errors, `asink init` adds `asink init changed nothing. Fix the agents above, then run asink init again.`
 
 If Grok Build is one of those tools and the agent still goes to Claude Code, the error adds that Grok Build can still load the agent's Claude Code copy, without all its limits.
 
@@ -822,19 +828,22 @@ What the last two leave out:
 asink also keeps an old copy it would otherwise remove, if a link makes it the file that a wanted copy is reached through.
 
 **Validation messages** (each after `<file>: [agents.x]: `):
-- `can must be a list of words, such as ["edit", "shell"]`
-- `can has "write". The words are edit, shell and web, and reading is always allowed.`
-- `has both readonly and can. Use one: readonly = true, or can with the words it needs.`
+- `can must be a list of words, such as ["read", "shell"]`
+- `can has "write". The words are read, edit, shell and web, and reading is always allowed.`
+- `has both readonly and can. Delete the readonly line: can already sets the limits.`
 - `mcp must be a list of MCP server names, such as ["github"]`
 - `mcp has a server definition. asink doesn't set up MCP servers: add the server in each tool's own settings, then list its name here.`
 - `"linear tools" isn't an MCP server name asink can use. Names are letters, digits, hyphens and single underscores between them.`
-- `mcp needs readonly or can. Without either, the agent already has every MCP server you've set up.`
+- `mcp needs can, such as can = ["read"]. Without it, the agent already has every MCP server you've set up.`
 - `model must be a table of tools and models, such as model = { claude-code = "haiku", codex = "gpt-6-luna" }`
 - `model has unknown tool 'claude'. The tools are claude-code, codex, gemini-cli, grok-build, antigravity.`
 - `model for codex must be a model name on one line`, and `model for codex can't start or end with a space`
 - `model for antigravity must be inherit, flash or pro`
 - A top-level `[mcp]` section: `.asink/agents.toml: unknown section 'mcp'. asink doesn't set up MCP servers: add them in each tool's own settings, and list their names in an agent's mcp.`
-- The unknown-field message lists `description, readonly, can, mcp, model, tools, instructions`.
+- The unknown-field message names the field it's probably a typo of, or else lists `description, readonly, can, mcp, model, tools, instructions`.
+- `[agent.x]`: `unknown section 'agent'. An agent starts with [agents.<name>], such as [agents.reviewer].`
+- `[reviewer]`: `unknown section 'reviewer'. For an agent, write [agents.reviewer].`
+- `tools = ["Read"]`, once however many it lists: `tools lists coding tools, such as claude-code. For what the agent can do, use can.`
 
 **Breaking, for existing users:**
 - A `readonly` agent no longer goes to Codex or Antigravity. Until its `tools` list leaves them out, every sync, check and hook stops with the error above, and every tool keeps its old copies.
@@ -1500,7 +1509,7 @@ Marks as in [Permissions](#what-each-tool-supports): **D** docs, **S** source, *
 $ asink import
 left out  .codex/agents/pr_explorer.toml: a name is lowercase letters, digits and hyphens. Change its name to pr-explorer there, then run asink import.
 The agents you choose go in .asink/agents.toml, which you commit. Leave out any you want to keep private.
-3 agents, 1 not checked: read what it would lose or get.
+3 agents. 1 isn't checked, because importing it would change what it can do, or drop what may be a limit. Read its line first.
 ? Which agents should asink take over? (space to check, enter to confirm)
    [x] implementer  from .claude/agents/implementer.md, .codex/agents/implementer.toml
    [ ] researcher   would also get WebFetch; can read and use the web, so not in Codex; from .claude/agents/researcher.md
@@ -1553,7 +1562,7 @@ So 367 of 407, or 90%, would be checked already. The built code gives the same 3
 | A tool list in Claude Code or Gemini CLI | `can`, from the table below, and `mcp` for a whole server, such as `mcp__github__*` or `mcp__github` |
 | `readonly: true` in either of Grok Build's folders | `readonly = true` |
 
-**A tool list always becomes `can`, never `readonly`.** `Read, Grep, Glob` is `can = []`. With `readonly = true`, the agent would also go to Grok Build, where it could use the web, which its list didn't allow.
+**A tool list always becomes `can`, never `readonly`.** `Read, Grep, Glob` is `can = ["read"]`. With `readonly = true`, the agent would also go to Grok Build, where it could use the web, which its list didn't allow.
 
 | The list has | `can` gets | Why that's no more |
 |---|---|---|
@@ -1572,7 +1581,7 @@ Gemini CLI's own names map the same way. Any other name of these words' tools st
 |---|---|---|
 | **The agent can do no more than before** | In Claude Code, `color`, `effort`, `skills`, `memory`, `mcpServers`, or a tool with no word such as `Agent`. In Codex, `sandbox_mode = "workspace-write"` or `"danger-full-access"` (IM9). | Checked. Its line says `without color`. |
 | **It could do more, or loses a limit** | One web tool of two; one tool of an MCP server; no `Read`; `disallowedTools`; `permissionMode`; `hooks`, which may be a guard; `maxTurns`; `isolation`; `features.*` and `skills.*` in Codex; `tools` in Grok Build or Antigravity; **any field asink doesn't know** | **Not checked.** Its line says what it would get or lose. Checking it is your choice, one agent at a time. |
-| **Its author may think it has a limit that it doesn't** | `Bash(git *)` in `tools`, which already allows every command in Claude Code; `sandbox_mode = "read-only"`, or a value asink doesn't know, in Codex; `allowedTools` in Claude Code | **Not checked.** Its line says that it has no effect today. For `sandbox_mode = "read-only"`, it also says how to get that limit: `readonly = true`. |
+| **Its author may think it has a limit that it doesn't** | `Bash(git *)` in `tools`, which already allows every command in Claude Code; `sandbox_mode = "read-only"`, or a value asink doesn't know, in Codex; `allowedTools` in Claude Code | **Not checked.** Its line says that it has no effect today. For `sandbox_mode = "read-only"`, it also says how to get that limit: `can = ["read"]`. |
 | **asink can't tell what it says** | YAML past the plain form, a field twice, an empty `tools`, a `readonly` that isn't just `true` or `false`, a tool list with a character asink doesn't expect, no name, a link, not UTF-8, a remote agent | Left out, with the reason and the fix |
 
 The first case is a closed list for each tool (`HARMLESS`), so a field a tool adds later counts as a limit until asink knows it. `skills` is in Claude Code's list and not in Codex's, where it can hide some. Antigravity's is empty, and Grok Build's leaves out `skills` and `mcpServers`, since nobody has tested what they take away.
@@ -1645,7 +1654,7 @@ Each gets one line, `left out  <its file>: <why>. <the fix>`, with its first pro
 - **Outside a terminal, or where an AI tool's variable is set,** import prints the same list, changes nothing, and exits 1 if there was something to import. It uses `by_hand()` and `ai_mark()`, as `asink approve` does.
 - **Why an AI can't run it.** It replaces files you wrote, and an unchecked box is a decision about power. An AI can still get around this, or edit `agents.toml` itself. That's accepted already.
 - **There's no `--yes`.** A script that needs one can write `agents.toml` itself.
-- **`asink init` only prints a note,** such as `Found 6 agents that asink didn't make. To bring them in, run asink import.` It counts those import would offer. Its questions, and what it does in CI, stay as they are.
+- **`asink init` only prints a note** as its last line, such as `asink is set up in ~/shop. Found 6 agents that asink didn't make. To bring them in, run asink import.` It counts those import would offer. Its questions, and what it does in CI, stay as they are.
 - **Without a `config.toml`,** import stops with the message `sync` has, which says to run `asink init`.
 
 ### Reading and writing the text
@@ -1902,7 +1911,7 @@ So global hooks guard your own sessions against mistakes, not against the projec
 ## Observability
 
 asink is a command-line program. It has no logs, metrics, traces or telemetry, by design. What you can see:
-- **stdout:** one line per change (`wrote`, `updated`, `removed`). Nothing when all is in sync.
+- **stdout:** one line per change (`wrote`, `updated`, `removed`), or one that says there was nothing to change. From a hook, nothing when all is in sync.
 - **stderr:** `asink: <message>` and exit 1, outside hook mode, or a traceback and exit 70 for a bug in asink.
 - **Hook mode:** JSON for the AI and you. Who sees it depends on each tool; [docs/commands.md](docs/commands.md) lists it per tool. **0.15.1:** a global hook also says at session start, to you only, that the global entries are out of date. **Hooks:** the sync hook also says when a hook has no entry yet.
 - **`asink check`:** one line per file, and exit 1 on any problem. In CI, that's the alert. **Hooks:**

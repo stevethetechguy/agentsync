@@ -294,10 +294,9 @@ def test_a_tool_without_a_model_keeps_the_sessions(tmp_path):
         "can = []\nmcp = ['github']": "keep an agent to the MCP servers it names",  # first, since no change to can fixes it
     }),
     ("codex", [], {
-        "readonly = true": "keep an agent from editing files",
-        # Not editing or the web, which can could allow, only for the next sync to stop at MCP servers.
+        **{fields: "keep an agent from editing files" for fields in ("readonly = true", "can = []", "can = ['web']", "can = ['read', 'shell']")},
         **{fields: "keep an agent off your MCP servers" for fields in (
-            "can = []", "can = ['web']", "can = ['edit']", "can = ['edit', 'shell', 'web']", "can = ['edit', 'shell', 'web']\nmcp = ['github']"
+            "can = ['edit']", "can = ['edit', 'shell', 'web']", "can = ['edit', 'shell', 'web']\nmcp = ['github']"
         )},
     }),
     ("antigravity", [], {
@@ -330,30 +329,43 @@ def test_grok_builds_copies_of_a_limited_agent_are_readonly(tmp_path):
 @pytest.mark.parametrize("fields, tools, message", [
     ("readonly = true", list(cli.TOOLS),
      "Codex can't keep an agent from editing files, and Antigravity can't keep one off your MCP servers, so x can't be readonly there. "
-     'Leave them out with tools = ["claude-code", "gemini-cli", "grok-build"], or drop readonly.'),
+     'Leave them out with tools = ["claude-code", "gemini-cli", "grok-build"], or delete the readonly line, which removes all of x\'s limits.'),
     ("readonly = true", ["codex", "antigravity"],
-     "Codex can't keep an agent from editing files, and Antigravity can't keep one off your MCP servers, so x can't be readonly there. Drop readonly."),
+     "Codex can't keep an agent from editing files, and Antigravity can't keep one off your MCP servers, so x can't be readonly there. Delete the readonly line, which removes all of x's limits."),
     ("can = ['web', 'edit']", ["codex", "claude-code"],
-     "Codex can't keep an agent off your MCP servers, so x can't be held to can = [\"edit\", \"web\"] there. "
-     'Leave it out with tools = ["claude-code"], or drop can.'),
+     "Codex can't keep an agent off your MCP servers, so x can't be held to can = [\"web\", \"edit\"] there. "
+     'Leave it out with tools = ["claude-code"], or delete the can line, which removes all of x\'s limits.'),
     ("can = ['web']\nmcp = ['github']", ["claude-code", "grok-build"],
      "Grok Build can't keep an agent to the MCP servers it names, so x can't have mcp = [\"github\"] there. "
-     'Leave it out with tools = ["claude-code"], or drop mcp. If you leave it out, Grok Build can still load x\'s Claude Code copy, without all its limits.'),
+     'Leave it out with tools = ["claude-code"], or delete the mcp line, so x can\'t use those servers in any tool. Without its own copy, Grok Build can still load x\'s Claude Code copy, without all its limits.'),
     ("can = []\nmcp = ['github']", ["gemini-cli", "grok-build"],
      "Grok Build can't keep an agent to the MCP servers it names, so x can't be held to can = [] with mcp = [\"github\"] there. "
-     'Leave it out with tools = ["gemini-cli"], or drop can and mcp.'),
+     'Leave it out with tools = ["gemini-cli"], or delete the can and mcp lines, which removes all of x\'s limits.'),
     ("can = []\ntools = ['gemini-cli', 'grok-build']", ["claude-code", "gemini-cli", "grok-build"],  # nor here, by the agent's own tools
      "Grok Build can't keep an agent off the web, so x can't be held to can = [] there. "
-     'Leave it out with tools = ["gemini-cli"], or drop can.'),
+     'Leave it out with tools = ["gemini-cli"]. Or to keep Grok Build, use can = ["web"], which allows the web in every tool. Or delete the can line, which removes all of x\'s limits.'),
     ("can = []\ntools = ['claude-code', 'gemini-cli', 'grok-build']", ["gemini-cli", "grok-build"],  # no Claude Code copy to load
      "Grok Build can't keep an agent off the web, so x can't be held to can = [] there. "
-     'Leave it out with tools = ["claude-code", "gemini-cli"], or drop can.'),
+     'Leave it out with tools = ["claude-code", "gemini-cli"]. Or to keep Grok Build, use can = ["web"], which allows the web in every tool. Or delete the can line, which removes all of x\'s limits.'),
+    ("can = ['read']", list(cli.TOOLS),
+     "Codex can't keep an agent from editing files, Grok Build can't keep one off the web, and Antigravity can't keep one off your MCP servers, so x can't be held to "
+     'can = ["read"] there. Leave them out with tools = ["claude-code", "gemini-cli"]. Or to keep Grok Build, use can = ["read", "web"], which allows the web '
+     "in every tool. Or delete the can line, which removes all of x's limits. Without its own copy, Grok Build can still load x's Claude Code copy, without all its limits."),
+    ("can = ['read']", ["grok-build"],
+     "Grok Build can't keep an agent off the web, so x can't be held to can = [\"read\"] there. "
+     "To keep Grok Build, use can = [\"read\", \"web\"], which allows the web in every tool, or delete the can line, which removes all of x's limits."),
+    ("can = ['read', 'shell']", ["claude-code", "grok-build"],
+     "Grok Build can't let an agent edit files or run commands and still keep it off your MCP servers, so x can't be held to can = [\"read\", \"shell\"] there. "
+     "Leave it out with tools = [\"claude-code\"], or delete the can line, which removes all of x's limits. "
+     "Without its own copy, Grok Build can still load x's Claude Code copy, without all its limits."),
+    ("can = ['read', 'shell']", ["grok-build"],  # where the web wouldn't be enough
+     "Grok Build can't let an agent edit files or run commands and still keep it off your MCP servers, so x can't be held to can = [\"read\", \"shell\"] there. Delete the can line, which removes all of x's limits."),
     ("readonly = true\nmcp = ['a_b']", ["codex", "gemini-cli", "grok-build"],
      "Codex can't keep an agent from editing files, Gemini CLI can't keep one to an MCP server with _ in its name, and Grok Build can't "
-     "keep one to the MCP servers it names, so x can't be readonly with mcp = [\"a_b\"] there. Drop readonly and mcp."),
+     "keep one to the MCP servers it names, so x can't be readonly with mcp = [\"a_b\"] there. Delete the readonly and mcp lines, which removes all of x's limits."),
     # The list keeps an agent's tools that aren't in config.toml, but only those that could take it.
     ("readonly = true\ntools = ['antigravity', 'gemini-cli', 'codex', 'claude-code']", ["claude-code", "codex"],
-     "Codex can't keep an agent from editing files, so x can't be readonly there. Leave it out with tools = [\"gemini-cli\", \"claude-code\"], or drop readonly."),
+     "Codex can't keep an agent from editing files, so x can't be readonly there. Leave it out with tools = [\"gemini-cli\", \"claude-code\"], or delete the readonly line, which removes all of x's limits."),
 ])
 def test_a_limit_a_tool_cant_enforce_names_the_tools_and_the_fix(tmp_path, fields, tools, message):
     root = make_project(tmp_path, agent_with(fields))
@@ -391,6 +403,43 @@ def test_nothing_is_written_when_a_tool_cant_enforce_a_limit(tmp_path, monkeypat
     assert cli.main(["sync", "--hook", "SessionStart"]) == 0
     assert "Codex can't keep an agent from editing files" in json.loads(capsys.readouterr().out)["systemMessage"]
     assert files() == before
+
+
+def test_init_says_it_changed_nothing_only_after_a_limit_a_tool_cant_enforce(home, tmp_path, monkeypatch, capsys):
+    for root, command in ((tmp_path / "shop", ["init"]), (home, ["init", "--global"])):
+        write(root / ".asink/agents.toml", agent_with("can = ['read']"))
+        set_tools(root, "claude-code")
+        monkeypatch.chdir(root)
+        before = snapshot(root)
+        said = f"asink {' '.join(command)}"
+        assert cli.main([*command, "--tools", "claude-code,codex"]) == 1 and snapshot(root) == before
+        first, last = capsys.readouterr().err.splitlines()
+        assert "Codex can't" in first and last == f"{said} changed nothing. Fix the agents above, then run {said} again."
+        assert cli.main(["sync", *command[1:], "--hook", "SessionStart"]) == 0  # and the rest never say so
+        assert "changed nothing" not in "".join(capsys.readouterr())
+        write(root / ".asink/agents.toml", TYPO)
+        assert cli.main(command) == 1 and "changed nothing" not in capsys.readouterr().err
+
+
+@pytest.mark.skipif(os.name == "nt", reason="prompt_toolkit's pipe needs a console on Windows")
+@pytest.mark.parametrize("command", ["init", "import"])
+def test_ctrl_c_at_the_checkboxes_says_nothing_changed(tmp_path, monkeypatch, capsys, command):
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
+    root = make_project(tmp_path)
+    write(root / ".claude/agents/mine.md", "---\nname: mine\ndescription: d\n---\n\nHi.\n")
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    for mark in hooks.AI_MARKS:
+        monkeypatch.delenv(mark, raising=False)
+    before = snapshot(root)
+    with create_pipe_input() as keys, create_app_session(input=keys, output=DummyOutput()):
+        keys.send_text("\x03")
+        assert cli.main([command]) == 130
+    assert capsys.readouterr().out.endswith("Cancelled. Nothing changed.\n") and snapshot(root) == before
 
 
 def test_watch_reports_a_limit_a_tool_cant_enforce_and_recovers(tmp_path, capsys):
@@ -508,7 +557,18 @@ def test_instructions_get_a_final_newline():
 
 
 @pytest.mark.parametrize("text, message", [
-    ("not toml =\n", r"^\.asink/agents\.toml: Expected '='"),
+    ("not toml =\n", r"^\.asink/agents\.toml: line 1 isn't valid TOML\. Check its quotes and brackets\. Expected '=' .+\(at line 1, column 5\)$"),
+    ("x = 1\n[agents.x]\ndescription = Reviews\n", r"^\.asink/agents\.toml: line 3 isn't valid TOML\. Check its quotes and brackets\. Invalid value \(at line 3, column 15\)$"),
+    ("x = '''\n", r"^\.asink/agents\.toml: this isn't valid TOML\. Check its quotes and brackets\. Expected .+\(at end of document\)$"),
+    *((f"x = 1\n[agents.x]\nreadonly = {word}\n", r"line 3 isn't valid TOML\. Check its quotes and brackets, and write true or false in lowercase\. Invalid value \(at line 3, column 12\)$")
+      for word in ("True", "False # as in Python")),
+    ("[agents.x]\ndescription = Always # True\n", r"Check its quotes and brackets\. Invalid"),
+    ("[agents.x]\ndescription = 'True\n", r"Check its quotes and brackets\. "),
+    *((f"[{name}]\n{field}\n", rf"^\.asink/agents\.toml: unknown section '{name}'\. For an agent, write \[agents\.reviewer\]\.$")
+      for name in ("reviewer", "Reviewer") for field in ("", "description = 'd'", "can = ['read']")),
+    ("[github]\ncommand = 'npx'\n", r"unknown section 'github'\. Agents go in \[agents\.<name>\] sections"),
+    ("[agents.x]\n[agents.x]\n", r"^\.asink/agents\.toml: line 2 isn't valid TOML\. Cannot declare \('agents', 'x'\) twice"),  # its quotes are fine
+    ("[ghp_abcdefgh12345678]\n[ghp_abcdefgh12345678]\n", r"^\.asink/agents\.toml: line 2 isn't valid TOML\. .*A mistake \(at line 2, column \d+\), not shown"),
     ("[agents.x]\ninstructions = 'i'\n", r"\[agents\.x\]: needs description"),
     ("[agents.x]\ndescription = 'd'\n", r"\[agents\.x\]: needs instructions"),
     ("[agents.x]\ndescription = ' '\ninstructions = 'i'\n", "needs description"),
@@ -519,12 +579,12 @@ def test_instructions_get_a_final_newline():
     ("[agents.x]\ndescription = 'd'\ninstructions = 'i'\ntools = ['cursor']\n", "unknown tool 'cursor'"),
     ("[agents.x]\ndescription = 'd'\ninstructions = 'i'\ntools = []\n", "choose at least one tool"),
     *((f"[agents.x]\ndescription = 'd'\ninstructions = 'i'\n{fields}\n", rf"^\.asink/agents\.toml: \[agents\.x\]: {re.escape(message)}$") for fields, message in [
-        ("can = 'edit'", 'can must be a list of words, such as ["edit", "shell"]'),
-        ("can = [1]", 'can must be a list of words, such as ["edit", "shell"]'),
-        ("can = ['write']", 'can has "write". The words are edit, shell and web, and reading is always allowed.'),
-        ("can = ['a\"b']", r'can has "a\"b". The words are edit, shell and web, and reading is always allowed.'),
-        ("readonly = true\ncan = []", "has both readonly and can. Use one: readonly = true, or can with the words it needs."),
-        ("readonly = false\ncan = []", "has both readonly and can. Use one: readonly = true, or can with the words it needs."),
+        ("can = 'edit'", 'can must be a list of words, such as ["read", "shell"]'),
+        ("can = [1]", 'can must be a list of words, such as ["read", "shell"]'),
+        ("can = ['write']", 'can has "write". The words are read, edit, shell and web, and reading is always allowed.'),
+        ("can = ['a\"b']", r'can has "a\"b". The words are read, edit, shell and web, and reading is always allowed.'),
+        ("readonly = true\ncan = []", "has both readonly and can. Delete the readonly line: can already sets the limits."),
+        ("readonly = false\ncan = []", "has both readonly and can. Delete the readonly line: can already sets the limits."),
         ("can = []\nmcp = 'github'", 'mcp must be a list of MCP server names, such as ["github"]'),
         ("can = []\nmcp = [1]", 'mcp must be a list of MCP server names, such as ["github"]'),
         *((f"can = []\n{mcp}", "mcp has a server definition. Define the server in an [mcp.<name>] section in ~/.asink/agents.toml, or in each tool's own settings, then list its name here.")
@@ -532,7 +592,7 @@ def test_instructions_get_a_final_newline():
         *((f"can = []\nmcp = ['{name}']", f"\"{name}\" isn't an MCP server name asink can use. Names are letters, digits, hyphens and single underscores between them.")
           for name in ("linear tools", "a__b", "_a", "github_", "*", "a, Bash", "")),
         ("can = []\nmcp = [\"a\\nb\"]", r'"a\nb" isn' + "'t an MCP server name asink can use. Names are letters, digits, hyphens and single underscores between them."),
-        *((f"{fields}mcp = {mcp}", "mcp needs readonly or can. Without either, the agent already has every MCP server you've set up.")
+        *((f"{fields}mcp = {mcp}", "mcp needs can, such as can = [\"read\"]. Without it, the agent already has every MCP server you've set up.")
           for fields in ("", "readonly = false\n") for mcp in ("[]", "['github']")),
         ("model = 'haiku'", 'model must be a table of tools and models, such as model = { claude-code = "haiku", codex = "gpt-6-luna" }'),
         ("model = { claude = 'haiku' }", "model has unknown tool 'claude'. The tools are claude-code, codex, gemini-cli, grok-build, antigravity."),
@@ -543,7 +603,7 @@ def test_instructions_get_a_final_newline():
     ]),
     ("[mcp.github]\ncommand = 'npx'\n", r"^\.asink/agents\.toml: MCP servers can't be defined in a project, since a definition starts a program, and a cloned repository "
      r"could bring one\. Define them in \[mcp\.<name>\] sections in ~/\.asink/agents\.toml, then run asink sync --global\.$"),
-    ("[agent.x]\ndescription = 'd'\n", "unknown section 'agent'"),
+    ("[agent.x]\ndescription = 'd'\n", r"^\.asink/agents\.toml: unknown section 'agent'\. An agent starts with \[agents\.<name>\], such as \[agents\.reviewer\]\.$"),
     ("agents = 'x'\n", r"agents must be \[agents\.<name>\] sections"),
     ("[agents]\nx = 'd'\n", "must be a section"),
     ("[agents.My_Agent]\ndescription = 'd'\ninstructions = 'i'\n", "lowercase"),
@@ -556,6 +616,28 @@ def test_instructions_get_a_final_newline():
 def test_bad_files_explain_the_problem(text, message):
     with pytest.raises(ValueError, match=message):
         parse_agents(text)
+
+
+@pytest.mark.parametrize("fields, problem", [
+    ("desciption = 'd'\ninstructions = 'i'", "unknown field 'desciption'. Did you mean description?"),  # and not that it needs one
+    ("description = 'd'\nInstruction = 'i'", "unknown field 'Instruction'. Did you mean instructions?"),
+    ("description = 'd'\ninstructions = 'i'\ncann = ['read']\nmcp = ['github']", "unknown field 'cann'. Did you mean can?"),
+    ("description = 'd'\ninstructions = 'i'\nreadOnly = true\nmcp = ['github']", "unknown field 'readOnly'. Did you mean readonly?"),
+    # Not one that's there already, or too far off.
+    *((f"description = 'd'\ninstructions = 'i'\n{key} = 'd'", f"unknown field '{key}'. The fields are description, readonly, can, mcp, model, tools, instructions.")
+      for key in ("descriptions", "prompt", "reason")),
+    *((f"description = 'd'\ninstructions = 'i'\ntools = {tools}", "tools lists coding tools, such as claude-code. For what the agent can do, use can.")
+      for tools in ("['Read']", "['Read', 'Bash(git *)', 'web', 'grep_search']", "['claude-code', 'edit']")),
+])
+def test_a_likely_mistake_is_one_problem_with_its_fix(fields, problem):
+    with pytest.raises(ValueError) as error:
+        parse_agents(f"[agents.x]\n{fields}\n")
+    assert source.problems_in(error.value) == [f".asink/agents.toml: [agents.x]: {problem}"]
+
+
+def test_config_never_points_at_can(tmp_path):
+    with pytest.raises(ValueError, match="unknown tool 'Read'"):
+        init(tmp_path, ["Read"])
 
 
 SEVERAL = """
@@ -586,7 +668,7 @@ ITS_PROBLEMS = [
     "[agents.x]: model has unknown tool 'claude'.", "[agents.x]: model for codex can't start or end with a space",
     "[agents.x]: unknown tool 'cursor'.", "[agents.x]: unknown tool 'vim'.", "[agents.x]: needs instructions",
     "[agents.con]: Windows keeps that name", "[agents.con]: needs description", "[agents.con]: needs instructions", "[agents.con]: has both readonly and can.",
-    "[agents.last]: needs instructions", "[agents.last]: mcp needs readonly or can.",
+    "[agents.last]: needs instructions", "[agents.last]: mcp needs can,",
 ]
 
 
@@ -614,7 +696,7 @@ def test_problems_in_both_files_are_reported_at_once(tmp_path, monkeypatch, caps
     write(tmp_path / ".asink/agents.local.toml", "not toml")
     assert cli.main(["sync"]) == 1
     shared, local = capsys.readouterr().err.splitlines()
-    assert "agents.toml: [agents.demo-qa]: unknown field 'readOnly'" in shared and "agents.local.toml: Expected '='" in local
+    assert "agents.toml: [agents.demo-qa]: unknown field 'readOnly'" in shared and "agents.local.toml: line 1 isn't valid TOML. Check its quotes and brackets. Expected '='" in local
     write(tmp_path / ".asink/agents.toml", QA + BUILDER)
     write(tmp_path / ".asink/agents.local.toml", BUILDER + QA)
     assert cli.main(["sync"]) == 1
@@ -1113,7 +1195,7 @@ def test_a_missing_agents_toml_is_an_error_even_with_local_agents(tmp_path):
     write(root / ".asink/agents.local.toml", NOTES)
     sync(root)
     (root / ".asink/agents.toml").unlink()
-    with pytest.raises(FileNotFoundError, match=r"no \.asink/agents\.toml"):
+    with pytest.raises(FileNotFoundError, match=r"no \.asink/agents\.toml in .+ Run asink init first\."):
         sync(root)
     assert all((root / rel).exists() for rel in copies("demo-builder"))  # nothing removed
 
@@ -1366,7 +1448,7 @@ def test_checkboxes_start_with_the_current_tools(monkeypatch):
         def __init__(self, value):
             self.value = value
 
-        def ask(self):
+        def ask(self, **options):
             return self.value
 
     def checkbox(message, choices, **options):
@@ -1402,7 +1484,8 @@ def test_a_hand_edited_copy_stops_sync_and_check(tmp_path):
     make_project(tmp_path, BUILDER.replace("You build things.", "You build more."))
 
     for command in (sync, check):
-        with pytest.raises(ValueError, match=r"^\.claude/agents/demo-builder\.md was edited by hand, so asink won't overwrite it\."):
+        with pytest.raises(ValueError, match=r"^\.claude/agents/demo-builder\.md was edited after asink wrote it\. To keep the change, make it in "
+                           r"\.asink/agents\.toml\. Then delete the copy and run asink sync\.$"):
             command(root)
     assert "deploy to production" in copy.read_text()
 
@@ -1417,7 +1500,21 @@ def test_several_hand_edited_copies_are_named_together(tmp_path):
     for rel in copies("demo-builder")[:2]:
         (root / rel).write_text((root / rel).read_text() + "edit\n")
     make_project(tmp_path, BUILDER.replace("You build things.", "You build more."))
-    with pytest.raises(ValueError, match="were edited by hand, so asink won't overwrite them.*delete those copies"):
+    with pytest.raises(ValueError, match=r"were edited after asink wrote them\. To keep the changes, make them in \.asink/agents\.toml\. Then delete those copies"):
+        sync(root)
+
+
+@pytest.mark.parametrize("edited, sources", [
+    ([".claude/agents/notes.local.md"], ".asink/agents.local.toml"),
+    ([".claude/agents/demo-builder.md", ".codex/agents/notes.local.toml"], ".asink/agents.toml and .asink/agents.local.toml"),
+])
+def test_the_error_for_an_edited_copy_names_only_the_file_it_came_from(tmp_path, edited, sources):
+    root = make_project(tmp_path, BUILDER)
+    write(root / ".asink/agents.local.toml", agent_with("", "notes"))
+    sync(root)
+    for rel in edited:
+        (root / rel).write_text((root / rel).read_text() + "edit\n")
+    with pytest.raises(ValueError, match=rf"in {re.escape(sources)}\. Then delete"):
         sync(root)
 
 
@@ -1429,7 +1526,7 @@ def test_a_copy_whose_fingerprint_doesnt_match_counts_as_edited_by_hand(tmp_path
     edited = re.sub(r"Fingerprint: \w+", f"Fingerprint: {fingerprint}", copy.read_text()) + "Also deploy to production.\n"
     copy.write_text(edited)
     for command in (sync, check):
-        with pytest.raises(ValueError, match=r"^\.claude/agents/demo-builder\.md was edited by hand"):
+        with pytest.raises(ValueError, match=r"^\.claude/agents/demo-builder\.md was edited after asink wrote it"):
             command(root)
     assert copy.read_text() == edited
 
@@ -1441,7 +1538,7 @@ def test_a_hand_edit_that_looks_like_a_merge_conflict_is_kept(tmp_path):
     copy = root / ".claude/agents/demo-builder.md"
     edited = copy.read_text().replace("You build things.", "<<<<<<< HEAD\nYou build things.\n=======\nYou build things by hand.\n>>>>>>> mine")
     copy.write_text(edited)
-    with pytest.raises(ValueError, match="edited by hand"):
+    with pytest.raises(ValueError, match="was edited after asink wrote it"):
         sync(root)
     assert copy.read_text() == edited
 
@@ -1575,6 +1672,7 @@ def test_init_starts_an_agents_toml_with_an_example(tmp_path):
 def test_the_examples_you_start_from_sync_to_every_tool(tmp_path):
     starter = "\n".join(line.removeprefix("#").removeprefix(" ") for line in cli.STARTER.splitlines())
     quick_start = (REPO_ROOT / "README.md").read_text(encoding="utf-8").split("## Quick start")[1].split("```toml\n")[1].split("```")[0]
+    assert parse_one(starter[starter.index("[agents."):]) == parse_one(re.sub(r"(?m)^   ", "", quick_start))
     for example in (starter[starter.index("[agents."):], quick_start):
         assert len(sync(make_project(tmp_path, example))) == 6
         shutil.rmtree(tmp_path)
@@ -2084,7 +2182,7 @@ def test_sync_global_by_hand_rewrites_asinks_global_hooks_where_they_are(home, m
     assert commands[".codex/hooks.json PostToolUse"] == [entries._hook_command(home, ".codex/hooks.json", "PostToolUse")]
     assert commands[".gemini/config/hooks.json PostToolUse"] == [entries._hook_command(home, paths.GROUPED_HOOK_FILE, "antigravity")]
     assert cli.main(["sync", "--global"]) == 0
-    assert capsys.readouterr() == ("", "")
+    assert capsys.readouterr() == ("Already in sync: 1 agent.\n", "")
     assert cli.main(["check", "--global"]) == 1  # for the hook you took out, which init adds back
     assert capsys.readouterr().out.splitlines()[-1].startswith("error  asink's hooks in ~/.claude/settings.json aren't the ones asink init --global adds")
 
@@ -2478,7 +2576,7 @@ def test_your_home_has_no_local_agents_or_gitignore(home):
 def test_global_errors_name_the_global_command(home, capsys):
     (home / "agents").mkdir()  # a folder of your own, not one an earlier asink made
     assert cli.main(["sync", "--global"]) == 1
-    assert capsys.readouterr().err == "asink: no ~/.asink/agents.toml in ~. Run asink init --global first.\n"
+    assert capsys.readouterr().err == "asink: asink isn't set up in your home folder. To set up every project at once, run asink init --global. For one project, run asink init in it.\n"
     write(home / ".asink/agents.toml", "")
     assert cli.main(["check", "--global"]) == 1
     assert "Run asink init --global to choose your tools." in capsys.readouterr().out
@@ -2674,6 +2772,9 @@ def test_a_path_in_your_home_folder_in_any_error_is_shown_from_there(home, monke
     (project / ".asink/agents.toml").unlink()
     reply = json.loads(run_hook(project, monkeypatch, capsys, "SessionStart").out)["systemMessage"]
     assert reply == "asink: no .asink/agents.toml in ~/code/project. Run asink init first."
+    (project / ".asink/config.toml").unlink()
+    reply = json.loads(run_hook(project, monkeypatch, capsys, "SessionStart").out)["systemMessage"]
+    assert reply == "asink: asink isn't set up in ~/code/project. Run asink init here, or go to the project where you did."
 
 
 @pytest.mark.parametrize("command", [["sync"], ["check"], ["init", "--tools", "claude-code"], ["sync", "--hook", "SessionStart"], ["sync", "--hook", "antigravity"]])
@@ -3954,7 +4055,7 @@ def test_antigravity_hooks_add_a_problem_to_the_edits_output(tmp_path, monkeypat
     antigravity_gives(monkeypatch, hookEventName="PostToolUse", toolCall={"name": "edit_file"}, result="Edited .asink/agents.toml.")
     reply = json.loads(run_hook(root, monkeypatch, capsys, "antigravity").out)
     assert reply == {"overwriteResult": "Edited .asink/agents.toml.\n\nasink couldn't update the agent copies: "
-                                        ".asink/agents.toml: [agents.demo-qa]: unknown field 'readOnly'. The fields are description, readonly, can, mcp, model, tools, instructions."}
+                                        ".asink/agents.toml: [agents.demo-qa]: unknown field 'readOnly'. Did you mean readonly?"}
     # An older Antigravity, which doesn't pass the output, keeps it: the next session reports the problem.
     antigravity_gives(monkeypatch, hookEventName="PostToolUse", toolCall={"name": "edit_file"})
     assert "injectSteps" in json.loads(run_hook(root, monkeypatch, capsys, "antigravity").out)
@@ -3979,7 +4080,7 @@ def test_hook_tells_the_ai_about_a_copy_edited_by_hand(tmp_path, monkeypatch, ca
     with (root / ".claude/agents/demo-builder.md").open("a") as copy:
         copy.write("Also run the linter.\n")
     reply = json.loads(run_hook(root, monkeypatch, capsys).out)
-    assert ".claude/agents/demo-builder.md was edited by hand" in reply["hookSpecificOutput"]["additionalContext"]
+    assert ".claude/agents/demo-builder.md was edited after asink wrote it" in reply["hookSpecificOutput"]["additionalContext"]
     assert "Also run the linter." in (root / ".claude/agents/demo-builder.md").read_text()
 
 
@@ -4050,7 +4151,7 @@ def test_output_a_character_cant_be_written_in_is_escaped_not_an_error(tmp_path)
     env = {**os.environ, "PYTHONIOENCODING": "cp1252", "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
     result = subprocess.run([sys.executable, "-m", "asink", "check"], cwd=project, env=env, capture_output=True)
     assert result.returncode == 1 and result.stderr == b""
-    assert result.stdout.decode("cp1252").startswith("error  no .asink/agents.toml in ~/\\u0141ukasz. Run asink init first.")
+    assert result.stdout.decode("cp1252").startswith("error  asink isn't set up in ~/\\u0141ukasz. Run asink init here, or")
 
 
 def test_output_in_a_pipe_is_utf_8_and_a_hooks_reply_is_plain_ascii(tmp_path):
@@ -4061,10 +4162,10 @@ def test_output_in_a_pipe_is_utf_8_and_a_hooks_reply_is_plain_ascii(tmp_path):
     for name in ("PYTHONIOENCODING", "PYTHONUTF8"):
         env.pop(name, None)
     run = lambda *args: subprocess.run([sys.executable, "-m", "asink", *args], cwd=project, env=env, capture_output=True, stdin=subprocess.DEVNULL)
-    assert run("check").stdout.decode("utf-8").startswith("error  no .asink/agents.toml in ~/José 名前. Run asink init first.")
+    assert run("check").stdout.decode("utf-8").startswith("error  asink isn't set up in ~/José 名前. Run asink init here, ")
     assert "~/José 名前" in run("sync").stderr.decode("utf-8")
     reply = run("sync", "--hook", "SessionStart").stdout.decode("ascii")  # so no code page can change it
-    assert json.loads(reply)["systemMessage"] == "asink: no .asink/agents.toml in ~/José 名前. Run asink init first."
+    assert json.loads(reply)["systemMessage"] == "asink: asink isn't set up in ~/José 名前. Run asink init here, or go to the project where you did."
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows folders have no such permissions")
@@ -4124,6 +4225,7 @@ def test_cli_version_check_and_sync(tmp_path, monkeypatch, capsys):
     assert cli.main(["sync"]) == 0
     capsys.readouterr()
     assert cli.main(["sync"]) == 0
+    assert capsys.readouterr().out == "Already in sync: 1 agent.\n"
     assert cli.main(["check"]) == 0
     assert capsys.readouterr().out == (
         "ok     .asink/agents.toml: 1 agent\n"
@@ -4170,14 +4272,87 @@ def test_cli_help(args, code, capsys):
     except SystemExit as exit:  # argparse's own -h and --help
         assert exit.code == code
     out = capsys.readouterr().out
-    assert out.startswith("usage: asink") and "init" in out and "check" in out
+    assert out.startswith("usage: asink")
+    start, also = out.split("Start here:")[1].split("\n\noptions:")[0].split("Also:")
+    assert [re.findall(r"^  (\w+) ", group, re.M) for group in (start, also)] == [["init", "import", "sync"], ["check", "watch", "approve", "upgrade"]]
+    assert "On Windows, give the command that does" in also  # upgrade changes nothing there
+    assert all(len(line) <= 80 for line in out.splitlines())
     assert "install" not in out  # installing is for asink itself: uv tool install asink-cli
 
 
-def test_cli_reports_errors_without_a_traceback(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    assert cli.main(["sync"]) == 1
-    assert capsys.readouterr().err.startswith("asink: no .asink/agents.toml")
+@pytest.mark.parametrize("command", ["sync", "check", "import", "watch"])
+def test_before_init_every_command_says_so_once_and_changes_nothing(home, monkeypatch, capsys, command):
+    (home / "shop").mkdir()
+    monkeypatch.chdir(home / "shop")
+    monkeypatch.setattr(cli, "watch", lambda root: pytest.fail("it went on"))
+    assert cli.main([command]) == 1
+    said = "".join(capsys.readouterr())
+    assert said.partition(" ")[2].strip() == "asink isn't set up in ~/shop. Run asink init here, or go to the project where you did."
+    assert [*(home / "shop").iterdir()] == []
+
+
+@pytest.mark.parametrize("command", ["sync", "check"])
+def test_a_link_out_of_the_project_isnt_taken_for_no_init(tmp_path, monkeypatch, capsys, command):
+    (tmp_path / "shop/.git").mkdir(parents=True)
+    symlink(tmp_path / "shop/.asink", tmp_path / "gone")
+    monkeypatch.chdir(tmp_path / "shop")
+    assert cli.main([command]) == 1
+    said = "".join(capsys.readouterr())
+    assert "out of the project, through a symlink" in said and "set up" not in said
+
+
+@pytest.mark.skipif(os.name == "nt" or os.name == "posix" and os.getuid() == 0, reason="needs a folder you can't read")
+def test_a_folder_you_cant_read_isnt_taken_for_no_init(tmp_path, monkeypatch, capsys):
+    root = make_project(tmp_path, BUILDER)
+    monkeypatch.chdir(root)
+    (root / ".asink").chmod(0)
+    try:
+        assert cli.main(["sync"]) == 1
+    finally:
+        (root / ".asink").chmod(0o755)
+    err = capsys.readouterr().err
+    assert "Permission denied" in err and "set up" not in err
+
+
+def test_init_in_your_home_folder_needs_global(home, monkeypatch, capsys):
+    monkeypatch.chdir(home)
+    monkeypatch.setattr(cli, "ask_tools", lambda current: pytest.fail("asked"))
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    for command in (["init"], ["init", "--tools", "codex"]):
+        assert cli.main(command) == 1
+        assert capsys.readouterr().err == ("asink: this is your home folder. Go to your project and run asink init there. "
+                                           "To set up every project at once, run asink init --global.\n")
+    assert [*home.iterdir()] == []
+
+
+def test_init_and_sync_always_say_how_things_stand(home, monkeypatch, capsys):
+    def said(*command):
+        assert cli.main([*command]) == 0
+        return capsys.readouterr().out
+
+    project = home / "shop"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    ending = "asink is set up in ~/shop. Next, add an agent to .asink/agents.toml, then run asink sync.\n"
+    assert said("init", "--tools", "claude-code").endswith(f"\n{ending}") and said("init") == ending
+    assert said("sync") == "No agents yet. Add one to .asink/agents.toml, then run asink sync.\n"
+    write(project / ".asink/agents.toml", BUILDER)
+    assert said("sync") == "wrote .claude/agents/demo-builder.md\n" and said("sync") == "Already in sync: 1 agent.\n"
+    write(project / ".asink/agents.local.toml", agent_with("", "notes"))
+    assert "Already" not in said("sync") and said("sync") == "Already in sync: 2 agents.\n"
+    assert said("init") == "asink is set up in ~/shop.\n"  # with no next step
+    (project / ".asink/agents.local.toml").unlink()
+    write(project / ".asink/agents.toml", "[skills]\ncopy = false\n")  # asink has a use without agents
+    assert "removed" in said("sync") and said("sync") == "Already in sync.\n"
+    assert said("sync", "--hook", "SessionStart") == ""
+
+
+def test_init_and_sync_global_always_say_how_things_stand(home, capsys):
+    ending = "asink is set up in your home folder. Next, add an agent to ~/.asink/agents.toml, then run asink sync --global.\n"
+    assert cli.main(["init", "--global", "--tools", "claude-code"]) == 0 and capsys.readouterr().out.endswith(f"\n{ending}")
+    assert cli.main(["sync", "--global"]) == 0
+    assert capsys.readouterr().out == "No agents yet. Add one to ~/.asink/agents.toml, then run asink sync --global.\n"
 
 
 # Release files agree on the version.
@@ -4505,11 +4680,31 @@ def test_the_docs_table_of_limits_is_what_each_tool_takes(tmp_path):
             assert cell == takes(tmp_path, tool, "\n".join(re.findall(r"`([^`]* = [^`]*)`", limits))), (tool, limits)
 
 
-def test_the_readmes_readonly_row_is_what_each_tool_takes(tmp_path):
+def test_the_readmes_first_example_is_what_asink_prints(tmp_path, monkeypatch, capsys):
+    example = (REPO_ROOT / "README.md").read_text(encoding="utf-8").split("```console\n")[1].split("```")[0]
+    shown = [" ".join(part.partition("\n")[2].split()) for part in example.split("$ asink sync ")[1:]]
+    root = make_project(tmp_path)
+    set_tools(root, "claude-code", "codex", "gemini-cli")
+    monkeypatch.chdir(root)
+    printed = []
+    for fields in ("", "can = ['read']", "can = ['read']\ntools = ['claude-code', 'gemini-cli']"):
+        write(root / ".asink/agents.toml", agent_with(fields, "reviewer"))
+        cli.main(["sync"])
+        printed.append(" ".join("".join(capsys.readouterr()).split()))
+    assert shown == printed
+
+
+def test_the_docs_teach_one_way_to_limit_an_agent():
+    pages = {name: (REPO_ROOT / name).read_text(encoding="utf-8").count("readonly") for name in ("README.md", "docs/agents.md", "docs/import.md", "docs/files.md")}
+    assert pages == {"README.md": 0, "docs/agents.md": 1, "docs/import.md": 0, "docs/files.md": 0}
+
+
+def test_the_readmes_row_of_limits_is_what_each_tool_takes(tmp_path):
     table = (REPO_ROOT / "README.md").read_text(encoding="utf-8").split("## What works where\n\n")[1].split("\n\n")[0].splitlines()
-    [row] = [row for row in table if row.startswith("| `readonly` agents |")]
+    [row] = [row for row in table if row.startswith("| Agents with `can = [\"read\"]` |")]
     cells = [cell.strip() for cell in row.split("|")[2:-1]]
-    assert cells == [takes(tmp_path, tool, "readonly = true") for tool in tools_named(table[0])]
+    can = {tool: [takes(tmp_path, tool, f"can = {words}") for words in (["read"], ["read", "web"])] for tool in tools_named(table[0])}
+    assert cells == ['only with `"web"` too' if with_web != alone else alone for alone, with_web in can.values()]
 
 
 # Links between the documents.
@@ -4584,7 +4779,7 @@ def test_the_readmes_links_work_on_pypi():
 def test_the_readme_links_to_every_page_and_keeps_the_anchors_the_releases_link_to():
     pages = [name for name in DOCUMENTS if name.startswith("docs/")]
     assert pages and all(f"]({GITHUB}/blob/main/{page})" in prose("README.md") for page in pages)
-    assert {"skills", "mcp-servers", "hooks", "permissions"} <= set(anchors("README.md"))  # the notes of 0.17.0 and 0.18.0
+    assert {"skills", "mcp-servers", "hooks", "permissions"} <= {*re.findall(r'<a id="([^"]+)">', prose("README.md"))}  # the notes of 0.17.0 and 0.18.0
 
 
 def test_the_address_approve_prints_is_a_page():

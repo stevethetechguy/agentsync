@@ -358,8 +358,8 @@ def _plan_own(root: Path, tool: str, wanted: dict[str, str]) -> FilePlan:
             raise Problem(f"~/{plan.rel} has no asink header, so asink won't overwrite it. Rename or delete it, then {again}.")
         if header != HEADER + _fingerprint(body):
             raise Problem(
-                f"~/{plan.rel} was edited by hand, so asink won't {'overwrite' if new else 'remove'} it. Make the change in {HOME_SOURCE}, "
-                f"or put rules of your own in another file in that folder, then delete ~/{plan.rel} and {again}."
+                f"~/{plan.rel} was edited after asink wrote it. To keep the change, make it in {HOME_SOURCE}, "
+                f"or put rules of your own in another file in that folder. Then delete ~/{plan.rel} and {again}."
             )
         before = _own_rules(tool, body)
     plan.added = [(kind, command) for command, kind in wanted.items() if before.get(command) != kind]

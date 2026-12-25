@@ -661,7 +661,7 @@ def gate_notice(root: Path) -> str | None:
         hooks, files, tools, _ = _checked(root)
         gates, problems = _gates(root, hooks, tools)
         if hooks and approval_problem(root, hooks, files):
-            return "asink: your hooks changed, or aren't approved, so asink blocks every shell command they'd check. Run asink approve --global in a terminal."
+            return "asink: your hooks changed, or aren't approved, so asink blocks every shell command they'd check. Run asink approve in a terminal."
     except (OSError, ValueError):
         problems = [""]
     if problems:

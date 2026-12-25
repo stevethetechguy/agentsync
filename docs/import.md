@@ -8,7 +8,7 @@ If you already have agents in your tools' folders, such as `.claude/agents/`, `a
 $ asink import
 left out  .codex/agents/pr_explorer.toml: a name is lowercase letters, digits and hyphens. Change its name to pr-explorer there, then run asink import.
 The agents you choose go in .asink/agents.toml, which you commit. Leave out any you want to keep private.
-3 agents, 1 not checked: read what it would lose or get.
+3 agents. 1 isn't checked, because importing it would change what it can do, or drop what may be a limit. Read its line first.
 ? Which agents should asink take over? (space to check, enter to confirm)
    [x] implementer  from .claude/agents/implementer.md, .codex/agents/implementer.toml
    [ ] researcher   would also get WebFetch; can read and use the web, so not in Codex; from .claude/agents/researcher.md

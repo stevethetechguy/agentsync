@@ -93,9 +93,10 @@ def run(capsys, *command):
 
 
 def sync(capsys):
+    """What a sync changed, or "" if it said there was nothing to."""
     code, out, err = run(capsys, "sync")
     assert (code, err) == (0, ""), err
-    return out
+    return "" if out.startswith(("Already in sync", "No agents yet.")) else out
 
 
 def servers_in(home, rel):
