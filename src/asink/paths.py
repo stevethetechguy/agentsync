@@ -132,11 +132,15 @@ def escaped(text: str) -> str:
     return "".join(char if char.isprintable() else ascii(char)[1:-1] for char in text)
 
 
+# The dot that starts a path from your home folder in a message, such as .claude/agents, but not the one in C:\Users\sam\.claude.
+HOME_DOT = re.compile(r"(?<![\w/\\~])\.(?=[a-z])")
+
+
 def shown(text: str, root: Path) -> str:
     """A line of text for you or the AI, escaped. Paths in your home folder are written from ~/, so neither
     you nor the AI takes ~/.asink/agents.toml for a project's .asink/agents.toml."""
     text = escaped(text)
-    return re.sub(r"(?<![\w/\\~])\.(?=[a-z])", "~/.", text) if is_home(root) else text  # not in C:\Users\sam\.claude
+    return HOME_DOT.sub("~/.", text) if is_home(root) else text
 
 
 def _copy_folders(root: Path) -> tuple[str, ...]:
@@ -213,9 +217,12 @@ def _find_program(name: str, windows: bool = os.name == "nt") -> str | None:
 def _to_paste(path: str) -> str | None:
     """A program's full path on Windows, as you'd paste it into cmd or PowerShell, or None if no way to write it works in both.
     PowerShell takes a path that starts with a quote for text, not a program, so the quotes start after the drive."""
+    if not path.isprintable() or re.search(r"[\[\]]", path):  # which escaped() would change, or PowerShell can read as a wildcard
+        return None
     if re.fullmatch(r"[A-Za-z]:\\[A-Za-z0-9_.~\\-]+", path):
         return path
-    return f'{path[:3]}"{path[3:]}"' if re.fullmatch(r'[A-Za-z]:\\[^"“”„%$`]+', path) else None
+    pasted = f'{path[:3]}"{path[3:]}"'
+    return pasted if re.fullmatch(r'[A-Za-z]:\\[^"“”„%$`]+', path) and not HOME_DOT.search(pasted) else None
 
 
 def _read(path: Path) -> str | None:
@@ -394,10 +401,10 @@ def _write(root: Path, rel: str, text: str, mode: int | None = None, lasting: bo
     The file gets the mode given, or else keeps its own. With lasting, it's on the disk before it's in place, so a power cut can't leave it empty.
     An error names your file, not the new one."""
     place = _inside(root, rel)
-    place.parent.mkdir(parents=True, exist_ok=True)
     new = place.with_name(f".{place.name}.{os.urandom(4).hex()}.tmp")  # starts with a dot, so plan() skips it
     given, mode = mode, mode if mode is not None else place.stat().st_mode & 0o777 if place.exists() else 0o666  # yours, so a file you keep private stays so
     try:
+        place.parent.mkdir(parents=True, exist_ok=True)
         # "x" never opens a symlink left there. surrogateescape writes back bytes that weren't UTF-8.
         made = lambda path, flags: os.open(path, flags, mode)  # private from the start, before it holds any text
         with open(new, "x", encoding="utf-8", errors="surrogateescape", newline="\n", opener=made) as file:

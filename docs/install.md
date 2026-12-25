@@ -50,11 +50,15 @@ uv tool uninstall asink-cli    # or: pipx uninstall asink-cli
 
 There, `asink upgrade` changes nothing, since Windows can't replace asink while it runs. It gives you the command to run, and exits with 1 unless you already have that version. Close your AI tools and any `asink watch` first, since they run asink too. If the command fails, close them and run it again.
 
-**In 0.19.0 and earlier, `asink upgrade` breaks asink on Windows:** it stops halfway, and then asink and its hooks fail, as with `No module named asink`. To upgrade from one of those, or to repair it, don't use `asink upgrade`. Close your AI tools, then run the one for the tool that installed asink:
+**In 0.19.0 and earlier, `asink upgrade` breaks asink on Windows:** it stops halfway, and then asink and its hooks fail, as with `No module named asink`. To upgrade from one of those, or to repair it, don't use `asink upgrade`. Close your AI tools, then, in your home folder, not a project's, run the commands for the tool that installed asink:
 
 ```sh
+# uv
 uv tool install --python 3.14 asink-cli@latest
-pipx install --force asink-cli==0.19.0    # or a newer version
+
+# pipx
+pipx uninstall asink-cli
+pipx install --python 3.14 asink-cli
 ```
 
 ### What to know before you upgrade

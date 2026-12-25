@@ -4088,10 +4088,11 @@ def test_a_read_only_copy_is_named_and_leaves_nothing_behind(tmp_path, monkeypat
 
 
 @pytest.mark.skipif(os.name != "nt", reason="only Windows has such a limit")
-def test_a_path_too_long_for_windows_says_so(tmp_path):
+@pytest.mark.parametrize("length", [230, 240])  # where a new file's path is too long, and a new folder's, whose limit is lower
+def test_a_path_too_long_for_windows_says_so(tmp_path, length):
     root = tmp_path
-    while len(str(root)) < 225:
-        root /= "a" * min(50, 229 - len(str(root)))
+    while len(str(root)) < length - 5:
+        root /= "a" * min(50, length - 1 - len(str(root)))
     make_project(root, BUILDER)
     try:
         write(root / f".claude/agents/{'b' * (262 - len(str(root / '.claude/agents')))}", "")
@@ -4357,7 +4358,8 @@ def on_windows(pypi, monkeypatch):
 @pytest.mark.parametrize("installed_by, args, command", [
     ("uv-receipt.toml", [], UV_COMMAND),
     ("uv-receipt.toml", ["0.13.0"], UV_COMMAND.replace("@latest", "==0.13.0")),
-    ("pipx_metadata.json", [], r"C:\Users\Sam\.local\bin\pipx.exe install --force asink-cli==0.13.0"),
+    ("pipx_metadata.json", [], r"C:\Users\Sam\.local\bin\pipx.exe upgrade asink-cli"),  # which keeps its Python
+    ("pipx_metadata.json", ["0.13.0"], r"C:\Users\Sam\.local\bin\pipx.exe install --force asink-cli==0.13.0"),
 ])
 def test_upgrade_on_windows_changes_nothing_and_gives_the_command(on_windows, tmp_path, capsys, installed_by, args, command):
     # There, uv and pipx left asink half removed, since they couldn't replace its Python while it ran.
@@ -4387,7 +4389,7 @@ def test_upgrade_on_windows_still_checks_the_version_first(on_windows, monkeypat
 def test_upgrade_on_windows_with_no_path_to_paste_says_to_leave_the_project(on_windows, monkeypatch, capsys, found):
     monkeypatch.setattr(cli, "_find_program", lambda name: found)
     assert cli.main(["upgrade"]) == 1
-    assert ", then run this, in a folder that isn't a project's: uv tool install " in capsys.readouterr().err
+    assert ", then run this in cmd or PowerShell, in a folder that isn't a project's: uv tool install " in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("path, pasted", [
@@ -4398,17 +4400,23 @@ def test_upgrade_on_windows_with_no_path_to_paste_says_to_leave_the_project(on_w
     (r"C:\%HOME%\uv.exe", None),
     (r"C:\a`b\uv.exe", None),
     (r"C:\a”b\uv.exe", None),  # a quote to PowerShell
+    (r"C:\Sam [1]\uv.exe", None),  # which PowerShell can read as a wildcard
+    ("C:\\Sam\u3000Lee\\uv.exe", None),  # which a message would escape
+    (r"C:\.my tools\uv.exe", None),  # which a message in your home folder would write from ~/
+    (r"C:\Sam .x\uv.exe", None),
+    (r"C:\Users\Sam Lee\.local\bin\uv.exe", r'C:\"Users\Sam Lee\.local\bin\uv.exe"'),  # but not this one
 ])
 def test_a_path_to_paste_works_in_cmd_and_powershell(path, pasted):
     assert paths._to_paste(path) == pasted
 
 
 @pytest.mark.skipif(os.name != "nt", reason="runs cmd and PowerShell")
+@pytest.mark.parametrize("shell", ["cmd", "powershell", "pwsh"])
 @pytest.mark.parametrize("folder", ["plain", "Sam Lee", "R&D (x)", "it's José"])
-def test_the_command_upgrade_gives_runs_your_uv_in_cmd_and_powershell(on_windows, tmp_path, monkeypatch, capsys, folder):
+def test_the_command_upgrade_gives_runs_your_uv_in_cmd_and_powershell(on_windows, tmp_path, monkeypatch, capsys, folder, shell):
     real = shutil.which("uv")
-    if real is None:
-        pytest.skip("uv isn't here")
+    if real is None or shutil.which(shell) is None:
+        pytest.skip(f"uv or {shell} isn't here")
     yours, project = tmp_path / folder / "uv.exe", tmp_path / "project"
     yours.parent.mkdir()
     project.mkdir()
@@ -4416,15 +4424,14 @@ def test_the_command_upgrade_gives_runs_your_uv_in_cmd_and_powershell(on_windows
     shutil.copy(Path(os.environ["SYSTEMROOT"], "System32/whoami.exe"), project / "uv.exe")  # planted, where cmd looks first
     monkeypatch.setattr(cli, "_find_program", lambda name: str(yours))
     assert cli.main(["upgrade"]) == 1
-    command = capsys.readouterr().err.strip().partition("then run this: ")[2]
-    # It stops before it installs anything: it can't use the network, its cache is empty, and every folder is its own.
-    env = {**os.environ, "UV_OFFLINE": "1", "UV_PYTHON_DOWNLOADS": "never"}
+    command = capsys.readouterr().err.strip().partition("then run this in cmd or PowerShell: ")[2]
+    # It stops before it installs anything: nothing answers at this address, its cache is empty, and every folder is its own.
+    env = {**os.environ, "UV_DEFAULT_INDEX": "http://127.0.0.1:9", "UV_HTTP_RETRIES": "0", "UV_PYTHON_DOWNLOADS": "never"}
     env |= {name: str(tmp_path / "empty" / name) for name in ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_CACHE_DIR")}
-    for shell in (["powershell", "-NoProfile", "-Command", command], ["pwsh", "-NoProfile", "-Command", command], f"cmd /d /c {command}"):
-        if shutil.which(shell[0] if isinstance(shell, list) else "cmd"):
-            ran = UNPATCHED_RUN(shell, cwd=project, env=env, capture_output=True, stdin=subprocess.DEVNULL)
-            said = (ran.stdout + ran.stderr).decode("utf-8", "replace")
-            assert ran.returncode and ("asink-cli" in said and "cache" in said or "No interpreter found for Python" in said), (shell, said)
+    typed = f"cmd /d /c {command}" if shell == "cmd" else [shell, "-NoProfile", "-Command", command]
+    ran = UNPATCHED_RUN(typed, cwd=project, env=env, capture_output=True, stdin=subprocess.DEVNULL)
+    said = (ran.stdout + ran.stderr).decode("utf-8", "replace")
+    assert ran.returncode and ("127.0.0.1:9/asink-cli" in said or "No interpreter found for Python" in said), said
 
 
 def tools_named(header):

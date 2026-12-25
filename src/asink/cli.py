@@ -701,18 +701,19 @@ def upgrade(version: str | None = None, windows: bool = os.name == "nt") -> None
     if (Path(sys.prefix) / "uv-receipt.toml").exists():
         command = ["uv", "tool", "install", "--refresh-package", "asink-cli", f"asink-cli=={target}" if version else "asink-cli@latest"]
     elif (Path(sys.prefix) / "pipx_metadata.json").exists():
-        command = ["pipx", "install", "--force", f"asink-cli=={target}"]
+        # install --force builds it again on pipx's own Python, which on Windows is often 3.12.10, too old for asink. upgrade keeps its Python.
+        command = ["pipx", "upgrade", "asink-cli"] if windows and not version else ["pipx", "install", "--force", f"asink-cli=={target}"]
     else:
         raise ValueError(f"asink upgrades itself only when uv or pipx installed it. Run: pip install asink-cli=={target}")
     program = _find_program(command[0])  # by its full path, since Windows looks for a name in the current folder first
     if windows:
-        if command[0] == "uv":  # so a second try works too, if a hook running just then broke the first: uv could else choose a Python too old for asink
+        if command[0] == "uv":  # so a second try works too, if a hook running just then broke the first, or uv could choose a Python too old for asink
             command[3:3] = ["--python", f"3.{max(14, sys.version_info.minor)}"]
         pasted = program and _to_paste(program)  # the full path, since cmd looks in the current folder first too
         where = "" if pasted else ", in a folder that isn't a project's"
         raise ValueError(
             f"nothing changed, since Windows can't replace asink while it runs. To go from {__version__} to {target}, close your AI tools, whose hooks "
-            f"run asink too, then run this{where}: {' '.join([pasted or command[0], *command[1:]])}"
+            f"run asink too, then run this in cmd or PowerShell{where}: {' '.join([pasted or command[0], *command[1:]])}"
         )
     print(f"asink {__version__} -> {target}: {' '.join(command)}", flush=True)
     if program is None or subprocess.run([program, *command[1:]]).returncode:

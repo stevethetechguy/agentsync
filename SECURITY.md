@@ -19,7 +19,7 @@ Leave out real keys, tokens and private files. If one is already exposed, replac
 
 ## Supported versions
 
-Only the newest release gets security fixes. `asink upgrade` installs it, or on Windows, gives you the command that does.
+Only the newest release gets security fixes. `asink upgrade` installs it. On Windows, it gives you the command that does, but in 0.19.0 and earlier it breaks asink there, so [upgrade this way](docs/install.md#on-windows) instead.
 
 ## What counts
 
