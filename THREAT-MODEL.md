@@ -51,7 +51,7 @@ asink is a command-line program that one person runs on their own computer, with
 | `~/.asink/` | You, and any program running as you | Everything in your home folder that asink writes |
 | `asink sync --hook`, run by a tool | The tool's session | A sync, at session start and after an edit |
 | `asink hook --global` | The tool's session | Your own hook scripts |
-| `asink upgrade` | You | uv or pipx, by its full path, which installs from PyPI |
+| `asink upgrade` | You | uv or pipx, by its full path, which installs from PyPI. On Windows, it only prints that command. |
 | Pull requests, tags | Contributors, the maintainer | The tests, a release |
 
 ## Threats
@@ -121,11 +121,11 @@ Your own hooks are in your home folder only. They run before a shell command, an
 
 ### Programs asink runs (B5)
 
-`asink upgrade` runs uv or pipx. For MCP servers and hooks in your home folder, asink also runs `claude` and `codex`.
+`asink upgrade` runs uv or pipx, except on Windows, where it prints the command for you to run. For MCP servers and hooks in your home folder, asink also runs `claude` and `codex`.
 
 | Threat | Mitigation | Status |
 |---|---|---|
-| A project holds a program with the name of one of these, and asink runs it instead | From 0.17.0, asink looks only in the full paths on your `PATH`, never in the current folder, and on Windows takes only a `.exe`. Another folder of the project still counts if its full path is on your `PATH`. | Partly |
+| A project holds a program with the name of one of these, and asink runs it instead | From 0.17.0, asink looks only in the full paths on your `PATH`, never in the current folder, and on Windows takes only a `.exe`. Another folder of the project still counts if its full path is on your `PATH`. The command `asink upgrade` prints on Windows has the program's full path too, since cmd looks in the current folder first. If there's no way to write it that works in both cmd and PowerShell, asink says to run the command outside a project. | Partly |
 
 ### Permissions (B8)
 

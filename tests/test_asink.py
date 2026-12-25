@@ -4135,6 +4135,9 @@ def test_the_pre_commit_example_uses_this_version():
     assert pinned and set(pinned) == {project_version()}
 
 
+UPGRADE_DEFAULTS, UNPATCHED_RUN = cli.upgrade.__defaults__, subprocess.run
+
+
 @pytest.fixture
 def pypi(tmp_path, monkeypatch):
     """asink 0.12.0 installed with uv, and PyPI with 0.12.0 and 0.13.0. The commands upgrade
@@ -4144,6 +4147,7 @@ def pypi(tmp_path, monkeypatch):
     ran = []
     monkeypatch.setattr(cli.subprocess, "run", lambda command: ran.append(command) or subprocess.CompletedProcess(command, 0))
     monkeypatch.setattr(cli, "_find_program", lambda name: name)
+    monkeypatch.setattr(cli.upgrade, "__defaults__", (None, False))  # as on macOS and Linux, wherever this runs
     monkeypatch.setattr(cli, "__version__", "0.12.0")
     monkeypatch.setattr(cli.sys, "prefix", str(tmp_path))
     (tmp_path / "uv-receipt.toml").write_text("")
@@ -4286,6 +4290,90 @@ def test_upgrade_says_what_to_run_when_it_cant(pypi, tmp_path, monkeypatch, caps
     monkeypatch.setattr(cli.subprocess, "run", lambda command: subprocess.CompletedProcess(command, 1))  # uv failed
     assert cli.main(["upgrade"]) == 1
     assert "Run it yourself: uv tool install --refresh-package asink-cli asink-cli@latest" in capsys.readouterr().err
+
+
+PYTHON = f"3.{max(14, sys.version_info.minor)}"
+UV_COMMAND = rf"C:\Users\Sam\.local\bin\uv.exe tool install --python {PYTHON} --refresh-package asink-cli asink-cli@latest"
+
+
+@pytest.fixture
+def on_windows(pypi, monkeypatch):
+    monkeypatch.setattr(cli.upgrade, "__defaults__", (None, True))
+    monkeypatch.setattr(cli, "_find_program", lambda name: rf"C:\Users\Sam\.local\bin\{name}.exe")
+    return pypi
+
+
+@pytest.mark.parametrize("installed_by, args, command", [
+    ("uv-receipt.toml", [], UV_COMMAND),
+    ("uv-receipt.toml", ["0.13.0"], UV_COMMAND.replace("@latest", "==0.13.0")),
+    ("pipx_metadata.json", [], r"C:\Users\Sam\.local\bin\pipx.exe install --force asink-cli==0.13.0"),
+])
+def test_upgrade_on_windows_changes_nothing_and_gives_the_command(on_windows, tmp_path, capsys, installed_by, args, command):
+    # There, uv and pipx left asink half removed, since they couldn't replace its Python while it ran.
+    (tmp_path / "uv-receipt.toml").unlink()
+    (tmp_path / installed_by).write_text("")
+    assert cli.main(["upgrade", *args]) == 1  # so a script doesn't go on as if it were upgraded
+    out, err = capsys.readouterr()
+    assert on_windows == [] and out == ""
+    assert err.startswith("asink: nothing changed, since Windows can't replace asink while it runs. To go from 0.12.0 to 0.13.0, ") and err.endswith(f": {command}\n")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="what upgrade does when it runs on Windows")
+def test_upgrade_never_runs_the_installer_on_windows_itself(pypi, monkeypatch, capsys):
+    monkeypatch.setattr(cli.upgrade, "__defaults__", UPGRADE_DEFAULTS)  # not the fixture's
+    assert cli.main(["upgrade"]) == 1 and pypi == []
+
+
+def test_upgrade_on_windows_still_checks_the_version_first(on_windows, monkeypatch, capsys):
+    assert cli.main(["upgrade", "9.9.9"]) == 1
+    assert "version 9.9.9 doesn't exist" in capsys.readouterr().err
+    monkeypatch.setattr(cli, "__version__", "0.13.0")
+    assert cli.main(["upgrade"]) == 0
+    assert capsys.readouterr().out == "asink 0.13.0 is already installed.\n" and on_windows == []
+
+
+@pytest.mark.parametrize("found", [None, r"C:\100%\uv.exe", r"\\server\home\uv.exe"])
+def test_upgrade_on_windows_with_no_path_to_paste_says_to_leave_the_project(on_windows, monkeypatch, capsys, found):
+    monkeypatch.setattr(cli, "_find_program", lambda name: found)
+    assert cli.main(["upgrade"]) == 1
+    assert ", then run this, in a folder that isn't a project's: uv tool install " in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("path, pasted", [
+    (r"C:\Users\RUNNER~1\.local\bin\uv.exe", r"C:\Users\RUNNER~1\.local\bin\uv.exe"),
+    (r"C:\Users\Sam Lee\uv.exe", r'C:\"Users\Sam Lee\uv.exe"'),
+    (r"C:\R&D (x)\José\uv.exe", r'C:\"R&D (x)\José\uv.exe"'),
+    (r"C:\$HOME\uv.exe", None),  # which PowerShell would fill in, as cmd would %HOME%
+    (r"C:\%HOME%\uv.exe", None),
+    (r"C:\a`b\uv.exe", None),
+    (r"C:\a”b\uv.exe", None),  # a quote to PowerShell
+])
+def test_a_path_to_paste_works_in_cmd_and_powershell(path, pasted):
+    assert paths._to_paste(path) == pasted
+
+
+@pytest.mark.skipif(os.name != "nt", reason="runs cmd and PowerShell")
+@pytest.mark.parametrize("folder", ["plain", "Sam Lee", "R&D (x)", "it's José"])
+def test_the_command_upgrade_gives_runs_your_uv_in_cmd_and_powershell(on_windows, tmp_path, monkeypatch, capsys, folder):
+    real = shutil.which("uv")
+    if real is None:
+        pytest.skip("uv isn't here")
+    yours, project = tmp_path / folder / "uv.exe", tmp_path / "project"
+    yours.parent.mkdir()
+    project.mkdir()
+    shutil.copy(real, yours)
+    shutil.copy(Path(os.environ["SYSTEMROOT"], "System32/whoami.exe"), project / "uv.exe")  # planted, where cmd looks first
+    monkeypatch.setattr(cli, "_find_program", lambda name: str(yours))
+    assert cli.main(["upgrade"]) == 1
+    command = capsys.readouterr().err.strip().partition("then run this: ")[2]
+    # It stops before it installs anything: it can't use the network, its cache is empty, and every folder is its own.
+    env = {**os.environ, "UV_OFFLINE": "1", "UV_PYTHON_DOWNLOADS": "never"}
+    env |= {name: str(tmp_path / "empty" / name) for name in ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_CACHE_DIR")}
+    for shell in (["powershell", "-NoProfile", "-Command", command], ["pwsh", "-NoProfile", "-Command", command], f"cmd /d /c {command}"):
+        if shutil.which(shell[0] if isinstance(shell, list) else "cmd"):
+            ran = UNPATCHED_RUN(shell, cwd=project, env=env, capture_output=True, stdin=subprocess.DEVNULL)
+            said = (ran.stdout + ran.stderr).decode("utf-8", "replace")
+            assert ran.returncode and ("asink-cli" in said and "cache" in said or "No interpreter found for Python" in said), (shell, said)
 
 
 def tools_named(header):

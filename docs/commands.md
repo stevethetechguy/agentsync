@@ -9,7 +9,7 @@ asink import    choose agents from your tools' folders to put in .asink/agents.t
 asink check     report on asink's files and the copies, and exit 1 if anything is wrong
 asink watch     sync on every change to .asink/agents.toml, or to a skill it copies, until Ctrl+C
 asink approve   approve the hooks in ~/.asink/agents.toml, after showing what changed
-asink upgrade   upgrade asink to the newest version, or to VERSION
+asink upgrade   upgrade asink to the newest version, or to VERSION. On Windows, give the command that does
 ```
 
 Add `--global` to `init`, `import`, `sync`, `check` or `watch` for the agents in your home folder. `asink approve` is only for `--global`. `asink help`, `asink --help` or `-h` lists the commands, and `asink --version` or `-V` shows the version. Run the commands anywhere in the project. asink works from the nearest folder above with a `.git` or `.asink/` of yours, usually the root of the git repository. That's never your home folder, unless you're in it, so a `.git` there for your dotfiles doesn't turn a project's commands into `--global` ones. On macOS and Linux, a `.git` or `.asink/` another account owns doesn't count, as with git's `safe.directory`, so another user can't leave one in a shared folder such as `/tmp` for you to work under. `sync` prints nothing when everything is already in sync.

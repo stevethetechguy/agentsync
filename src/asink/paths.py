@@ -209,6 +209,14 @@ def _find_program(name: str, windows: bool = os.name == "nt") -> str | None:
     return None
 
 
+def _to_paste(path: str) -> str | None:
+    """A program's full path on Windows, as you'd paste it into cmd or PowerShell, or None if no way to write it works in both.
+    PowerShell takes a path that starts with a quote for text, not a program, so the quotes start after the drive."""
+    if re.fullmatch(r"[A-Za-z]:\\[A-Za-z0-9_.~\\-]+", path):
+        return path
+    return f'{path[:3]}"{path[3:]}"' if re.fullmatch(r'[A-Za-z]:\\[^"“”„%$`]+', path) else None
+
+
 def _read(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
