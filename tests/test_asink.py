@@ -2767,7 +2767,8 @@ def test_a_path_in_your_home_folder_in_any_error_is_shown_from_there(home, monke
     project = make_project(home / "code/project", BUILDER)
     (project / ".claude/agents/demo-builder.md").mkdir(parents=True)  # where a copy goes, so the system won't put it there
     reply = json.loads(run_hook(project, monkeypatch, capsys, "SessionStart").out)["systemMessage"]
-    assert re.fullmatch(r"asink: .+: ~/code/project/\.claude/agents/\..+\.tmp -> ~/code/project/\.claude/agents/demo-builder\.md", reply), reply
+    assert re.fullmatch(r"asink: [^:]+: ~/code/project/\.claude/agents/demo-builder\.md", reply), reply  # not the new file asink moves there
+    assert os.listdir(project / ".claude/agents") == ["demo-builder.md"]
     (project / ".asink/agents.toml").unlink()
     reply = json.loads(run_hook(project, monkeypatch, capsys, "SessionStart").out)["systemMessage"]
     assert reply == "asink: no .asink/agents.toml in ~/code/project. Run asink init first."
@@ -4144,13 +4145,75 @@ def test_a_symlinks_target_cant_add_lines_to_a_message(tmp_path, monkeypatch, ca
 
 
 def test_output_a_character_cant_be_written_in_is_escaped_not_an_error(tmp_path):
-    # As in a pipe on Windows, whose output is cp1252 unless you set PYTHONUTF8, and a project in C:\\Users\\Łukasz.
+    # As in a pipe on Windows with PYTHONIOENCODING set, and a project in C:\\Users\\Łukasz.
     project = tmp_path / "Łukasz"
     project.mkdir()
     env = {**os.environ, "PYTHONIOENCODING": "cp1252", "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
     result = subprocess.run([sys.executable, "-m", "asink", "check"], cwd=project, env=env, capture_output=True)
     assert result.returncode == 1 and result.stderr == b""
     assert result.stdout.decode("cp1252").startswith("error  asink isn't set up in ~/\\u0141ukasz. Run asink init here, or")
+
+
+def test_output_in_a_pipe_is_utf_8_and_a_hooks_reply_is_plain_ascii(tmp_path):
+    # Python before 3.15 writes a pipe on Windows in the ANSI code page, such as cp1252, where the tools and Git Bash read UTF-8.
+    project = tmp_path / "José 名前"
+    project.mkdir()
+    env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    for name in ("PYTHONIOENCODING", "PYTHONUTF8"):
+        env.pop(name, None)
+    run = lambda *args: subprocess.run([sys.executable, "-m", "asink", *args], cwd=project, env=env, capture_output=True, stdin=subprocess.DEVNULL)
+    assert run("check").stdout.decode("utf-8").startswith("error  asink isn't set up in ~/José 名前. Run asink init here, ")
+    assert "~/José 名前" in run("sync").stderr.decode("utf-8")
+    reply = run("sync", "--hook", "SessionStart").stdout.decode("ascii")  # so no code page can change it
+    assert json.loads(reply)["systemMessage"] == "asink: asink isn't set up in ~/José 名前. Run asink init here, or go to the project where you did."
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows folders have no such permissions")
+def test_a_folder_that_cant_be_made_is_the_one_an_error_names(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    (root / ".claude").mkdir(mode=0o500)
+    if os.access(root / ".claude", os.W_OK):
+        pytest.skip("this account can write anywhere")
+    with pytest.raises(PermissionError) as error:
+        paths._write(root, ".claude/agents/demo-builder.md", "")
+    assert error.value.filename == str(root / ".claude/agents")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows won't replace or remove a read-only file")
+def test_a_read_only_copy_is_named_and_leaves_nothing_behind(tmp_path, monkeypatch, capsys):
+    root = make_project(tmp_path, BUILDER)
+    sync(root)
+    copy = root / ".claude/agents/demo-builder.md"
+    write(root / ".asink/agents.toml", BUILDER.replace("You build things.", "You build more."))
+    copy.chmod(stat.S_IREAD)
+    try:
+        monkeypatch.chdir(root)
+        assert cli.main(["sync"]) == 1
+        err = capsys.readouterr().err
+        assert err.endswith("/.claude/agents/demo-builder.md\n") and ".tmp" not in err, err
+        run_hook(root, monkeypatch, capsys, "PostToolUse")
+        assert os.listdir(copy.parent) == ["demo-builder.md"] and not os.access(copy, os.W_OK)
+    finally:
+        copy.chmod(stat.S_IREAD | stat.S_IWRITE)
+    sync(root)
+    assert "You build more." in copy.read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows has such a limit")
+@pytest.mark.parametrize("length", [230, 240])  # where a new file's path is too long, and a new folder's, whose limit is lower
+def test_a_path_too_long_for_windows_says_so(tmp_path, length):
+    root = tmp_path
+    while len(str(root)) < length - 5:
+        root /= "a" * min(50, length - 1 - len(str(root)))
+    make_project(root, BUILDER)
+    try:
+        write(root / f".claude/agents/{'b' * (262 - len(str(root / '.claude/agents')))}", "")
+    except FileNotFoundError:
+        pass
+    else:
+        pytest.skip("long paths are on, on this computer")
+    with pytest.raises(FileNotFoundError, match=r"This path is too long for Windows: .*demo-builder\.\w+'$"):
+        sync(root)
 
 
 def test_cli_version_check_and_sync(tmp_path, monkeypatch, capsys):
@@ -4212,6 +4275,7 @@ def test_cli_help(args, code, capsys):
     assert out.startswith("usage: asink")
     start, also = out.split("Start here:")[1].split("\n\noptions:")[0].split("Also:")
     assert [re.findall(r"^  (\w+) ", group, re.M) for group in (start, also)] == [["init", "import", "sync"], ["check", "watch", "approve", "upgrade"]]
+    assert "On Windows, give the command that does" in also  # upgrade changes nothing there
     assert all(len(line) <= 80 for line in out.splitlines())
     assert "install" not in out  # installing is for asink itself: uv tool install asink-cli
 
@@ -4309,6 +4373,9 @@ def test_the_pre_commit_example_uses_this_version():
     assert pinned and set(pinned) == {project_version()}
 
 
+UPGRADE_DEFAULTS, UNPATCHED_RUN = cli.upgrade.__defaults__, subprocess.run
+
+
 @pytest.fixture
 def pypi(tmp_path, monkeypatch):
     """asink 0.12.0 installed with uv, and PyPI with 0.12.0 and 0.13.0. The commands upgrade
@@ -4318,6 +4385,7 @@ def pypi(tmp_path, monkeypatch):
     ran = []
     monkeypatch.setattr(cli.subprocess, "run", lambda command: ran.append(command) or subprocess.CompletedProcess(command, 0))
     monkeypatch.setattr(cli, "_find_program", lambda name: name)
+    monkeypatch.setattr(cli.upgrade, "__defaults__", (None, False))  # as on macOS and Linux, wherever this runs
     monkeypatch.setattr(cli, "__version__", "0.12.0")
     monkeypatch.setattr(cli.sys, "prefix", str(tmp_path))
     (tmp_path / "uv-receipt.toml").write_text("")
@@ -4462,6 +4530,127 @@ def test_upgrade_says_what_to_run_when_it_cant(pypi, tmp_path, monkeypatch, caps
     assert "Run it yourself: uv tool install --refresh-package asink-cli asink-cli@latest" in capsys.readouterr().err
 
 
+PYTHON = f"3.{max(14, sys.version_info.minor)}"
+UV_COMMAND = rf"C:\Users\Sam\.local\bin\uv.exe tool install --python {PYTHON} --refresh-package asink-cli asink-cli@latest"
+
+
+@pytest.fixture
+def on_windows(pypi, monkeypatch):
+    monkeypatch.setattr(cli.upgrade, "__defaults__", (None, True))
+    monkeypatch.setattr(cli, "_find_program", lambda name: rf"C:\Users\Sam\.local\bin\{name}.exe")
+    return pypi
+
+
+@pytest.mark.parametrize("installed_by, args, command", [
+    ("uv-receipt.toml", [], UV_COMMAND),
+    ("uv-receipt.toml", ["0.13.0"], UV_COMMAND.replace("@latest", "==0.13.0")),
+    ("pipx_metadata.json", [], r"C:\Users\Sam\.local\bin\pipx.exe upgrade asink-cli"),  # which keeps its Python
+    ("pipx_metadata.json", ["0.13.0"], r"C:\Users\Sam\.local\bin\pipx.exe install --upgrade asink-cli==0.13.0"),  # as does this
+])
+def test_upgrade_on_windows_changes_nothing_and_gives_the_command(on_windows, tmp_path, capsys, installed_by, args, command):
+    # There, uv and pipx left asink half removed, since they couldn't replace its Python while it ran.
+    (tmp_path / "uv-receipt.toml").unlink()
+    (tmp_path / installed_by).write_text("")
+    assert cli.main(["upgrade", *args]) == 1  # so a script doesn't go on as if it were upgraded
+    out, err = capsys.readouterr()
+    assert on_windows == [] and out == ""
+    assert err.startswith("asink: nothing changed, since Windows can't replace asink while it runs. To go from 0.12.0 to 0.13.0, ")
+    needs = " This needs pipx 1.16 or later." if "--upgrade" in command else ""  # an older pipx doesn't know it
+    assert err.endswith(f", then run the command below in cmd or PowerShell.{needs}\n\n{command}\n")  # on its own line, to copy
+
+
+@pytest.mark.skipif(os.name != "nt", reason="what upgrade does when it runs on Windows")
+def test_upgrade_never_runs_the_installer_on_windows_itself(pypi, monkeypatch, capsys):
+    monkeypatch.setattr(cli.upgrade, "__defaults__", UPGRADE_DEFAULTS)  # not the fixture's
+    assert cli.main(["upgrade"]) == 1 and pypi == []
+
+
+def test_upgrade_on_windows_still_checks_the_version_first(on_windows, monkeypatch, capsys):
+    assert cli.main(["upgrade", "9.9.9"]) == 1
+    assert "version 9.9.9 doesn't exist" in capsys.readouterr().err
+    monkeypatch.setattr(cli, "__version__", "0.13.0")
+    assert cli.main(["upgrade"]) == 0
+    assert capsys.readouterr().out == "asink 0.13.0 is already installed.\n" and on_windows == []
+
+
+@pytest.mark.parametrize("name, found", [
+    ("uv", None), ("uv", r"C:\100%\uv.exe"), ("uv", r"\\server\home\uv.exe"),
+    ("pipx", r"C:\Users\Sam Lee\.local\bin\pipx.exe"),  # started from cmd by a path with quotes in it, pipx.exe took "Lee\..." for an argument
+])
+def test_upgrade_on_windows_with_no_path_to_paste_says_to_leave_the_project(on_windows, tmp_path, monkeypatch, capsys, name, found):
+    if name == "pipx":
+        (tmp_path / "uv-receipt.toml").rename(tmp_path / "pipx_metadata.json")
+    monkeypatch.setattr(cli, "_find_program", lambda name: found)
+    assert cli.main(["upgrade"]) == 1
+    assert f", then run the command below in cmd or PowerShell, in your home folder.\n\n{name} " in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("path, pasted", [
+    (r"C:\Users\RUNNER~1\.local\bin\uv.exe", r"C:\Users\RUNNER~1\.local\bin\uv.exe"),
+    (r"C:\Users\Sam Lee\uv.exe", r'C:\"Users\Sam Lee\uv.exe"'),
+    (r"C:\R&D (x)\José\uv.exe", r'C:\"R&D (x)\José\uv.exe"'),
+    (r"C:\$HOME\uv.exe", None),  # which PowerShell would fill in, as cmd would %HOME%
+    (r"C:\%HOME%\uv.exe", None),
+    (r"C:\a`b\uv.exe", None),
+    (r"C:\a”b\uv.exe", None),  # a quote to PowerShell
+    (r"C:\Sam [1]\uv.exe", None),  # which PowerShell can read as a wildcard
+    ("C:\\Sam\u3000Lee\\uv.exe", None),  # a space you can't tell from a plain one
+    (r"C:\.my tools\uv.exe", r'C:\".my tools\uv.exe"'),
+])
+def test_a_path_to_paste_works_in_cmd_and_powershell(path, pasted):
+    assert paths._to_paste(path) == pasted
+
+
+@pytest.mark.skipif(os.name != "nt", reason="runs cmd and PowerShell")
+@pytest.mark.parametrize("shell", ["cmd", "powershell", "pwsh"])
+@pytest.mark.parametrize("folder", ["plain", "Sam Lee", "R&D (x)", "it's José"])
+def test_the_command_upgrade_gives_runs_your_uv_in_cmd_and_powershell(on_windows, tmp_path, monkeypatch, capsys, folder, shell):
+    real = shutil.which("uv")
+    if real is None or shutil.which(shell) is None:
+        pytest.skip(f"uv or {shell} isn't here")
+    yours, project = tmp_path / folder / "uv.exe", tmp_path / "project"
+    yours.parent.mkdir()
+    project.mkdir()
+    shutil.copy(real, yours)
+    shutil.copy(Path(os.environ["SYSTEMROOT"], "System32/whoami.exe"), project / "uv.exe")  # planted, where cmd looks first
+    monkeypatch.setattr(cli, "_find_program", lambda name: str(yours))
+    assert cli.main(["upgrade"]) == 1
+    command = capsys.readouterr().err.strip().partition("in cmd or PowerShell.\n\n")[2]
+    # It stops before it installs anything: nothing answers at this address, its cache is empty, and every folder is its own.
+    env = {**os.environ, "UV_DEFAULT_INDEX": "http://127.0.0.1:9", "UV_HTTP_RETRIES": "0", "UV_PYTHON_DOWNLOADS": "never"}
+    env |= {name: str(tmp_path / "empty" / name) for name in ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_CACHE_DIR")}
+    typed = f"cmd /d /c {command}" if shell == "cmd" else [shell, "-NoProfile", "-Command", command]
+    ran = UNPATCHED_RUN(typed, cwd=project, env=env, capture_output=True, stdin=subprocess.DEVNULL)
+    said = (ran.stdout + ran.stderr).decode("utf-8", "replace")
+    assert ran.returncode and ("127.0.0.1:9/asink-cli" in said or "No interpreter found for Python" in said), said
+
+
+@pytest.mark.skipif(os.name != "nt", reason="runs cmd and PowerShell")
+@pytest.mark.parametrize("shell", ["cmd", "powershell", "pwsh"])
+@pytest.mark.parametrize("folder", ["plain", "Sam Lee"])
+@pytest.mark.parametrize("args", [[], ["0.13.0"]])
+def test_the_command_upgrade_gives_runs_your_pipx_in_cmd_and_powershell(on_windows, tmp_path, monkeypatch, capsys, args, folder, shell):
+    real = shutil.which("uv")
+    if real is None or shutil.which(shell) is None:
+        pytest.skip(f"uv or {shell} isn't here")
+    (tmp_path / "uv-receipt.toml").rename(tmp_path / "pipx_metadata.json")
+    yours, project, home = tmp_path / folder / "pipx.exe", tmp_path / "project", tmp_path / "home"
+    for path in (yours.parent, project, home):
+        path.mkdir()
+    shutil.copy(real, yours)  # uv, which names a command it doesn't know. It has no launcher like pipx's, which misread its path.
+    shutil.copy(Path(os.environ["SYSTEMROOT"], "System32/whoami.exe"), project / "pipx.exe")  # planted, where cmd looks first
+    monkeypatch.setattr(cli, "_find_program", lambda name: str(yours))
+    assert cli.main(["upgrade", *args]) == 1
+    message, _, command = capsys.readouterr().err.strip().partition("\n\n")
+    folder_to_use = home if "in your home folder" in message else project
+    assert folder_to_use == (home if folder == "Sam Lee" else project)
+    env = {**os.environ, "PATH": f"{yours.parent}{os.pathsep}{os.environ['PATH']}"}
+    typed = f"cmd /d /c {command}" if shell == "cmd" else [shell, "-NoProfile", "-Command", command]
+    result = UNPATCHED_RUN(typed, cwd=folder_to_use, env=env, capture_output=True, stdin=subprocess.DEVNULL)
+    ran = re.findall(r"(?:unrecognized subcommand '|`uv )(\w+)", result.stderr.decode("utf-8", "replace"))  # uv has an upgrade of its own, which needs a project
+    assert ran == (["install"] if args else ["upgrade"])
+
+
 def tools_named(header):
     """The tools in a table's header row, whose first cell is empty."""
     tools = [next(tool for tool, (shown_as, _, _) in cli.TOOLS.items() if shown_as == name.strip()) for name in header.split("|")[2:-1]]
@@ -4572,6 +4761,13 @@ def broken_links(name):
 @pytest.mark.parametrize("name", DOCUMENTS)
 def test_every_link_in_the_documents_points_at_something(name):
     assert broken_links(name) == []
+
+
+@pytest.mark.parametrize("name", DOCUMENTS)
+def test_no_comment_is_beside_a_command_that_installs_asink(name):
+    # cmd has no comments, so it passes the words on as arguments.
+    blocks = [block for _, block in re.findall(r"^( *)```\w*\n(.*?)^\1```$", (REPO_ROOT / name).read_text(encoding="utf-8"), re.M | re.S)]
+    assert [block for block in blocks if "#" in block and re.search(r"^\s*(uv tool|pipx|pip|asink upgrade)\b", block, re.M)] == []
 
 
 def test_the_readmes_links_work_on_pypi():

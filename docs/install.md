@@ -5,30 +5,74 @@
 With [uv](https://docs.astral.sh/uv/):
 
 ```sh
-uv tool install asink-cli
+uv tool install --python 3.14 asink-cli
 ```
 
 Or with [pipx](https://pipx.pypa.io):
 
 ```sh
-pipx install asink-cli
+pipx install --python 3.14 asink-cli
 ```
+
+If you don't have Python 3.14, uv downloads it. pipx may stop instead, and installs nothing: get it from [python.org](https://www.python.org/downloads/) first.
+
+Then run `asink --version`. If it says 0.14.1, asink is on [a Python that's too old](#which-python).
 
 The package is `asink-cli`, since PyPI doesn't allow the name `asink`. The command it installs is `asink`.
 
-asink runs on macOS, Linux and Windows, with Python 3.12.11 or later, but not 3.13.0 to 3.13.3, since 3.12.11 and 3.13.4 are the first releases that can follow symlinks as strictly as asink needs. uv downloads a Python for you if you have none. On an older one, such as Ubuntu 24.04's 3.12.3, uv and pipx install an older asink instead, so name a newer Python: `uv tool install --python 3.14 asink-cli`, or `pipx install --python 3.14 asink-cli` if you have it. On 3.13.0 to 3.13.3, as Ubuntu 25.04 has, uv installs this asink anyway, since it checks only the lowest version asink needs. Every command then stops with a message that names your Python and the fix, `uv tool install --python 3.14 --reinstall asink-cli`, which uv runs on a Python 3.14 it downloads if you don't have one.
-
 asink's one dependency, [questionary](https://github.com/tmbo/questionary), draws the checkboxes in `asink init` and `asink import`.
+
+### Which Python
+
+asink runs on macOS, Linux and Windows, with Python 3.12.11 or later, but not 3.13.0 to 3.13.3, since 3.12.11 and 3.13.4 are the first releases that can follow symlinks as strictly as asink needs. Without `--python 3.14`, you can end up with an old asink, and no warning:
+
+- **On 3.12.0 to 3.12.10,** uv and pipx install asink 0.14.1. That includes Ubuntu 24.04's 3.12.3, and 3.12.10, the last 3.12 with an installer on python.org.
+- **On 3.13.0 to 3.13.3,** as Ubuntu 25.04 has, pipx installs 0.14.1 too. uv installs this asink, since it checks only the lowest version asink needs, and every command then stops with a message that names your Python and the fix.
+
+To move an asink you have to Python 3.14, use the tool that installed it. `asink upgrade` can't, and `pipx install` changes nothing if asink is already there. With uv:
+
+```sh
+uv tool install --python 3.14 --reinstall asink-cli
+```
+
+With pipx:
+
+```sh
+pipx reinstall --python 3.14 asink-cli
+```
 
 ## Upgrading and uninstalling
 
+To get the newest version:
+
 ```sh
-asink upgrade                  # the newest version
-asink upgrade 0.13.0           # the version you name
-uv tool uninstall asink-cli    # or: pipx uninstall asink-cli
+asink upgrade
 ```
 
+To get the version you name, add it, as in `asink upgrade 0.18.0`. To remove asink, read [Uninstalling](#uninstalling) first.
+
 `asink upgrade` uses the tool that installed asink, uv or pipx. It looks for that tool only in the full paths on your PATH, never in the current folder, and on Windows only as `uv.exe` or `pipx.exe`. If it isn't there, asink prints the command for you to run. A version that doesn't exist is an error, and asink stays as it is. Plain `asink upgrade` never moves to an older version.
+
+### On Windows
+
+There, `asink upgrade` changes nothing, since Windows can't replace asink while it runs. It gives you the command to run, and exits with 1 unless you already have that version. Close your AI tools and any `asink watch` first, since they run asink too. If the command fails, close them and run it again. For a version you name, it needs pipx 1.16 or later, if you use pipx: an older one says `unrecognized arguments: --upgrade`, and changes nothing.
+
+**In 0.19.0 and earlier, `asink upgrade` breaks asink on Windows:** it stops halfway, and then asink and its hooks fail, as with `No module named asink`. To upgrade from one of those, or to repair it, don't use `asink upgrade`. Close your AI tools and any `asink watch`, then use the tool that installed asink, in your home folder, not a project's.
+
+With uv:
+
+```sh
+uv tool install --python 3.14 asink-cli@latest
+```
+
+With pipx. This needs Python 3.14, so if you don't have it, get it from [python.org](https://www.python.org/downloads/) first:
+
+```sh
+pipx uninstall asink-cli
+pipx install --python 3.14 asink-cli
+```
+
+### What to know before you upgrade
 
 From 0.16.0, a `readonly` agent can't go to Codex or Antigravity, since neither can enforce it: before, its Codex copy had no limits, and its Antigravity copy could use every MCP server. If one of yours goes to either, every sync, check and hook stops with [an error](agents.md#what-each-tool-can-enforce), and every copy stays as it was until you do one of these:
 
@@ -51,4 +95,4 @@ If you ran `asink init --global` before 0.15.1, run `asink sync --global` or `as
 
 ### Uninstalling
 
-Before uninstalling, remove the `asink sync` hook entries from each tool's settings file. If you defined MCP servers, hooks or permissions, delete their sections and run `asink sync --global` in a terminal first. Otherwise the servers and rules stay in each tool, and the hooks' entries block every shell command once asink is gone. The copies are ordinary files, so every tool keeps its agents.
+Before uninstalling, remove the `asink sync` hook entries from [each tool's settings file](files.md), in your home folder and in every project where you ran `asink init`. If you defined MCP servers, hooks or permissions, delete their sections and run `asink sync --global` in a terminal first. Otherwise the servers and rules stay in each tool, and the hooks' entries block every shell command once asink is gone. Then run `uv tool uninstall asink-cli`, or `pipx uninstall asink-cli`. The copies are ordinary files, so every tool keeps its agents. `~/.asink/` and each project's `.asink/` stay too, with your agents, and so does `~/.local/state/asink/`, if you approved hooks. Delete them once you don't need them.
