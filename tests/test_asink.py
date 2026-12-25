@@ -4419,11 +4419,31 @@ def test_the_docs_table_of_limits_is_what_each_tool_takes(tmp_path):
             assert cell == takes(tmp_path, tool, "\n".join(re.findall(r"`([^`]* = [^`]*)`", limits))), (tool, limits)
 
 
-def test_the_readmes_readonly_row_is_what_each_tool_takes(tmp_path):
+def test_the_readmes_first_example_is_what_asink_prints(tmp_path, monkeypatch, capsys):
+    example = (REPO_ROOT / "README.md").read_text(encoding="utf-8").split("```console\n")[1].split("```")[0]
+    shown = [" ".join(part.partition("\n")[2].split()) for part in example.split("$ asink sync ")[1:]]
+    root = make_project(tmp_path)
+    set_tools(root, "claude-code", "codex", "gemini-cli")
+    monkeypatch.chdir(root)
+    printed = []
+    for fields in ("", "can = ['read']", "can = ['read']\ntools = ['claude-code', 'gemini-cli']"):
+        write(root / ".asink/agents.toml", agent_with(fields, "reviewer"))
+        cli.main(["sync"])
+        printed.append(" ".join("".join(capsys.readouterr()).split()))
+    assert shown == printed
+
+
+def test_the_docs_teach_one_way_to_limit_an_agent():
+    pages = {name: (REPO_ROOT / name).read_text(encoding="utf-8").count("readonly") for name in ("README.md", "docs/agents.md", "docs/import.md", "docs/files.md")}
+    assert pages == {"README.md": 0, "docs/agents.md": 1, "docs/import.md": 0, "docs/files.md": 0}
+
+
+def test_the_readmes_row_of_limits_is_what_each_tool_takes(tmp_path):
     table = (REPO_ROOT / "README.md").read_text(encoding="utf-8").split("## What works where\n\n")[1].split("\n\n")[0].splitlines()
-    [row] = [row for row in table if row.startswith("| `readonly` agents |")]
+    [row] = [row for row in table if row.startswith("| Agents with `can = [\"read\"]` |")]
     cells = [cell.strip() for cell in row.split("|")[2:-1]]
-    assert cells == [takes(tmp_path, tool, "readonly = true") for tool in tools_named(table[0])]
+    can = {tool: [takes(tmp_path, tool, f"can = {words}") for words in (["read"], ["read", "web"])] for tool in tools_named(table[0])}
+    assert cells == ['only with `"web"` too' if with_web != alone else alone for alone, with_web in can.values()]
 
 
 # Links between the documents.
@@ -4491,7 +4511,7 @@ def test_the_readmes_links_work_on_pypi():
 def test_the_readme_links_to_every_page_and_keeps_the_anchors_the_releases_link_to():
     pages = [name for name in DOCUMENTS if name.startswith("docs/")]
     assert pages and all(f"]({GITHUB}/blob/main/{page})" in prose("README.md") for page in pages)
-    assert {"skills", "mcp-servers", "hooks", "permissions"} <= set(anchors("README.md"))  # the notes of 0.17.0 and 0.18.0
+    assert {"skills", "mcp-servers", "hooks", "permissions"} <= {*re.findall(r'<a id="([^"]+)">', prose("README.md"))}  # the notes of 0.17.0 and 0.18.0
 
 
 def test_the_address_approve_prints_is_a_page():

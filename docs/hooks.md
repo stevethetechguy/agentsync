@@ -16,7 +16,7 @@ note   Claude Code: this project's .claude/settings.json switches your own hooks
 
 The exit code stays the same. You get it only for a tool that has asink's hooks in your home folder. **No note doesn't mean your hooks are on.** asink doesn't see a setting given for one run, one an administrator makes, or every other case, and says nothing about a file it can't read safely. A note can be wrong too: Claude Code ignores a settings file with some other mistakes in it, which asink doesn't look for.
 
-Hooks need `asink init --global` first, as in [Agents for every project](global.md). Then define one in `~/.asink/agents.toml`:
+Hooks need `asink init --global` first, as in [Agents for every project](global.md). Then define one in `~/.asink/agents.toml`. In a project, `[hooks.<name>]` is an error, so a cloned project can't bring its own through asink.
 
 ```toml
 [hooks.no-force-push]
@@ -45,7 +45,7 @@ It blocks `git push -f` and `git push --force`, and lets `git push --force-with-
 Then run these in a terminal:
 
 ```sh
-asink approve --global   # shows what will run, and asks you
+asink approve            # shows what will run, and asks you
 asink sync --global      # adds an entry to each tool's settings
 ```
 
