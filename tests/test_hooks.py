@@ -212,7 +212,7 @@ def test_on_windows_hooks_are_an_error_and_the_rest_still_works(home, monkeypatc
     code, out, _ = run(capsys, "check")
     assert code == 1 and "asink can't run hooks on Windows yet" in out and "The copies in each tool's folder are up to date" in out
     define(home, "[agents.a]\ndescription = 'd'\ninstructions = 'i'\n")
-    assert run(capsys, "sync") == (0, "", "")
+    assert run(capsys, "sync") == (0, "Already in sync: 1 agent.\n", "")
 
 
 @on_windows
@@ -247,7 +247,7 @@ def test_sync_adds_one_entry_to_each_file_after_yours(home, capsys, terminal):
     assert (home / ".codex/hooks.json").read_text(encoding="utf-8").count("onFailure") == 1
     approve(capsys)
     for command in (["sync"], ["init", "--tools", ",".join(FOUR)]):  # neither changes anything the second time
-        assert run(capsys, *command) == (0, "", "")
+        assert run(capsys, *command) == (0, "Already in sync.\n" if command == ["sync"] else "asink is set up in your home folder.\n", "")
         assert {path: path.read_text(encoding="utf-8") for path in synced} == synced
     code, out, _ = run(capsys, "check")
     assert code == 0 and "ok     The 1 hook and 1 file in ~/.asink/hooks/ are the ones you approved." in out
@@ -468,7 +468,10 @@ def test_an_entry_isnt_taken_out_where_an_ai_tool_runs_sync(approved, capsys, mo
 def test_approve_is_only_for_your_home_folder(home, tmp_path, monkeypatch, capsys, terminal):
     write(tmp_path / "project/.asink/agents.toml", "")
     monkeypatch.chdir(tmp_path / "project")
-    assert cli.main(["approve"]) == 1 and "Run asink approve --global" in capsys.readouterr().err
+    assert cli.main(["approve"]) == 1  # before asink init --global, even in a project
+    assert capsys.readouterr().err.startswith("asink: asink isn't set up in your home folder. To set up every project at once, run asink init --global.")
+    define(home)
+    assert cli.main(["approve"]) == 0 and "Approved." in capsys.readouterr().out and (home / hooks.RECORD).exists()  # as with --global
 
 
 @not_on_windows

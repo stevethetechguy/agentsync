@@ -101,7 +101,7 @@ def test_agents_are_imported_and_a_sync_then_changes_nothing(tmp_path, monkeypat
     assert out.startswith(
         "left out  .codex/agents/pr_explorer.toml: a name is lowercase letters, digits and hyphens. Change its name to pr-explorer there, then run asink import.\n"
         "The agents you choose go in .asink/agents.toml, which you commit. Leave out any you want to keep private.\n"
-        "3 agents, 1 not checked: read what it would lose or get.\n"
+        "3 agents. 1 isn't checked, because its limits may not be what you expect. Read its line first.\n"
     )
     assert asked["checked"] == ["reviewer", "implementer"]
     assert asked["lines"] == {
@@ -329,14 +329,15 @@ def test_an_agents_name_leaves_room_for_its_files_names(tmp_path, monkeypatch, a
 def test_init_ends_with_a_note(tmp_path, monkeypatch, capsys):
     root = project(tmp_path, {".claude/agents/a.md": md("a"), ".claude/agents/README.md": "# Ours\n"})
     monkeypatch.chdir(root)
+    place = paths._from_home(root.resolve())
     assert cli.main(["init"]) == 0
-    assert capsys.readouterr().out.endswith("Found 1 agent that asink didn't make. To bring it in, run asink import.\n")
+    assert capsys.readouterr().out.endswith(f"asink is set up in {place}. Found 1 agent that asink didn't make. To bring it in, run asink import.\n")
     write(root / ".claude/agents/b.md", md("b"))
     assert cli.main(["init"]) == 0
-    assert capsys.readouterr().out == "Found 2 agents that asink didn't make. To bring them in, run asink import.\n"
+    assert capsys.readouterr().out == f"asink is set up in {place}. Found 2 agents that asink didn't make. To bring them in, run asink import.\n"
     monkeypatch.setattr(importer, "MOST_FILES", 1)  # what stops an import doesn't stop init
     assert cli.main(["init"]) == 0
-    assert capsys.readouterr().out == ""
+    assert capsys.readouterr().out == f"asink is set up in {place}. Next, add an agent to .asink/agents.toml, then run asink sync.\n"
 
 
 def test_import_does_not_load_the_checkbox_library_outside_a_terminal(tmp_path):
@@ -795,7 +796,7 @@ def test_a_problem_plan_finds_stops_it_with_nothing_changed(tmp_path, monkeypatc
     before = everything(root)
     monkeypatch.chdir(root)
     assert cli.main(["import"]) == 1
-    assert "was edited by hand" in capsys.readouterr().err and everything(root) == before
+    assert "was edited after asink wrote it" in capsys.readouterr().err and everything(root) == before
 
 
 def test_too_much_for_agents_toml(tmp_path, monkeypatch, capsys, asked):

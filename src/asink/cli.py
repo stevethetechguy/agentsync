@@ -23,13 +23,13 @@ from .importer import IMPORTED, Found, Original, added_text, check_same, find_ag
 from .mcp import report_servers, server_notice, sync_servers
 from .paths import (
     CODEX_FOLDER, HOOK_FILES, MARKDOWN_FOLDERS, SKILL_COPIES, TOOLS, _apply, _at, _check_way, _command, _contents, _copy_folders, _find_program,
-    _from_home, _inside, _message, _named, _read, _real, _windows_order, _write, check_version, escaped, find_root, is_home, shown,
+    _from_home, _inside, _message, _named, _read, _real, _where, _windows_order, _write, check_version, escaped, find_root, is_home, shown,
 )
 from .permissions import permission_notice, report_permissions, sync_permissions
 from .skills import SKILLS, make_changes, plan_skills, report_skills, watched_skills
 from .source import (
-    ASKS, CONFIG, FINGERPRINT_SLOT, GRANTS, LOCAL, LOCAL_SOURCE, MARKER, MCP_ASKS, MOST_PROBLEMS, MOST_SAID, MOST_SOURCE, SOURCE, Agent, _block, _header_in, _string, _unmet, check_tools, generated, load_agents,
-    load_config, problems_in, read_agents, refuse,
+    ASKS, CONFIG, FINGERPRINT_SLOT, GRANTS, LOCAL, LOCAL_SOURCE, MARKER, MCP_ASKS, MOST_PROBLEMS, MOST_SAID, MOST_SOURCE, SOURCE, Agent, _block, _header_in, _read_source, _string, _unmet, check_tools, generated, load_agents,
+    load_config, parse_sections, problems_in, read_agents, refuse,
 )
 
 GITIGNORE_HEADER = "# asink: local agents and their copies"
@@ -136,6 +136,15 @@ def _check_ways(root: Path) -> None:
         _check_way(root, rel)
 
 
+def _check_set_up(root: Path) -> None:
+    """An error before asink init, or in the wrong folder, for each command that needs it. With only one of these files gone, reading it says so."""
+    _check_ways(root)
+    if any(os.path.lexists(root / rel) for rel in (SOURCE, CONFIG)):
+        return
+    fix = "To set up every project at once, run asink init --global. For one project, run asink init there." if is_home(root) else "Run asink init here, or go to the project where you did."
+    raise ValueError(f"asink isn't set up in {_where(root)}. {fix}")
+
+
 def plan(
     root: Path, tools: list[str] | None = None, files: dict[str, str | None] | None = None, agents: list[Agent] | None = None, originals: Collection[str] = (),
 ) -> dict[str, str | None]:
@@ -201,9 +210,11 @@ def plan(
     edited = [rel for rel in [*writes, *stale] if generated(current.get(rel)) and edited_by_hand(current[rel])]
     if edited:
         one = len(edited) == 1
+        # The fingerprint doesn't say who edited it: you, a teammate, an AI or a formatter.
+        sources = dict.fromkeys(LOCAL_SOURCE if Path(rel).stem.endswith(LOCAL) and not is_home(root) else SOURCE for rel in edited)
         raise ValueError(
-            f"{', '.join(map(_named, edited))} {'was' if one else 'were'} edited by hand, so asink won't overwrite {'it' if one else 'them'}. "
-            f"Make the change in {SOURCE}{'' if is_home(root) else f' or {LOCAL_SOURCE}'}, then delete {'the copy' if one else 'those copies'} and run {_command(root, 'sync')}."
+            f"{', '.join(map(_named, edited))} {'was' if one else 'were'} edited after asink wrote {'it' if one else 'them'}. To keep the change{'' if one else 's'}, "
+            f"make {'it' if one else 'them'} in {' and '.join(sources)}. Then delete {'the copy' if one else 'those copies'} and run {_command(root, 'sync')}."
         )
     return changes
 
@@ -422,6 +433,23 @@ def check(root: Path) -> list[str]:
     return [f"{'should be removed' if text is None else 'out of date'}: {_named(rel)}" for rel, text in plan(root).items()]
 
 
+def _count(agents: Collection, kind: str = "") -> str:
+    return f"{len(agents)} {kind}agent{'' if len(agents) == 1 else 's'}"
+
+
+def _unused(root: Path) -> bool:
+    """Whether there's nothing for asink to share yet: no agents, and no section for skills, MCP servers, hooks or permissions."""
+    return not load_agents(root) and parse_sections(_read_source(root, SOURCE) or "", SOURCE).keys() <= {"agents"}
+
+
+def in_sync(root: Path) -> str:
+    """What asink sync says when it had nothing to change."""
+    if _unused(root):
+        return f"No agents yet. Add one to {SOURCE}, then run {_command(root, 'sync')}."
+    agents = load_agents(root)
+    return f"Already in sync{f': {_count(agents)}' if agents else ''}."
+
+
 def report(root: Path) -> tuple[list[str], bool]:
     """What asink check prints: a line for each of asink's files, then the copies, and whether
     all is well. Each file is checked on its own, so you see every problem at once."""
@@ -437,21 +465,18 @@ def report(root: Path) -> tuple[list[str], bool]:
         except (OSError, ValueError) as error:
             return errors(error)
 
-    def count(agents: list[Agent], kind: str = "") -> str:
-        return f"{len(agents)} {kind}agent{'' if len(agents) == 1 else 's'}"
-
     lines = []
     try:
-        _check_ways(root)
+        _check_set_up(root)
     except ValueError as error:
         return ready([f"error  {_message(error)}"]), False
     try:
         _no_stand_ins(root)  # whether or not asink's files are fine, since it's about what a hook runs
     except ValueError as error:
         lines.append(f"error  {_message(error)}")
-    lines += status(lambda: f"{SOURCE}: {count(read_agents(root))}")
+    lines += status(lambda: f"{SOURCE}: {_count(read_agents(root))}")
     if (root / LOCAL_SOURCE).is_file() and not is_home(root):
-        lines += status(lambda: f"{LOCAL_SOURCE}: {count(read_agents(root, local=True), 'local ')}")
+        lines += status(lambda: f"{LOCAL_SOURCE}: {_count(read_agents(root, local=True), 'local ')}")
     lines += status(lambda: f"{CONFIG}: {', '.join(load_config(root))}")
     if not any(line.startswith("error") for line in lines):
         lines += report_skills(root, load_config(root))
@@ -589,7 +614,10 @@ def import_agents(root: Path) -> None:
     if not is_home(root):
         print(f"The agents you choose go in {SOURCE}, which you commit. Leave out any you want to keep private.")
     unchecked = sum(not checked for _, _, checked in choices)  # said first, as a short window shows only some of the list
-    print(f"{len(found)} agent{'' if len(found) == 1 else 's'}" + (f", {unchecked} not checked: read what {'it' if unchecked == 1 else 'each'} would lose or get." if unchecked else "."))
+    look = "1 isn't checked, because its limits may not be what you expect. Read its line first."
+    if unchecked > 1:
+        look = f"{unchecked} aren't checked, because their limits may not be what you expect. Read their lines first."
+    print(f"{_count(found)}.{f' {look}' if unchecked else ''}")
     # The checkboxes cut a line at the terminal's edge, which could hide what an agent would lose, so it's put on several.
     columns = max(shutil.get_terminal_size().columns - 8, 20)
     chosen: list[Found] = _checkboxes("Which agents should asink take over?", [(_on_rows(line, columns), one, checked) for line, one, checked in choices], one_by_one=True)
@@ -666,13 +694,15 @@ def _source_bytes(root: Path) -> bytes:
     return path.read_bytes() if path.is_file() else b""
 
 
-def import_note(root: Path) -> str | None:
-    """What asink init says at its end if there are agents to import. What it can't read is for asink import to say."""
+def next_step(root: Path) -> str:
+    """What asink init says to do next: import the agents there are, or add the first. What import can't read is for asink import to say."""
     try:
-        found = len(find_agents(root, load_config(root))[0])
+        found = find_agents(root, load_config(root))[0]
     except (OSError, ValueError):
-        return None
-    return f"Found {found} agent{'' if found == 1 else 's'} that asink didn't make. To bring {'it' if found == 1 else 'them'} in, run {_command(root, 'import')}." if found else None
+        found = []
+    if found:
+        return f"Found {_count(found)} that asink didn't make. To bring {'it' if len(found) == 1 else 'them'} in, run {_command(root, 'import')}."
+    return f"Next, add an agent to {SOURCE}, then run {_command(root, 'sync')}." if _unused(root) else ""
 
 
 # Upgrading asink itself, with the tool that installed it, as uv self update does.
@@ -722,6 +752,21 @@ def _release(version: str) -> tuple[tuple[int, ...], int]:
 
 # Command line.
 
+DESCRIPTION = """\
+Write AI coding agents once in .asink/agents.toml and copy them into the format
+each coding tool reads.
+
+Start here:
+  init      choose your tools, add sync hooks to their settings, then sync
+  import    choose agents from your tools' folders to put in .asink/agents.toml
+  sync      copy the agents in .asink/agents.toml into each tool's folder
+
+Also:
+  check     report on asink's files and copies, and exit 1 if anything is wrong
+  watch     sync on every change to .asink/agents.toml, or to a skill it copies
+  approve   approve the hooks in ~/.asink/agents.toml, after showing changes
+  upgrade   upgrade asink to the newest version, or to the one you name"""
+
 
 def bug() -> int:
     """Say that asink itself failed, with the traceback, for the exception being handled."""
@@ -739,25 +784,22 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):  # a character the output can't hold, as cp1252 in a pipe on Windows, is escaped
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
+    # argparse lists commands in one group, so DESCRIPTION has them instead.
     parser = argparse.ArgumentParser(
-        prog="asink",
-        description="Write AI coding agents once in .asink/agents.toml and copy them into the format each coding tool reads.",
+        prog="asink", usage="asink [-h] [-V] <command> ...", description=DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("-V", "--version", action="version", version=f"asink {__version__}", help="show asink's version")
-    commands = parser.add_subparsers(dest="command", metavar="<command>", title="commands")
+    commands = parser.add_subparsers(dest="command", metavar="<command>", prog="asink", help=argparse.SUPPRESS)
     home = argparse.ArgumentParser(add_help=False)
     home.add_argument("--global", dest="home", action="store_true", help="for the agents in ~/.asink/agents.toml, which every project gets")
-    init_command = commands.add_parser("init", parents=[home], help="choose your tools, add sync hooks to their settings, then sync")
+    init_command = commands.add_parser("init", parents=[home])
     init_command.add_argument("--tools", metavar="NAMES", help=f"comma-separated, instead of checkboxes: {','.join(TOOLS)}")
-    sync_command = commands.add_parser("sync", parents=[home], help="copy the agents in .asink/agents.toml into each tool's folder")
+    sync_command = commands.add_parser("sync", parents=[home])
     sync_command.add_argument("--hook", metavar="EVENT", help="for the tools' hooks, with the tool's event or antigravity: print nothing, or a problem as JSON for the AI and you, and exit 0")
-    commands.add_parser("import", parents=[home], help="put the agents already in your tools' folders in .asink/agents.toml, after you choose")
-    commands.add_parser("check", parents=[home], help="report on asink's files and the copies, and exit 1 if anything is wrong")
-    commands.add_parser("watch", parents=[home], help="sync on every change to .asink/agents.toml, or to a skill it copies, until Ctrl+C")
-    commands.add_parser("approve", parents=[home], help="approve the hooks in ~/.asink/agents.toml, after showing what changed")
-    upgrade_command = commands.add_parser("upgrade", help="upgrade asink to the newest version, or to VERSION")
+    for name in ("import", "check", "watch", "approve", "help"):
+        commands.add_parser(name, parents=[home] if name != "help" else [])
+    upgrade_command = commands.add_parser("upgrade")
     upgrade_command.add_argument("version", nargs="?", metavar="VERSION", help="such as 0.12.0")
-    commands.add_parser("help", help="show this help")
     args = parser.parse_args(argv)
     if args.command in (None, "help"):  # plain asink shows the help too, as uv and ruff do
         parser.print_help()
@@ -776,40 +818,48 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as error:
         return failed(error)
 
-    def add_rest(said: list[str]) -> int:
+    said = False  # whether anything has changed
+
+    def say(line: str) -> None:
+        nonlocal said
+        said = True
+        print(line)
+
+    def add_rest(before: list[str]) -> int:
         """Update the entries that run your hooks, then your MCP servers, then your permission rules, in your home folder only, and say
-        what changed, but for a file already said to be updated. By hand only, never from a hook."""
+        what changed, but for a file already said to be updated before. By hand only, never from a hook."""
         if not is_home(root):
             return 0
         lines, wrong = sync_gates(root)
         for line in lines:
-            if not line.startswith("updated ") or not {line, line.replace("updated", "wrote", 1)} & set(said):
-                print(shown(line, root))
+            if not line.startswith("updated ") or not {line, line.replace("updated", "wrote", 1)} & set(before):
+                say(shown(line, root))
         for problem in wrong:
             failed(ValueError(shown(problem, root)))
         changes, problems = sync_servers(root)
         for change in changes:
-            print(escaped(change))  # not shown(), which would write ~/ before an argument such as .config
+            say(escaped(change))  # not shown(), which would write ~/ before an argument such as .config
         for problem in problems:
             failed(ValueError(shown(problem, root)))
         changes, refused = sync_permissions(root)
         for change in changes:
-            print(change)
+            say(change)
         for problem in refused:
             failed(ValueError(problem))
         return 1 if problems or wrong or refused else 0
 
     root = None
     try:
-        root = Path.home() if getattr(args, "home", False) else find_root(Path.cwd())
+        # approve is only for your home folder, so it needs no --global.
+        root = Path.home() if getattr(args, "home", False) or args.command == "approve" else find_root(Path.cwd())
+        if args.command in ("import", "sync", "watch", "approve"):  # and check, in its report
+            _check_set_up(root)
         if args.command == "check":
             lines, ok = report(root)
             print("\n".join([*lines, *(f"note   {note}" for note in switched_off())]))  # which leaves ok as it is
             if not ok:
                 return 1
         elif args.command == "approve":
-            if not is_home(root):
-                raise ValueError("hooks go only in your home folder for now. Run asink approve --global.")
             code = approve()
             if not code:
                 review_codex(root)
@@ -820,6 +870,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "upgrade":
             upgrade(args.version)
         elif args.command == "init":
+            if is_home(root) and not args.home:
+                raise ValueError("this is your home folder. Go to your project and run asink init there. To set up every project at once, run asink init --global.")
             if args.tools is not None:
                 tools = [tool.strip() for tool in args.tools.split(",") if tool.strip()]
             elif sys.stdin.isatty() and sys.stdout.isatty():
@@ -830,8 +882,8 @@ def main(argv: list[str] | None = None) -> int:
             for change in changes:
                 print(shown(change, root))
             code = add_rest(changes)
-            if note := import_note(root):
-                print(note)
+            if not code:  # or what's wrong is what to do next
+                print(shown(f"asink is set up in {_where(root)}. {next_step(root)}".rstrip(), root))
             return code
         elif args.command == "import":
             import_agents(root)
@@ -839,13 +891,15 @@ def main(argv: list[str] | None = None) -> int:
             changes = sync(root)
             if not args.hook:  # a hook prints only JSON, which some tools insist on
                 for change in changes:
-                    print(shown(change, root))
+                    say(shown(change, root))
                 changes, problems = _sync_hooks(root) if is_home(root) else ([], [])  # by hand only, never from a hook
                 for change in changes:
-                    print(shown(change, root))
+                    say(shown(change, root))
                 for problem in problems:
                     failed(ValueError(shown(problem, root)))
                 code = add_rest(changes) or (1 if problems else 0)
+                if not said and not code:
+                    print(shown(in_sync(root), root))
                 for note in switched_off():
                     print(f"note: {note}")
                 return code

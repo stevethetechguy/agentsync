@@ -1147,7 +1147,7 @@ def test_a_missing_agents_toml_is_an_error_even_with_local_agents(tmp_path):
     write(root / ".asink/agents.local.toml", NOTES)
     sync(root)
     (root / ".asink/agents.toml").unlink()
-    with pytest.raises(FileNotFoundError, match=r"no \.asink/agents\.toml"):
+    with pytest.raises(FileNotFoundError, match=r"no \.asink/agents\.toml in .+ Run asink init first\."):
         sync(root)
     assert all((root / rel).exists() for rel in copies("demo-builder"))  # nothing removed
 
@@ -1436,7 +1436,8 @@ def test_a_hand_edited_copy_stops_sync_and_check(tmp_path):
     make_project(tmp_path, BUILDER.replace("You build things.", "You build more."))
 
     for command in (sync, check):
-        with pytest.raises(ValueError, match=r"^\.claude/agents/demo-builder\.md was edited by hand, so asink won't overwrite it\."):
+        with pytest.raises(ValueError, match=r"^\.claude/agents/demo-builder\.md was edited after asink wrote it\. To keep the change, make it in "
+                           r"\.asink/agents\.toml\. Then delete the copy and run asink sync\.$"):
             command(root)
     assert "deploy to production" in copy.read_text()
 
@@ -1451,7 +1452,21 @@ def test_several_hand_edited_copies_are_named_together(tmp_path):
     for rel in copies("demo-builder")[:2]:
         (root / rel).write_text((root / rel).read_text() + "edit\n")
     make_project(tmp_path, BUILDER.replace("You build things.", "You build more."))
-    with pytest.raises(ValueError, match="were edited by hand, so asink won't overwrite them.*delete those copies"):
+    with pytest.raises(ValueError, match=r"were edited after asink wrote them\. To keep the changes, make them in \.asink/agents\.toml\. Then delete those copies"):
+        sync(root)
+
+
+@pytest.mark.parametrize("edited, sources", [
+    ([".claude/agents/notes.local.md"], ".asink/agents.local.toml"),
+    ([".claude/agents/demo-builder.md", ".codex/agents/notes.local.toml"], ".asink/agents.toml and .asink/agents.local.toml"),
+])
+def test_the_error_for_an_edited_copy_names_only_the_file_it_came_from(tmp_path, edited, sources):
+    root = make_project(tmp_path, BUILDER)
+    write(root / ".asink/agents.local.toml", agent_with("", "notes"))
+    sync(root)
+    for rel in edited:
+        (root / rel).write_text((root / rel).read_text() + "edit\n")
+    with pytest.raises(ValueError, match=rf"in {re.escape(sources)}\. Then delete"):
         sync(root)
 
 
@@ -1463,7 +1478,7 @@ def test_a_copy_whose_fingerprint_doesnt_match_counts_as_edited_by_hand(tmp_path
     edited = re.sub(r"Fingerprint: \w+", f"Fingerprint: {fingerprint}", copy.read_text()) + "Also deploy to production.\n"
     copy.write_text(edited)
     for command in (sync, check):
-        with pytest.raises(ValueError, match=r"^\.claude/agents/demo-builder\.md was edited by hand"):
+        with pytest.raises(ValueError, match=r"^\.claude/agents/demo-builder\.md was edited after asink wrote it"):
             command(root)
     assert copy.read_text() == edited
 
@@ -1475,7 +1490,7 @@ def test_a_hand_edit_that_looks_like_a_merge_conflict_is_kept(tmp_path):
     copy = root / ".claude/agents/demo-builder.md"
     edited = copy.read_text().replace("You build things.", "<<<<<<< HEAD\nYou build things.\n=======\nYou build things by hand.\n>>>>>>> mine")
     copy.write_text(edited)
-    with pytest.raises(ValueError, match="edited by hand"):
+    with pytest.raises(ValueError, match="was edited after asink wrote it"):
         sync(root)
     assert copy.read_text() == edited
 
@@ -2118,7 +2133,7 @@ def test_sync_global_by_hand_rewrites_asinks_global_hooks_where_they_are(home, m
     assert commands[".codex/hooks.json PostToolUse"] == [entries._hook_command(home, ".codex/hooks.json", "PostToolUse")]
     assert commands[".gemini/config/hooks.json PostToolUse"] == [entries._hook_command(home, paths.GROUPED_HOOK_FILE, "antigravity")]
     assert cli.main(["sync", "--global"]) == 0
-    assert capsys.readouterr() == ("", "")
+    assert capsys.readouterr() == ("Already in sync: 1 agent.\n", "")
     assert cli.main(["check", "--global"]) == 1  # for the hook you took out, which init adds back
     assert capsys.readouterr().out.splitlines()[-1].startswith("error  asink's hooks in ~/.claude/settings.json aren't the ones asink init --global adds")
 
@@ -2512,7 +2527,7 @@ def test_your_home_has_no_local_agents_or_gitignore(home):
 def test_global_errors_name_the_global_command(home, capsys):
     (home / "agents").mkdir()  # a folder of your own, not one an earlier asink made
     assert cli.main(["sync", "--global"]) == 1
-    assert capsys.readouterr().err == "asink: no ~/.asink/agents.toml in ~. Run asink init --global first.\n"
+    assert capsys.readouterr().err == "asink: asink isn't set up in your home folder. To set up every project at once, run asink init --global. For one project, run asink init there.\n"
     write(home / ".asink/agents.toml", "")
     assert cli.main(["check", "--global"]) == 1
     assert "Run asink init --global to choose your tools." in capsys.readouterr().out
@@ -2707,6 +2722,9 @@ def test_a_path_in_your_home_folder_in_any_error_is_shown_from_there(home, monke
     (project / ".asink/agents.toml").unlink()
     reply = json.loads(run_hook(project, monkeypatch, capsys, "SessionStart").out)["systemMessage"]
     assert reply == "asink: no .asink/agents.toml in ~/code/project. Run asink init first."
+    (project / ".asink/config.toml").unlink()
+    reply = json.loads(run_hook(project, monkeypatch, capsys, "SessionStart").out)["systemMessage"]
+    assert reply == "asink: asink isn't set up in ~/code/project. Run asink init here, or go to the project where you did."
 
 
 @pytest.mark.parametrize("command", [["sync"], ["check"], ["init", "--tools", "claude-code"], ["sync", "--hook", "SessionStart"], ["sync", "--hook", "antigravity"]])
@@ -4012,7 +4030,7 @@ def test_hook_tells_the_ai_about_a_copy_edited_by_hand(tmp_path, monkeypatch, ca
     with (root / ".claude/agents/demo-builder.md").open("a") as copy:
         copy.write("Also run the linter.\n")
     reply = json.loads(run_hook(root, monkeypatch, capsys).out)
-    assert ".claude/agents/demo-builder.md was edited by hand" in reply["hookSpecificOutput"]["additionalContext"]
+    assert ".claude/agents/demo-builder.md was edited after asink wrote it" in reply["hookSpecificOutput"]["additionalContext"]
     assert "Also run the linter." in (root / ".claude/agents/demo-builder.md").read_text()
 
 
@@ -4083,7 +4101,7 @@ def test_output_a_character_cant_be_written_in_is_escaped_not_an_error(tmp_path)
     env = {**os.environ, "PYTHONIOENCODING": "cp1252", "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
     result = subprocess.run([sys.executable, "-m", "asink", "check"], cwd=project, env=env, capture_output=True)
     assert result.returncode == 1 and result.stderr == b""
-    assert result.stdout.decode("cp1252").startswith("error  no .asink/agents.toml in ~/\\u0141ukasz. Run asink init first.")
+    assert result.stdout.decode("cp1252").startswith("error  asink isn't set up in ~/\\u0141ukasz. Run asink init here, or")
 
 
 def test_cli_version_check_and_sync(tmp_path, monkeypatch, capsys):
@@ -4095,6 +4113,7 @@ def test_cli_version_check_and_sync(tmp_path, monkeypatch, capsys):
     assert cli.main(["sync"]) == 0
     capsys.readouterr()
     assert cli.main(["sync"]) == 0
+    assert capsys.readouterr().out == "Already in sync: 1 agent.\n"
     assert cli.main(["check"]) == 0
     assert capsys.readouterr().out == (
         "ok     .asink/agents.toml: 1 agent\n"
@@ -4141,14 +4160,63 @@ def test_cli_help(args, code, capsys):
     except SystemExit as exit:  # argparse's own -h and --help
         assert exit.code == code
     out = capsys.readouterr().out
-    assert out.startswith("usage: asink") and "init" in out and "check" in out
+    assert out.startswith("usage: asink")
+    start, also = out.split("Start here:")[1].split("\n\noptions:")[0].split("Also:")
+    assert [re.findall(r"^  (\w+) ", group, re.M) for group in (start, also)] == [["init", "import", "sync"], ["check", "watch", "approve", "upgrade"]]
+    assert all(len(line) <= 80 for line in out.splitlines())
     assert "install" not in out  # installing is for asink itself: uv tool install asink-cli
 
 
-def test_cli_reports_errors_without_a_traceback(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    assert cli.main(["sync"]) == 1
-    assert capsys.readouterr().err.startswith("asink: no .asink/agents.toml")
+@pytest.mark.parametrize("command", ["sync", "check", "import", "watch"])
+def test_before_init_every_command_says_so_once_and_changes_nothing(home, monkeypatch, capsys, command):
+    (home / "shop").mkdir()
+    monkeypatch.chdir(home / "shop")
+    monkeypatch.setattr(cli, "watch", lambda root: pytest.fail("it went on"))
+    assert cli.main([command]) == 1
+    said = "".join(capsys.readouterr())
+    assert said.partition(" ")[2].strip() == "asink isn't set up in ~/shop. Run asink init here, or go to the project where you did."
+    assert [*(home / "shop").iterdir()] == []
+
+
+def test_init_in_your_home_folder_needs_global(home, monkeypatch, capsys):
+    monkeypatch.chdir(home)
+    monkeypatch.setattr(cli, "ask_tools", lambda current: pytest.fail("asked"))
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    for command in (["init"], ["init", "--tools", "codex"]):
+        assert cli.main(command) == 1
+        assert capsys.readouterr().err == ("asink: this is your home folder. Go to your project and run asink init there. "
+                                           "To set up every project at once, run asink init --global.\n")
+    assert [*home.iterdir()] == []
+
+
+def test_init_and_sync_always_say_how_things_stand(home, monkeypatch, capsys):
+    def said(*command):
+        assert cli.main([*command]) == 0
+        return capsys.readouterr().out
+
+    project = home / "shop"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    ending = "asink is set up in ~/shop. Next, add an agent to .asink/agents.toml, then run asink sync.\n"
+    assert said("init", "--tools", "claude-code").endswith(f"\n{ending}") and said("init") == ending
+    assert said("sync") == "No agents yet. Add one to .asink/agents.toml, then run asink sync.\n"
+    write(project / ".asink/agents.toml", BUILDER)
+    assert said("sync") == "wrote .claude/agents/demo-builder.md\n" and said("sync") == "Already in sync: 1 agent.\n"
+    write(project / ".asink/agents.local.toml", agent_with("", "notes"))
+    assert "Already" not in said("sync") and said("sync") == "Already in sync: 2 agents.\n"
+    assert said("init") == "asink is set up in ~/shop.\n"  # with no next step
+    (project / ".asink/agents.local.toml").unlink()
+    write(project / ".asink/agents.toml", "[skills]\ncopy = false\n")  # asink has a use without agents
+    assert "removed" in said("sync") and said("sync") == "Already in sync.\n"
+    assert said("sync", "--hook", "SessionStart") == ""
+
+
+def test_init_and_sync_global_always_say_how_things_stand(home, capsys):
+    ending = "asink is set up in your home folder. Next, add an agent to ~/.asink/agents.toml, then run asink sync --global.\n"
+    assert cli.main(["init", "--global", "--tools", "claude-code"]) == 0 and capsys.readouterr().out.endswith(f"\n{ending}")
+    assert cli.main(["sync", "--global"]) == 0
+    assert capsys.readouterr().out == "No agents yet. Add one to ~/.asink/agents.toml, then run asink sync --global.\n"
 
 
 # Release files agree on the version.

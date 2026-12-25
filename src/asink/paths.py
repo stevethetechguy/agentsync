@@ -110,7 +110,7 @@ def _yours(path: Path) -> bool:
 
 def is_home(root: Path) -> bool:
     """Whether root is your home folder, which holds the agents for every project: asink
-    init --global, or any command run there. It has no agents.local.toml, since nothing
+    init --global, or any other command run there. It has no agents.local.toml, since nothing
     there is committed, and its hooks run asink sync --global, so they work in any project."""
     return root.resolve() == Path.home().resolve()
 
@@ -179,6 +179,11 @@ def _from_home(path: Path) -> str:
         if path.is_relative_to(home):
             return Path("~", path.relative_to(home)).as_posix()  # ~ for your home folder itself
     return path.as_posix()
+
+
+def _where(root: Path) -> str:
+    """root, for a message."""
+    return "your home folder" if is_home(root) else _from_home(root)
 
 
 def _message(error: Exception) -> str:
