@@ -82,7 +82,7 @@ Commit `.asink/`, the copies and the settings files `init` changed, so every too
 | Your own hooks, on macOS and Linux | yes | yes | no | Terminal UI | yes |
 | Permissions | yes | no `allow` | yes | Terminal UI | CLI, no `allow` |
 
-To limit an agent, list what it can do: `can = ["read"]` for one that only reads, or `can = ["read", "shell"]` for one that also runs commands. With `shell`, a command can still change files and reach the network. Where a tool can't enforce that, asink stops with an error. An agent with no limits can use every tool its session has. [More on limits, models and local agents](https://github.com/stevethetechguy/asink-cli/blob/main/docs/agents.md). Grok Build's limits have gaps: it also reads Claude Code's copies, without all their limits, and a limit has no effect when a whole session runs as that agent.
+To limit an agent, list what it can do: `can = ["read"]` for one that only reads, or `can = ["read", "shell"]` for one that also runs commands. With `shell`, a command can still change files and reach the network. In Claude Code, `"agents"` lets it start other agents, each with its own limits. Where a tool can't enforce that, asink stops with an error. An agent with no limits can use every tool its session has. [More on limits, models and local agents](https://github.com/stevethetechguy/asink-cli/blob/main/docs/agents.md). Grok Build's limits have gaps: it also reads Claude Code's copies, without all their limits, and a limit has no effect when a whole session runs as that agent.
 
 ## More than agents
 

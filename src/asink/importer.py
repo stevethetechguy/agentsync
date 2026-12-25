@@ -38,15 +38,19 @@ IGNORED = {
 }
 # The tools of GRANTS that make each word give nothing new: all of any one set. Any one that edits can change every file, but fetching isn't searching.
 ENOUGH = {
-    "claude": {"read": [{"Read"}], "edit": [{"Edit"}, {"Write"}], "shell": [{"Bash"}], "web": [{"WebFetch", "WebSearch"}]},  # PowerShell isn't everywhere
+    "claude": {"read": [{"Read"}], "edit": [{"Edit"}, {"Write"}], "shell": [{"Bash"}], "web": [{"WebFetch", "WebSearch"}],  # PowerShell isn't everywhere
+               "agents": [{"Agent"}]},
     "gemini": {
         "read": [{"read_file"}, {"read_many_files"}], "edit": [{"write_file"}, {"replace"}], "shell": [{"run_shell_command"}],
         "web": [{"google_web_search", "web_fetch"}],
     },
 }
 MOST_NOTES, MOST_NAME = 1000, 64  # characters in an agent's line before its files, all of which are shown, and in its name, for its files' names
-EVERY = {"read": "file", "edit": "file", "shell": "command", "web": "site"}  # what Claude Code allows, whatever is in brackets after a tool's name
-DOES = {"edit": "edit files", "shell": "run commands", "web": "use the web"}  # what each word lets an agent do, for its line
+EVERY = {"read": "file", "edit": "file", "shell": "command", "web": "site", "agents": "agent"}  # what Claude Code allows, whatever is in brackets after a tool's name
+DOES = {"edit": "edit files", "shell": "run commands", "web": "use the web", "agents": "start other agents"}  # what each word lets an agent do, for its line
+OLDER = {"claude": {"Task": "Agent"}, "gemini": {}}  # older names that a tool still takes, and what asink writes
+# What "Bash(git *)" and "Agent(worker)" don't do in Grok Build, which reads Claude Code's folder too, but knows only the plain names.
+IN_GROK = {"shell": "gives no shell", "agents": "starts no agents"}
 MCP_TOOL = {"claude": re.compile(r"mcp__(.+?)(?:__(.+))?"), "gemini": re.compile(r"mcp_([^_]+)_(.+)")}
 # A tool's name in a list. Claude Code splits text at commas and spaces too, but not in brackets.
 TOOL_NAME = {"claude": re.compile(r"[\w*.:-]+(?:\([^()]*\))?"), "gemini": re.compile(r"[\w*.-]+")}
@@ -321,7 +325,9 @@ def _limits(fmt: str, value: str | list[str], tools: list[str]) -> tuple[tuple[s
     parts = value if isinstance(value, list) else [value]
     if parts == ["*"]:
         return None, None, [], []
-    base = {name.partition("(")[0]: name for part in parts for name in TOOL_NAME[fmt].findall(part)}
+    names = [name for part in parts for name in TOOL_NAME[fmt].findall(part)]
+    plain = lambda name: OLDER[fmt].get(name, name)
+    base = {plain(name.partition("(")[0]): name for name in names}
     if "*" in base or not all(TOOL_NAMES[fmt].fullmatch(part) for part in parts):  # findall leaves out what it can't read
         raise ValueError("tools isn't a list asink can read. Write it as names, with commas between them.")
     grants, rest, can, mcp, more, changes = GRANTS[fmt], dict(base), [], {}, [], []
@@ -331,9 +337,8 @@ def _limits(fmt: str, value: str | list[str], tools: list[str]) -> tuple[tuple[s
             rest.pop(name)
             if "(" in base[name]:
                 changes.append(f"{_safe(_short(base[name]), chr(34))} already allows every {EVERY[word]} in Claude Code, and so would this")
-                # Grok Build reads Claude Code's folder, and knows only the plain name, so one of those in the list gives it a shell already.
-                if word == "shell" and "grok-build" in tools and not any(one in grants[word] for part in parts for one in TOOL_NAME[fmt].findall(part)):
-                    changes.append("in Grok Build it gives no shell today, and would")
+                if word in IN_GROK and "grok-build" in tools and not any(plain(one) in grants[word] for one in names):  # or it gives it there already
+                    changes.append(f"in Grok Build it {IN_GROK[word]} today, and would")
         can += [word] if listed and word != "read" else []
         if (listed or word == "read") and not any(way <= base.keys() for way in ENOUGH[fmt][word]):
             more += [name for name in grants[word] if name not in base]

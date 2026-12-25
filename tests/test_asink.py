@@ -215,9 +215,11 @@ def test_readonly_maps_to_each_tools_restriction(tmp_path):
         ".claude/agents/x.md": "7689cc1493f7", ".cursor/agents/x.md": "4273a93c0544", ".grok/agents/x.md": "4273a93c0544",
         ".gemini/agents/x.md": "b173c3571498",
     }),
+    ("can = ['read']\n", ["claude-code", "gemini-cli"], {".claude/agents/x.md": "7689cc1493f7", ".gemini/agents/x.md": "b173c3571498"}),
+    ("can = ['edit', 'shell', 'web']\nmcp = ['github']\n", ["claude-code", "gemini-cli"], {".claude/agents/x.md": "08c174f6585e", ".gemini/agents/x.md": "d6867ded363a"}),
 ])
-def test_an_agent_without_the_new_fields_gets_the_copies_0_15_1_wrote(tmp_path, fields, tools, fingerprints):
-    # Fingerprints from 0.15.1. Each covers its whole copy, so an upgrade changes no copy already committed.
+def test_an_agent_without_newer_fields_or_words_gets_the_copies_older_releases_wrote(tmp_path, fields, tools, fingerprints):
+    # Fingerprints from 0.15.1, and for can, from 0.19.0. Each covers its whole copy, so an upgrade changes no copy already committed.
     root = make_project(tmp_path, f"[agents.x]\n{fields}description = 'Use when: \"asked\".'\ninstructions = '''\nDo it.\n'''\n")
     set_tools(root, *tools)
     sync(root)
@@ -238,15 +240,20 @@ def agent_with(fields, name="x"):
     ("can = ['web']", "Read, Grep, Glob, WebFetch, WebSearch", "google_web_search web_fetch"),
     ("can = ['web', 'read', 'edit', 'web']", "Read, Grep, Glob, Edit, Write, NotebookEdit, WebFetch, WebSearch",
      "write_file replace google_web_search web_fetch"),  # in one order, each once, however it's written
+    ("can = ['agents']", "Read, Grep, Glob, Agent", None),  # None: Gemini CLI can't
+    ("can = ['agents', 'web', 'read', 'shell', 'edit']\nmcp = ['github']",
+     "Read, Grep, Glob, Edit, Write, NotebookEdit, Bash, PowerShell, WebFetch, WebSearch, Agent, mcp__github__*", None),
     ("readonly = true\nmcp = ['github', 'my-Server2', 'github']", "Read, Grep, Glob, mcp__github__*, mcp__my-Server2__*", "mcp_github_* mcp_my-Server2_*"),
     ("can = ['shell']\nmcp = ['github']", "Read, Grep, Glob, Bash, PowerShell, mcp__github__*", "run_shell_command mcp_github_*"),
     ("readonly = true\nmcp = []", "Read, Grep, Glob", ""),
 ])
 def test_limits_become_exact_tool_lists(tmp_path, fields, claude, gemini):
     root = make_project(tmp_path, agent_with(fields))
-    set_tools(root, "claude-code", "gemini-cli")
+    set_tools(root, "claude-code", *(["gemini-cli"] if gemini is not None else []))
     sync(root)
     assert frontmatter_value((root / ".claude/agents/x.md").read_text(), "tools") == claude
+    if gemini is None:
+        return
     names = ["read_file", "read_many_files", "list_directory", "glob", "grep_search", *gemini.split()]
     assert "\ntools:\n" + "".join(f"  - {name}\n" for name in names) + "model: inherit\n" in (root / ".gemini/agents/x.md").read_text()
     assert sync(root) == []
@@ -279,10 +286,13 @@ def test_a_tool_without_a_model_keeps_the_sessions(tmp_path):
 
 @pytest.mark.parametrize("tool, allowed, refused", [
     ("claude-code", ["readonly = true", "can = []", "can = ['edit']", "can = ['shell']", "can = ['web']", "can = ['edit', 'shell', 'web']",
-                     "readonly = true\nmcp = ['github', 'my_server']"], {}),
+                     "can = ['agents']", "readonly = true\nmcp = ['github', 'my_server']"], {}),
     ("gemini-cli", ["readonly = true", "can = []", "can = ['edit']", "can = ['shell']", "can = ['web']", "can = ['edit', 'shell', 'web']",
                     "readonly = true\nmcp = ['github']"], {
         "can = []\nmcp = ['github', 'my_server']": "keep an agent to an MCP server with _ in its name",
+        "can = ['agents']\nmcp = ['my_server']": "keep an agent to an MCP server with _ in its name",  # first, since taking "agents" out doesn't fix it
+        "can = ['agents']": "let an agent start other agents and keep its other limits",
+        "can = ['edit', 'shell', 'web', 'agents']": "let an agent start other agents and keep its other limits",
     }),
     ("grok-build", ["readonly = true", "can = ['web']", "can = ['web', 'read']", "readonly = true\nmcp = []", "can = ['web']\nmcp = []"], {
         "can = []": "keep an agent off the web",
@@ -292,16 +302,18 @@ def test_a_tool_without_a_model_keeps_the_sessions(tmp_path):
         "readonly = true\nmcp = ['github']": "keep an agent to the MCP servers it names",
         "can = ['web']\nmcp = ['github']": "keep an agent to the MCP servers it names",
         "can = []\nmcp = ['github']": "keep an agent to the MCP servers it names",  # first, since no change to can fixes it
+        "can = ['agents']": "keep an agent off the web",
+        "can = ['web', 'agents']": "let an agent start other agents and keep its other limits",
     }),
     ("codex", [], {
-        **{fields: "keep an agent from editing files" for fields in ("readonly = true", "can = []", "can = ['web']", "can = ['read', 'shell']")},
+        **{fields: "keep an agent from editing files" for fields in ("readonly = true", "can = []", "can = ['web']", "can = ['read', 'shell']", "can = ['agents']")},
         **{fields: "keep an agent off your MCP servers" for fields in (
             "can = ['edit']", "can = ['edit', 'shell', 'web']", "can = ['edit', 'shell', 'web']\nmcp = ['github']"
         )},
     }),
     ("antigravity", [], {
         fields: "keep an agent off your MCP servers"
-        for fields in ("readonly = true", "can = []", "can = ['web']", "can = ['edit', 'shell', 'web']", "readonly = true\nmcp = ['github']")
+        for fields in ("readonly = true", "can = []", "can = ['web']", "can = ['agents']", "can = ['edit', 'shell', 'web']", "readonly = true\nmcp = ['github']")
     }),
 ])
 def test_each_tool_takes_only_the_limits_it_can_enforce(tmp_path, tool, allowed, refused):
@@ -363,6 +375,18 @@ def test_grok_builds_copies_of_a_limited_agent_are_readonly(tmp_path):
     ("readonly = true\nmcp = ['a_b']", ["codex", "gemini-cli", "grok-build"],
      "Codex can't keep an agent from editing files, Gemini CLI can't keep one to an MCP server with _ in its name, and Grok Build can't "
      "keep one to the MCP servers it names, so x can't be readonly with mcp = [\"a_b\"] there. Delete the readonly and mcp lines, which removes all of x's limits."),
+    # Where "agents" is all a tool lacks, taking it out keeps the other limits.
+    ("can = ['read', 'agents']", ["claude-code", "gemini-cli"],
+     "Gemini CLI can't let an agent start other agents and keep its other limits, so x can't be held to can = [\"read\", \"agents\"] there. "
+     'Leave it out with tools = ["claude-code"]. Or take "agents" out of can. Or delete the can line, which removes all of x\'s limits.'),
+    ("can = ['web', 'agents']", ["gemini-cli", "grok-build"],
+     "Gemini CLI can't let an agent start other agents and keep its other limits, and Grok Build can't let one start other agents and keep its other limits, "
+     "so x can't be held to can = [\"web\", \"agents\"] there. Take \"agents\" out of can, or delete the can line, which removes all of x's limits."),
+    ("can = ['agents']", list(cli.TOOLS),
+     "Codex can't keep an agent from editing files, Gemini CLI can't let one start other agents and keep its other limits, Grok Build can't keep one off the web, "
+     "and Antigravity can't keep one off your MCP servers, so x can't be held to can = [\"agents\"] there. "
+     'Leave them out with tools = ["claude-code"]. Or to keep Gemini CLI, take "agents" out of can. Or delete the can line, which removes all of x\'s limits. '
+     "Without its own copy, Grok Build can still load x's Claude Code copy, without all its limits."),
     # The list keeps an agent's tools that aren't in config.toml, but only those that could take it.
     ("readonly = true\ntools = ['antigravity', 'gemini-cli', 'codex', 'claude-code']", ["claude-code", "codex"],
      "Codex can't keep an agent from editing files, so x can't be readonly there. Leave it out with tools = [\"gemini-cli\", \"claude-code\"], or delete the readonly line, which removes all of x's limits."),
@@ -581,8 +605,8 @@ def test_instructions_get_a_final_newline():
     *((f"[agents.x]\ndescription = 'd'\ninstructions = 'i'\n{fields}\n", rf"^\.asink/agents\.toml: \[agents\.x\]: {re.escape(message)}$") for fields, message in [
         ("can = 'edit'", 'can must be a list of words, such as ["read", "shell"]'),
         ("can = [1]", 'can must be a list of words, such as ["read", "shell"]'),
-        ("can = ['write']", 'can has "write". The words are read, edit, shell and web, and reading is always allowed. ' + source.NEWER),
-        ("can = ['a\"b']", r'can has "a\"b". The words are read, edit, shell and web, and reading is always allowed. ' + source.NEWER),
+        ("can = ['write']", 'can has "write". The words are read, edit, shell, web and agents, and reading is always allowed. ' + source.NEWER),
+        ("can = ['a\"b']", r'can has "a\"b". The words are read, edit, shell, web and agents, and reading is always allowed. ' + source.NEWER),
         ("readonly = true\ncan = []", "has both readonly and can. Delete the readonly line: can already sets the limits."),
         ("readonly = false\ncan = []", "has both readonly and can. Delete the readonly line: can already sets the limits."),
         ("can = []\nmcp = 'github'", 'mcp must be a list of MCP server names, such as ["github"]'),
@@ -627,7 +651,7 @@ def test_bad_files_explain_the_problem(text, message):
     *((f"description = 'd'\ninstructions = 'i'\n{key} = 'd'", f"unknown field '{key}'. The fields are description, readonly, can, mcp, model, tools, instructions. {source.NEWER}")
       for key in ("descriptions", "prompt", "reason")),
     *((f"description = 'd'\ninstructions = 'i'\ntools = {tools}", "tools lists coding tools, such as claude-code. For what the agent can do, use can.")
-      for tools in ("['Read']", "['Read', 'Bash(git *)', 'web', 'grep_search']", "['claude-code', 'edit']")),
+      for tools in ("['Read']", "['Read', 'Bash(git *)', 'web', 'grep_search']", "['claude-code', 'edit']", "['Agent']")),
 ])
 def test_a_likely_mistake_is_one_problem_with_its_fix(fields, problem):
     with pytest.raises(ValueError) as error:

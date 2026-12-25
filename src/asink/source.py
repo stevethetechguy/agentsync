@@ -33,7 +33,7 @@ FIELDS = {  # in the order an agent lists them
 }
 REQUIRED = ["description", "instructions"]
 # What an agent can do beyond reading, as can lists it.
-WORDS = ("edit", "shell", "web")
+WORDS = ("edit", "shell", "web", "agents")
 ANTIGRAVITY_MODELS = ("inherit", "flash", "pro")
 NEWER = "If it's from a newer asink, run asink upgrade."  # ends an error for a name asink doesn't know, if it has no better hint
 
@@ -360,7 +360,7 @@ def _check_can(can: object, where: str) -> Iterator[str]:
         return
     for word in dict.fromkeys(can):
         if word not in (*WORDS, "read"):  # read is what every agent can do, so listing it changes nothing
-            yield f"{where}: can has {_safe(word, '"')}. The words are read, edit, shell and web, and reading is always allowed. {NEWER}"
+            yield f"{where}: can has {_safe(word, '"')}. The words are read, edit, shell, web and agents, and reading is always allowed. {NEWER}"
 
 
 def _check_mcp(mcp: object, where: str) -> Iterator[str]:
@@ -506,6 +506,7 @@ GRANTS = {
         "edit": ["Edit", "Write", "NotebookEdit"],
         "shell": ["Bash", "PowerShell"],
         "web": ["WebFetch", "WebSearch"],
+        "agents": ["Agent"],
         "mcp": "mcp__{}__*",
     },
     "gemini": {
@@ -513,11 +514,12 @@ GRANTS = {
         "edit": ["write_file", "replace"],
         "shell": ["run_shell_command"],
         "web": ["google_web_search", "web_fetch"],
+        "agents": [],  # it lets no agent start another
         "mcp": "mcp_{}_*",
     },
 }
 # What an agent's limits can ask of a tool: whether this agent's do, and how an error says a tool can't.
-# "one" stands for the agent. The last two come from mcp, and the others from readonly or can.
+# "one" stands for the agent. Those in MCP_ASKS come from mcp, and the others from readonly or can.
 ASKS: dict[str, tuple[Callable[[Agent], bool], str]] = {
     "no edits": (lambda agent: agent.readonly or agent.can is not None and "edit" not in agent.can, "keep {one} from editing files"),
     "edits or commands, but no MCP": (
@@ -527,19 +529,20 @@ ASKS: dict[str, tuple[Callable[[Agent], bool], str]] = {
     "no MCP": (lambda agent: agent.limited, "keep {one} off your MCP servers"),
     "some MCP": (lambda agent: bool(agent.mcp), "keep {one} to the MCP servers it names"),
     "MCP with _": (lambda agent: any("_" in server for server in agent.mcp or ()), "keep {one} to an MCP server with _ in its name"),
+    "agents": (lambda agent: "agents" in (agent.can or ()), "let {one} start other agents and keep its other limits"),
 }
 MCP_ASKS = ("some MCP", "MCP with _")
 # What each tool can't enforce, so an agent that asks it is an error there. A wrong gap here writes a copy that
 # looks limited but isn't, so each tool has a test. Checked by _check_limits before any copy is written. An error
-# gives a tool's first gap, so those that no change to can would fix come first.
+# gives a tool's first gap, so those that no change to can would fix come first, and "agents", which taking it out fixes, last.
 LIMITS = {
     "claude-code": (),
     # It can't withhold the web either, but no agent with limits gets past MCP servers.
     "codex": ("no edits", "no MCP"),
     # It reads mcp_github_x_* as the server github, so it can't be given a server named github_x.
-    "gemini-cli": ("MCP with _",),
-    # Its one limit, readonly, refuses edits, commands and MCP servers together, and leaves the web on.
-    "grok-build": ("some MCP", "edits or commands, but no MCP", "no web"),
+    "gemini-cli": ("MCP with _", "agents"),
+    # Its one limit, readonly, refuses edits, commands, MCP servers and starting agents together, and leaves the web on.
+    "grok-build": ("some MCP", "edits or commands, but no MCP", "no web", "agents"),
     # With any MCP server set up, it gives every agent every server, whatever the agent's tools say.
     "antigravity": ("no MCP",),
 }

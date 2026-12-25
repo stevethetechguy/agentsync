@@ -280,6 +280,8 @@ def test_grok_build_is_named_only_where_its_shell_is_new(tmp_path):
     assert "gives no shell" not in one(tmp_path, CLAUDE, md(fields="tools: Read(./src/**)"))[2]
     for plain in ("Bash, Bash(git *)", "Bash(git *), PowerShell"):  # which gives it a shell there today
         assert "gives no shell" not in one(tmp_path, CLAUDE, md(fields=f"tools: Read, {plain}"))[2]
+    for plain in ("Agent, Agent(worker)", "Task, Agent(worker)"):  # and these let it start agents
+        assert "starts no agents" not in one(tmp_path, CLAUDE, md(fields=f"tools: Read, {plain}"))[2]
 
 
 @pytest.mark.parametrize("name", ["reviewer.md", "code_review.md"])  # replaced by its copy, or removed
@@ -361,7 +363,11 @@ def test_import_does_not_load_the_checkbox_library_outside_a_terminal(tmp_path):
     (CLAUDE, "tools: [Read, Edit, Bash]", ("edit", "shell"), None),
     (CLAUDE, "tools:\n- Read\n- Write, WebFetch\n- WebSearch", ("edit", "web"), None),
     (CLAUDE, "tools: Read, Bash, PowerShell", ("shell",), None),
+    (CLAUDE, "tools: Read, Agent", ("agents",), None),
+    (CLAUDE, "tools: Read, Task", ("agents",), None),  # its older name
+    (CLAUDE, "tools: Read, Task, Agent, Bash", ("shell", "agents"), None),
     (CLAUDE, "tools: Read, mcp__demo, mcp__my_app__*, mcp__my_app__one", (), ("demo", "my_app")),
+    (GEMINI, "tools: [read_file, Task]", (), None),  # which isn't Agent there
     (GEMINI, "kind: local\ntools:\n  - read_file\n  - replace\n  - mcp_github_*", ("edit",), ("github",)),
 ])
 def test_a_list_that_can_keeps_starts_checked(tmp_path, rel, fields, can, mcp):
@@ -378,6 +384,9 @@ def test_a_list_that_can_keeps_starts_checked(tmp_path, rel, fields, can, mcp):
     (CLAUDE, "tools: Read, PowerShell", ("shell",), "would also get Bash"),  # which gives nothing where there's none
     (CLAUDE, "tools: Read, Bash(git *)", ("shell",), '"Bash(git *)" already allows every command in Claude Code, and so would this; in Grok Build it gives no shell today, and would'),
     (CLAUDE, "tools: Bash(git *, touch *), Read", ("shell",), '"Bash(git *, touch *)" already allows every command'),
+    *((CLAUDE, f"tools: Read, {name}(worker)", ("agents",), f'"{name}(worker)" already allows every agent in Claude Code, and so would this; in Grok Build it starts no agents today, and would')
+      for name in ("Agent", "Task")),
+    *((CLAUDE, f"tools: {name}", ("agents",), "would also get Read, Grep, Glob") for name in ("Agent", "Task")),
     (CLAUDE, "tools: Read(./src/**)", (), '"Read(./src/**)" already allows every file'),
     (CLAUDE, "tools: Read, mcp__demo__alpha", (), "would also get every tool of the MCP server demo"),
     (GEMINI, "tools: [read_file, web_fetch]", ("web",), "would also get google_web_search"),
@@ -432,7 +441,7 @@ def test_codexs_read_only_sandbox_says_how_to_keep_what_was_meant(tmp_path):
     assert not checked and says in line
 
 
-@pytest.mark.parametrize("fields, line", [("tools: Read", 'can = ["read"]'), ("tools: Read, Bash", 'can = ["read", "shell"]')])
+@pytest.mark.parametrize("fields, line", [("tools: Read", 'can = ["read"]'), ("tools: Read, Bash", 'can = ["read", "shell"]'), ("tools: Read, Task", 'can = ["read", "agents"]')])
 def test_an_agents_limits_are_written_as_the_docs_teach_them(tmp_path, monkeypatch, asked, fields, line):
     root = project(tmp_path, {CLAUDE: md(fields=fields)})
     monkeypatch.chdir(root)
@@ -445,6 +454,7 @@ def test_an_agents_limits_are_written_as_the_docs_teach_them(tmp_path, monkeypat
     ("tools: Read, Bash", "can read and run commands"),
     ("tools: Read, Edit, Bash, WebFetch, WebSearch", "can read, edit files, run commands and use the web"),
     ("tools: Read, Edit, mcp__a, mcp__b", "can read, edit files and use MCP: a, b"),
+    ("tools: Read, Agent", "can read and start other agents"),
 ])
 def test_what_an_agent_may_do_is_said_in_words(tmp_path, fields, says):
     assert f"{says}, so not in Codex" in one(tmp_path, CLAUDE, md(fields=fields))[2]
@@ -453,7 +463,7 @@ def test_what_an_agent_may_do_is_said_in_words(tmp_path, fields, says):
 @pytest.mark.parametrize("rel, fields, without", [
     (CLAUDE, "color: red\neffort: high\nskills:\n  - a\nmemory: user\nmcpServers: [a]", "color, effort, skills, memory, mcpServers"),
     (CLAUDE, "tools: Read, MultiEdit", "MultiEdit"),  # which gives nothing in Claude Code now
-    (CLAUDE, "tools: Read, Agent(helper), TaskList, mcp__*", "Agent, TaskList, \"mcp__*\""),
+    (CLAUDE, "tools: Read, TaskList, mcp__*", "TaskList, \"mcp__*\""),
     (GEMINI, "display_name: A\ntemperature: 0.2", "display_name, temperature"),
     (CURSOR, "is_background: true", "is_background"),
     (GROK, "color: red\neffort: low\nbackground: true", "color, effort, background"),
@@ -504,7 +514,7 @@ def test_models(tmp_path, model, becomes):
 
 @pytest.mark.parametrize("text, why", [
     *((md(fields=f"tools: {empty}".rstrip()), "tools is empty") for empty in ("", "[]", '""', "null", "~")),
-    *((md(fields=f"tools: {names}"), "tools has none that asink knows") for names in ("5", "false", "Nonsense", "read, bash", "MultiEdit", "Task", "mcp__*")),
+    *((md(fields=f"tools: {names}"), "tools has none that asink knows") for names in ("5", "false", "Nonsense", "read, bash", "MultiEdit", "TaskList", "mcp__*")),
     *((md(fields=f"tools: {names}"), "tools isn't a list asink can read") for names in (
         "Read; Bash", "Bash (git *)", '"!*"', '"?*"', '"(*)"', '"@*"', '["*", "$"]', '["!*"]', '["*", "*"]', '["Read", "$"]', '"Read!"', '"$Read, Bash"', "Read, *", "Bash(git", "Bash(a(b))",
     )),
