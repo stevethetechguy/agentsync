@@ -196,7 +196,7 @@ def plan(
         raise ValueError(
             f"{', '.join(map(_named, theirs))} {'has' if one else 'have'} no asink header, so asink won't overwrite {'it' if one else 'them'}. "
             + (f"Move or delete {'it' if one else 'them'}, then run {_command(root, 'import')} again." if originals else  # the agent may not be in agents.toml yet
-               f"Rename the agent in {SOURCE}, or move or delete {'the file' if one else 'those files'}, then run {_command(root, 'sync')}.")
+               f"Rename the agent in {SOURCE}, take it out of there, or move {'the file' if one else 'those files'} out, then run {_command(root, 'sync')}.")
         )
     edited = [rel for rel in [*writes, *stale] if generated(current.get(rel)) and edited_by_hand(current[rel])]
     if edited:
