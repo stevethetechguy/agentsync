@@ -90,7 +90,7 @@ Commit `.asink/`, the copies and the settings files `init` changed, so every too
 | Your own hooks, on macOS and Linux | yes | yes | no | Terminal UI | yes |
 | Permissions | yes | no `allow` | yes | Terminal UI | CLI, no `allow` |
 
-To limit an agent, list what it can do: `can = ["read"]` for one that only reads, or `can = ["read", "shell"]` for one that also runs commands. With `shell`, a command can still change files and reach the network. Where a tool can't enforce that, asink stops with an error. An agent with no limits can use every tool its session has. [More on limits, models and local agents](https://github.com/stevethetechguy/asink-cli/blob/main/docs/agents.md). Grok Build's limits have gaps: it also reads Claude Code's copies, without all their limits, and a limit has no effect when a whole session runs as that agent.
+To limit an agent, list what it can do: `can = ["read"]` for one that only reads, or `can = ["read", "shell"]` for one that also runs commands. With `shell`, a command can still change files and reach the network. In Claude Code, `"agents"` lets it start other agents, even ones with fewer limits, so it can get done what it can't do itself. Where a tool can't enforce that, asink stops with an error. An agent with no limits can use every tool its session has. [More on limits, models and local agents](https://github.com/stevethetechguy/asink-cli/blob/main/docs/agents.md). Grok Build's limits have gaps: it also reads Claude Code's copies, without all their limits, and a limit has no effect when a whole session runs as that agent.
 
 ## More than agents
 
@@ -108,7 +108,7 @@ asink can also share [skills](https://github.com/stevethetechguy/asink-cli/blob/
 
 ## Docs
 
-[Install](https://github.com/stevethetechguy/asink-cli/blob/main/docs/install.md) · [Agents](https://github.com/stevethetechguy/asink-cli/blob/main/docs/agents.md) · [Import](https://github.com/stevethetechguy/asink-cli/blob/main/docs/import.md) · [Every project](https://github.com/stevethetechguy/asink-cli/blob/main/docs/global.md) · [Skills](https://github.com/stevethetechguy/asink-cli/blob/main/docs/skills.md) · [MCP servers](https://github.com/stevethetechguy/asink-cli/blob/main/docs/mcp-servers.md) · [Hooks](https://github.com/stevethetechguy/asink-cli/blob/main/docs/hooks.md) · [Permissions](https://github.com/stevethetechguy/asink-cli/blob/main/docs/permissions.md) · [Files](https://github.com/stevethetechguy/asink-cli/blob/main/docs/files.md) · [Commands](https://github.com/stevethetechguy/asink-cli/blob/main/docs/commands.md)
+[Install](https://github.com/stevethetechguy/asink-cli/blob/main/docs/install.md) · [Agents](https://github.com/stevethetechguy/asink-cli/blob/main/docs/agents.md) · [Import](https://github.com/stevethetechguy/asink-cli/blob/main/docs/import.md) · [Open models](https://github.com/stevethetechguy/asink-cli/blob/main/docs/open-models.md) · [Every project](https://github.com/stevethetechguy/asink-cli/blob/main/docs/global.md) · [Skills](https://github.com/stevethetechguy/asink-cli/blob/main/docs/skills.md) · [MCP servers](https://github.com/stevethetechguy/asink-cli/blob/main/docs/mcp-servers.md) · [Hooks](https://github.com/stevethetechguy/asink-cli/blob/main/docs/hooks.md) · [Permissions](https://github.com/stevethetechguy/asink-cli/blob/main/docs/permissions.md) · [Files](https://github.com/stevethetechguy/asink-cli/blob/main/docs/files.md) · [Commands](https://github.com/stevethetechguy/asink-cli/blob/main/docs/commands.md)
 
 ## Contributing
 

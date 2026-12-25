@@ -246,6 +246,9 @@ def _check_limits(agents: list[Agent], tools: list[str]) -> Iterator[str]:
         fixes = [f"leave {'it' if len(unmet) == 1 else 'them'} out with tools = {json.dumps(rest)}"] if rest else []
         if unmet.get("grok-build") == ["no web"]:  # so with the web, it could enforce the rest
             fixes.append(f"to keep Grok Build, use can = {json.dumps([*agent.written, 'web'])}, which allows the web in every tool")
+        if only := [tool for tool, asks in unmet.items() if asks == ["agents"]]:  # so without it, these could enforce the rest
+            keep = f"to keep {' and '.join(TOOLS[tool][0] for tool in only)}, " if len(only) < len(unmet) else ""
+            fixes.append(f'{keep}take "agents" out of can')
         fix = ", or ".join([*fixes, drop]) if len(fixes) < 2 else f"{fixes[0]}. Or {fixes[1]}. Or {drop}"  # last, as it keeps no limit
         if "grok-build" in unmet and "claude-code" in rest and "claude-code" in tools:  # it reads .claude/agents/ too
             fix += f". Without its own copy, Grok Build can still load {agent.name}'s Claude Code copy, without all its limits"

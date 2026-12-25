@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from .paths import FLAT_HOOK_FILE, HOOK_FILES, TOOLS, _apply, _check_way, _contents, _from_home, _inside, _is_link, _message, _named, _remove, _short, _start, check_version, escaped, project_here, shown
-from .source import NAME, SOURCE, WINDOWS_DEVICE, _read_source, _safe, check_tools, parse_sections
+from .source import NAME, NEWER, SOURCE, WINDOWS_DEVICE, _read_source, _safe, check_tools, parse_sections
 
 WINDOWS = os.name == "nt"  # where hooks don't run yet: finding your home folder there without the environment isn't settled
 SCRIPTS = ".asink/hooks"  # the files your hooks run
@@ -118,15 +118,15 @@ def parse_hooks(text: str) -> list[Hook]:
             raise ValueError(f"{where}: must be a section, with fields on the lines below it")
         for key in fields:
             if key not in HOOK_FIELDS:
-                raise ValueError(f"{where}: unknown field {_safe(key, "'")}. The fields are {', '.join(HOOK_FIELDS)}.")
+                raise ValueError(f"{where}: unknown field {_safe(key, "'")}. The fields are {', '.join(HOOK_FIELDS)}. {NEWER}")
         event, actions, run, timeout = fields.get("event"), fields.get("actions"), fields.get("run"), fields.get("timeout", TIMEOUT)
         if event != EVENT:
-            raise ValueError(f"{where}: event must be {EVENT}. {', '.join(LATER_EVENTS[:-1])} and {LATER_EVENTS[-1]} aren't built yet.")
+            raise ValueError(f"{where}: event must be {EVENT}. {', '.join(LATER_EVENTS[:-1])} and {LATER_EVENTS[-1]} aren't built yet. {NEWER}")
         if not isinstance(actions, list) or not actions or not all(isinstance(action, str) for action in actions):
             raise ValueError(f'{where}: {EVENT} needs actions, such as actions = ["{ACTION}"]')
         for action in actions:
             if action != ACTION:
-                raise ValueError(f"{where}: actions has {_safe(action, '"')}. A hook can watch only {ACTION} for now. {' and '.join(LATER_ACTIONS)} aren't built yet.")
+                raise ValueError(f"{where}: actions has {_safe(action, '"')}. A hook can watch only {ACTION} for now. {' and '.join(LATER_ACTIONS)} aren't built yet. {NEWER}")
         if not isinstance(run, list) or not run or not all(isinstance(item, str) and "\0" not in item for item in run) or not run[0].strip():
             raise ValueError(f'{where}: run must be a list: the program, then its arguments, such as ["python3", "-I", "-B", "{SCRIPTS}/check.py"]')
         if type(timeout) is not int or not 1 <= timeout <= MOST_TIMEOUT:  # True is an int too

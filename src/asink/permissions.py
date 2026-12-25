@@ -15,7 +15,7 @@ from .entries import _read_settings, _settings, _settings_text
 from .hooks import ai_mark, by_hand, own_terminal
 from .mcp import _has_secret, _secret_name
 from .paths import TOOLS, _apply, _check_way, _command, _inside, _message, _named, _read, _short, escaped, shown, tighten
-from .source import NAME, NOT_SHOWN, SOURCE, WINDOWS_DEVICE, _read_source, _safe, check_tools, has_key, load_config, load_toml, parse_sections, random_looking
+from .source import NAME, NEWER, NOT_SHOWN, SOURCE, WINDOWS_DEVICE, _read_source, _safe, check_tools, has_key, load_config, load_toml, parse_sections, random_looking
 
 STRICTNESS = {"allow": 0, None: 1, "ask": 2, "deny": 3}  # None: no rule, so the tool decides
 KINDS = ("deny", "ask", "allow")  # the strictest first, which wins in every tool when rules overlap
@@ -99,7 +99,7 @@ def parse_permissions(text: str) -> list[Permissions]:
             raise Problem(f"{where}: must be a section, with fields on the lines below it. Commands go in allow, ask or deny.")
         for key in fields:
             if key not in FIELDS:
-                raise Problem(f"{where}: unknown field {_safe(key, "'")}. The fields are {', '.join(FIELDS)}.")
+                raise Problem(f"{where}: unknown field {_safe(key, "'")}. The fields are {', '.join(FIELDS)}. {NEWER}")
         for kind in KINDS:
             _check_commands(kind, fields.get(kind, []), where)
         if not any(fields.get(kind) for kind in KINDS):
@@ -150,7 +150,7 @@ def _check_partial(partial: object, where: str) -> None:
         raise Problem(f'{where}: partial must be a list of tools, such as ["grok-build"]')
     for tool in partial:
         if tool not in TOOLS:
-            raise Problem(f"{where}: partial has unknown tool {_safe(tool, "'")}. It can have {' and '.join(GAPS)}.")
+            raise Problem(f"{where}: partial has unknown tool {_safe(tool, "'")}. It can have {' and '.join(GAPS)}. {NEWER}")
         if tool not in GAPS:
             raise Problem(f"{where}: partial has {tool}, which has no gap to accept, since {TOOLS[tool][0]} takes every rule here. Take it out of partial.")
 
