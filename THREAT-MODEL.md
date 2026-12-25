@@ -125,7 +125,7 @@ Your own hooks are in your home folder only. They run before a shell command, an
 
 | Threat | Mitigation | Status |
 |---|---|---|
-| A project holds a program with the name of one of these, and asink runs it instead | From 0.17.0, asink looks only in the full paths on your `PATH`, never in the current folder, and on Windows takes only a `.exe`. Another folder of the project still counts if its full path is on your `PATH`. The command `asink upgrade` prints on Windows has the program's full path too, since cmd looks in the current folder first. If there's no way to write it that works in both cmd and PowerShell, asink says to run the command outside a project. | Partly |
+| A project holds a program with the name of one of these, and asink runs it instead | From 0.17.0, asink looks only in the full paths on your `PATH`, never in the current folder, and on Windows takes only a `.exe`. Another folder of the project still counts if its full path is on your `PATH`. The command `asink upgrade` prints on Windows has the program's full path too, since cmd looks in the current folder first. If there's no way to write it that works in both cmd and PowerShell, or the program is pipx and its path needs quotes, asink gives only its name, and says to run it in your home folder. | Partly |
 
 ### Permissions (B8)
 

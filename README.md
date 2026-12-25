@@ -32,8 +32,16 @@ The second sync changed no files.
 
 ## Installation
 
+With [uv](https://docs.astral.sh/uv/):
+
 ```sh
-uv tool install --python 3.14 asink-cli    # or: pipx install --python 3.14 asink-cli
+uv tool install --python 3.14 asink-cli
+```
+
+Or with [pipx](https://pipx.pypa.io):
+
+```sh
+pipx install --python 3.14 asink-cli
 ```
 
 It runs on macOS, Linux and Windows. Keep the `--python 3.14`: on an older Python, such as 3.12.10, you can get an old asink without a word. uv downloads Python 3.14 if you don't have it. [More on installing](https://github.com/stevethetechguy/asink-cli/blob/main/docs/install.md)

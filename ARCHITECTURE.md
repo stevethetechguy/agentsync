@@ -741,7 +741,7 @@ The problems in an agents file, and in the skills, are raised together as one `P
 | Global Python (0.15.1) | `your global hooks would run <python> -I -m asink, and that gave <what it printed>, not asink 0.15.1. <how to install asink>` |
 | Limits and links (0.16.0) | See below. |
 | Hooks | See [Hooks](#hooks). A blocked call's reason: `<the script's reason> (asink hook no-force-push)`. asink's deadline: `asink ran out of time before the tool's limit (asink hook no-force-push)`. Hooks that aren't approved: `asink's hooks changed since you approved them on this machine. Ask the user to run asink sync --global, then asink approve --global, in a terminal. Don't run them yourself.` A script that's gone says to put it back, or to take the hook out. |
-| Upgrade | `couldn't reach PyPI for asink's versions: <reason>`. On Windows: `nothing changed, since Windows can't replace asink while it runs. To go from <version> to <version>, close your AI tools, whose hooks run asink too, then run this in cmd or PowerShell: <the installer's full path> tool install ...` |
+| Upgrade | `couldn't reach PyPI for asink's versions: <reason>`. On Windows: `nothing changed, since Windows can't replace asink while it runs. To go from <version> to <version>, close your AI tools, whose hooks run asink too, then run this in cmd or PowerShell:`, then each command on its own line. |
 
 ### 0.16.0: the new fields
 

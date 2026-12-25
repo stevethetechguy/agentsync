@@ -677,10 +677,10 @@ PYPI = "https://pypi.org/pypi/asink-cli/json"
 ISSUES = "https://github.com/stevethetechguy/asink-cli/issues"
 
 
-def upgrade(version: str | None = None, windows: bool = os.name == "nt") -> None:
-    """Install the newest asink, or the version named. A version PyPI doesn't have is an
+def upgrade(version: str | None = None, windows: bool = os.name == "nt") -> int:
+    """Install the newest asink, or the version named, and give the exit code. A version PyPI doesn't have is an
     error, and nothing changes. On Windows, uv and pipx can't replace asink's Python while it runs, and leave asink
-    broken, so there it's an error too, with the command to run once asink has exited."""
+    broken, so there it only says what to run once asink has exited, and gives 1."""
     import urllib.request  # only here, since it takes longer to load than most of asink
 
     try:
@@ -694,30 +694,38 @@ def upgrade(version: str | None = None, windows: bool = os.name == "nt") -> None
         raise ValueError(f"version {target} doesn't exist, so nothing changed. The newest is {newest}.")
     if target == __version__ or (not version and _release(newest) < _release(__version__)):
         print(f"asink {__version__} is already installed.")  # plain upgrade never goes back
-        return
+        return 0
     # uv and pipx each leave a file in the environment they install a tool into. The newest
     # goes in as @latest, which also drops a pin an earlier install left in uv's records, and
     # --refresh-package makes uv ask PyPI again, so a release from minutes ago isn't missed.
     if (Path(sys.prefix) / "uv-receipt.toml").exists():
         command = ["uv", "tool", "install", "--refresh-package", "asink-cli", f"asink-cli=={target}" if version else "asink-cli@latest"]
     elif (Path(sys.prefix) / "pipx_metadata.json").exists():
-        # install --force builds it again on pipx's own Python, which on Windows is often 3.12.10, too old for asink. upgrade keeps its Python.
-        command = ["pipx", "upgrade", "asink-cli"] if windows and not version else ["pipx", "install", "--force", f"asink-cli=={target}"]
+        command = ["pipx", "install", "--force", f"asink-cli=={target}"]
     else:
         raise ValueError(f"asink upgrades itself only when uv or pipx installed it. Run: pip install asink-cli=={target}")
     program = _find_program(command[0])  # by its full path, since Windows looks for a name in the current folder first
     if windows:
+        python = ["--python", f"3.{max(14, sys.version_info.minor)}"]
         if command[0] == "uv":  # so a second try works too, if a hook running just then broke the first, or uv could choose a Python too old for asink
-            command[3:3] = ["--python", f"3.{max(14, sys.version_info.minor)}"]
+            commands = [["tool", "install", *python, *command[3:]]]
+        elif version:  # not install --force, which ignores --python and can choose pipx's own, on Windows often 3.12.10, too old for asink
+            commands = [["uninstall", "asink-cli"], ["install", *python, f"asink-cli=={target}"]]
+        else:  # which keeps asink's Python
+            commands = [["upgrade", "asink-cli"]]
         pasted = program and _to_paste(program)  # the full path, since cmd looks in the current folder first too
-        where = "" if pasted else ", in a folder that isn't a project's"
-        raise ValueError(
-            f"nothing changed, since Windows can't replace asink while it runs. To go from {__version__} to {target}, close your AI tools, whose hooks "
-            f"run asink too, then run this in cmd or PowerShell{where}: {' '.join([pasted or command[0], *command[1:]])}"
+        if pasted and command[0] == "pipx" and '"' in pasted:  # started so from cmd, pipx.exe takes part of its own path for an argument
+            pasted = None
+        print(
+            f"asink: nothing changed, since Windows can't replace asink while it runs. To go from {__version__} to {target}, close your AI tools, whose hooks "
+            f"run asink too, then run this in cmd or PowerShell{'' if pasted else ', in your home folder'}:\n",
+            *(" ".join([pasted or command[0], *arguments]) for arguments in commands), sep="\n", file=sys.stderr,
         )
+        return 1
     print(f"asink {__version__} -> {target}: {' '.join(command)}", flush=True)
     if program is None or subprocess.run([program, *command[1:]]).returncode:
         raise ValueError(f"the upgrade didn't finish. Run it yourself: {' '.join(command)}")
+    return 0
 
 
 def _release(version: str) -> tuple[tuple[int, ...], int]:
@@ -828,7 +836,7 @@ def main(argv: list[str] | None = None) -> int:
             print(shown(f"Watching {SOURCE}. Press Ctrl+C to stop.", root), flush=True)
             watch(root)
         elif args.command == "upgrade":
-            upgrade(args.version)
+            return upgrade(args.version)
         elif args.command == "init":
             if args.tools is not None:
                 tools = [tool.strip() for tool in args.tools.split(",") if tool.strip()]

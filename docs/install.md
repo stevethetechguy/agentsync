@@ -29,34 +29,45 @@ asink runs on macOS, Linux and Windows, with Python 3.12.11 or later, but not 3.
 - **On 3.12.0 to 3.12.10,** uv and pipx install asink 0.14.1. That includes Ubuntu 24.04's 3.12.3, and 3.12.10, the last 3.12 with an installer on python.org.
 - **On 3.13.0 to 3.13.3,** as Ubuntu 25.04 has, pipx installs 0.14.1 too. uv installs this asink, since it checks only the lowest version asink needs, and every command then stops with a message that names your Python and the fix.
 
-To move an asink you have to Python 3.14, run one of these. `asink upgrade` can't, and `pipx install` changes nothing if asink is already there:
+To move an asink you have to Python 3.14, use the tool that installed it. `asink upgrade` can't, and `pipx install` changes nothing if asink is already there. With uv:
 
 ```sh
 uv tool install --python 3.14 --reinstall asink-cli
+```
+
+With pipx:
+
+```sh
 pipx reinstall --python 3.14 asink-cli
 ```
 
 ## Upgrading and uninstalling
 
+To get the newest version:
+
 ```sh
-asink upgrade                  # the newest version
-asink upgrade 0.13.0           # the version you name
-uv tool uninstall asink-cli    # or: pipx uninstall asink-cli
+asink upgrade
 ```
+
+To get the version you name, add it, as in `asink upgrade 0.18.0`. To remove asink, read [Uninstalling](#uninstalling) first.
 
 `asink upgrade` uses the tool that installed asink, uv or pipx. It looks for that tool only in the full paths on your PATH, never in the current folder, and on Windows only as `uv.exe` or `pipx.exe`. If it isn't there, asink prints the command for you to run. A version that doesn't exist is an error, and asink stays as it is. Plain `asink upgrade` never moves to an older version.
 
 ### On Windows
 
-There, `asink upgrade` changes nothing, since Windows can't replace asink while it runs. It gives you the command to run, and exits with 1 unless you already have that version. Close your AI tools and any `asink watch` first, since they run asink too. If the command fails, close them and run it again.
+There, `asink upgrade` changes nothing, since Windows can't replace asink while it runs. It gives you the command to run, or two of them, and exits with 1 unless you already have that version. Close your AI tools and any `asink watch` first, since they run asink too. If a command fails, close them and run it again.
 
-**In 0.19.0 and earlier, `asink upgrade` breaks asink on Windows:** it stops halfway, and then asink and its hooks fail, as with `No module named asink`. To upgrade from one of those, or to repair it, don't use `asink upgrade`. Close your AI tools, then, in your home folder, not a project's, run the commands for the tool that installed asink:
+**In 0.19.0 and earlier, `asink upgrade` breaks asink on Windows:** it stops halfway, and then asink and its hooks fail, as with `No module named asink`. To upgrade from one of those, or to repair it, don't use `asink upgrade`. Close your AI tools and any `asink watch`, then use the tool that installed asink, in your home folder, not a project's.
+
+With uv:
 
 ```sh
-# uv
 uv tool install --python 3.14 asink-cli@latest
+```
 
-# pipx
+With pipx:
+
+```sh
 pipx uninstall asink-cli
 pipx install --python 3.14 asink-cli
 ```
@@ -84,4 +95,4 @@ If you ran `asink init --global` before 0.15.1, run `asink sync --global` or `as
 
 ### Uninstalling
 
-Before uninstalling, remove the `asink sync` hook entries from [each tool's settings file](files.md), in your home folder and in every project where you ran `asink init`. If you defined MCP servers, hooks or permissions, delete their sections and run `asink sync --global` in a terminal first. Otherwise the servers and rules stay in each tool, and the hooks' entries block every shell command once asink is gone. The copies are ordinary files, so every tool keeps its agents. `~/.asink/` and each project's `.asink/` stay too, with your agents, and so does `~/.local/state/asink/`, if you approved hooks. Delete them once you don't need them.
+Before uninstalling, remove the `asink sync` hook entries from [each tool's settings file](files.md), in your home folder and in every project where you ran `asink init`. If you defined MCP servers, hooks or permissions, delete their sections and run `asink sync --global` in a terminal first. Otherwise the servers and rules stay in each tool, and the hooks' entries block every shell command once asink is gone. Then run `uv tool uninstall asink-cli`, or `pipx uninstall asink-cli`. The copies are ordinary files, so every tool keeps its agents. `~/.asink/` and each project's `.asink/` stay too, with your agents, and so does `~/.local/state/asink/`, if you approved hooks. Delete them once you don't need them.
