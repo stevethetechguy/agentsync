@@ -142,7 +142,9 @@ def _check_set_up(root: Path) -> None:
     _check_ways(root)
     if any(os.path.lexists(root / rel) for rel in (SOURCE, CONFIG)):
         return
-    fix = "To set up every project at once, run asink init --global. For one project, run asink init there." if is_home(root) else "Run asink init here, or go to the project where you did."
+    for rel in (SOURCE, CONFIG):
+        _inside(root, rel)  # an error if a link or permissions hide it
+    fix = "To set up every project at once, run asink init --global. For one project, run asink init in it." if is_home(root) else "Run asink init here, or go to the project where you did."
     raise ValueError(f"asink isn't set up in {_where(root)}. {fix}")
 
 
@@ -241,12 +243,13 @@ def _check_limits(agents: list[Agent], tools: list[str]) -> Iterator[str]:
             lines = f"{line} line" if agent.mcp is None else f"{line} and mcp lines"  # mcp needs one of them
             drop = f"delete the {lines}, which removes all of {agent.name}'s limits"
         rest = [tool for tool in dict.fromkeys(agent.tools or tools) if not _unmet(tool, agent)]
-        fix = f"Leave {'it' if len(unmet) == 1 else 'them'} out with tools = {json.dumps(rest)}, or {drop}." if rest else f"{drop[0].upper()}{drop[1:]}."
+        fixes = [f"leave {'it' if len(unmet) == 1 else 'them'} out with tools = {json.dumps(rest)}"] if rest else []
         if unmet.get("grok-build") == ["no web"]:  # so with the web, it could enforce the rest
-            fix += f" To keep Grok Build, use can = {json.dumps([*agent.written, 'web'])}, which allows the web in every tool."
+            fixes.append(f"to keep Grok Build, use can = {json.dumps([*agent.written, 'web'])}, which allows the web in every tool")
+        fix = ", or ".join([*fixes, drop]) if len(fixes) < 2 else f"{fixes[0]}. Or {fixes[1]}. Or {drop}"  # last, as it keeps no limit
         if "grok-build" in unmet and "claude-code" in rest and "claude-code" in tools:  # it reads .claude/agents/ too
-            fix += f" Without its own copy, Grok Build can still load {agent.name}'s Claude Code copy, without all its limits."
-        yield f"{LOCAL_SOURCE if agent.local else SOURCE}: [agents.{agent.name}]: {reason}, so {agent.name} can't {limit} there. {fix}"
+            fix += f". Without its own copy, Grok Build can still load {agent.name}'s Claude Code copy, without all its limits"
+        yield f"{LOCAL_SOURCE if agent.local else SOURCE}: [agents.{agent.name}]: {reason}, so {agent.name} can't {limit} there. {fix[0].upper()}{fix[1:]}."
 
 
 def _check_links(root: Path, wanted: dict[str, str]) -> set[tuple[int, int, str]]:
@@ -616,9 +619,9 @@ def import_agents(root: Path) -> None:
     if not is_home(root):
         print(f"The agents you choose go in {SOURCE}, which you commit. Leave out any you want to keep private.")
     unchecked = sum(not checked for _, _, checked in choices)  # said first, as a short window shows only some of the list
-    look = "1 isn't checked, because its limits may not be what you expect. Read its line first."
+    look = "1 isn't checked, because importing it would change what it can do, or drop what may be a limit. Read its line first."
     if unchecked > 1:
-        look = f"{unchecked} aren't checked, because their limits may not be what you expect. Read their lines first."
+        look = f"{unchecked} aren't checked, because importing them would change what they can do, or drop what may be a limit. Read their lines first."
     print(f"{_count(found)}.{f' {look}' if unchecked else ''}")
     # The checkboxes cut a line at the terminal's edge, which could hide what an agent would lose, so it's put on several.
     columns = max(shutil.get_terminal_size().columns - 8, 20)
@@ -854,7 +857,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         # approve is only for your home folder, so it needs no --global.
         root = Path.home() if getattr(args, "home", False) or args.command == "approve" else find_root(Path.cwd())
-        if args.command in ("import", "sync", "watch", "approve"):  # and check, in its report
+        if args.command in ("import", "sync", "watch"):  # and check, in its report, but not approve, which lets commands through again once ~/.asink is gone
             _check_set_up(root)
         if args.command == "check":
             lines, ok = report(root)

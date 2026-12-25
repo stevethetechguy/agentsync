@@ -226,7 +226,7 @@ See `03-data-model.puml`.
 
 **Exit 70 is a bug in asink:** an exception it didn't expect, shown with its traceback. Exit 1 is for what you can fix. 70 is `EX_SOFTWARE` in `sysexits.h`, and no coding tool gives it a meaning. None sees it anyway: `sync --hook` exits 0 on any error, and `asink hook` only 0 or 2. An error from the system, such as a full disk, is exit 1. If asink's own code can't load, Python exits 1.
 
-**Before `asink init`, or in the wrong folder,** every command that needs asink's files stops with one error, `asink isn't set up in ~/shop. Run asink init here, or go to the project where you did.` `_check_set_up` looks for `agents.toml` and `config.toml`. If only one is missing, the error names it.
+**Before `asink init`, or in the wrong folder,** every command that needs asink's files, but `asink approve`, stops with one error, `asink isn't set up in ~/shop. Run asink init here, or go to the project where you did.` `_check_set_up` looks for `agents.toml` and `config.toml`. If only one is missing, or a link or permissions hide them, the error says so. `asink approve` goes on without them, since a hook blocks every shell command once `~/.asink/` is gone, until you approve that there are none.
 
 Every command finds the project with `find_root`: the nearest folder above with `.git` or `.asink/`. That's never your home folder, unless you're in it.
 
@@ -461,7 +461,7 @@ What each tool does with a gate when asink can't run (D3), as the security revie
 **Who adds entries (F8).**
 - `asink sync` and `asink init`, when you run them, add, update and remove asink's entries.
 - In a project, `asink sync --hook`, which the tools run, and `asink watch` only update or remove entries that are already there.
-- **Global entries change only when you run `asink sync --global` or `asink init --global` (D2, amended on 2026-12-22).** A running hook never rewrites them, and nor does `asink watch --global`, since the asink that runs in a session could be a project's own. After you change a global hook, its gates block until you run `asink approve --global` (H1).
+- **Global entries change only when you run `asink sync --global` or `asink init --global` (D2, amended on 2026-12-22).** A running hook never rewrites them, and nor does `asink watch --global`, since the asink that runs in a session could be a project's own. After you change a global hook, its gates block until you run `asink approve` (H1).
 - A hook with no entry yet is reported, as `asink: 2 hooks aren't installed in Claude Code yet. Run asink sync to install them.`
 - So trusting a folder whose only hook is asink's sync hook never gives it a way to install code.
 
@@ -744,7 +744,7 @@ The problems in an agents file, and in the skills, are raised together as one `P
 | Stand-in (0.15.1) | `asink.cmd is in the project. On Windows, cmd.exe, which Antigravity runs hooks through, and Codex may, runs a program named asink from the current folder before the asink on your PATH, so it could run in asink's place. Rename or delete it, then run asink sync.` |
 | Global Python (0.15.1) | `your global hooks would run <python> -I -m asink, and that gave <what it printed>, not asink 0.15.1. <how to install asink>` |
 | Limits and links (0.16.0) | See below. |
-| Hooks | See [Hooks](#hooks). A blocked call's reason: `<the script's reason> (asink hook no-force-push)`. asink's deadline: `asink ran out of time before the tool's limit (asink hook no-force-push)`. Hooks that aren't approved: `asink's hooks changed since you approved them on this machine. Ask the user to run asink sync --global, then asink approve --global, in a terminal. Don't run them yourself.` A script that's gone says to put it back, or to take the hook out. |
+| Hooks | See [Hooks](#hooks). A blocked call's reason: `<the script's reason> (asink hook no-force-push)`. asink's deadline: `asink ran out of time before the tool's limit (asink hook no-force-push)`. Hooks that aren't approved: `asink's hooks changed since you approved them on this machine. Ask the user to run asink sync --global, then asink approve, in a terminal. Don't run them yourself.` A script that's gone says to put it back, or to take the hook out. |
 | Upgrade | `couldn't reach PyPI for asink's versions: <reason>` |
 
 ### 0.16.0: the new fields
@@ -804,7 +804,7 @@ Grok Build keeps its place in the table, with both gaps documented here and in [
 **The error.** For each agent, it names every tool that can't hold it, with a `tools` list without them. If that list would be empty, it gives only the second fix. Several agents' problems come in one error:
 
 ```text
-asink: .asink/agents.toml: [agents.reviewer]: Codex can't keep an agent from editing files, Grok Build can't keep one off the web, and Antigravity can't keep one off your MCP servers, so reviewer can't be held to can = ["read"] there. Leave them out with tools = ["claude-code", "gemini-cli"], or delete the can line, which removes all of reviewer's limits. To keep Grok Build, use can = ["read", "web"], which allows the web in every tool. Without its own copy, Grok Build can still load reviewer's Claude Code copy, without all its limits.
+asink: .asink/agents.toml: [agents.reviewer]: Codex can't keep an agent from editing files, Grok Build can't keep one off the web, and Antigravity can't keep one off your MCP servers, so reviewer can't be held to can = ["read"] there. Leave them out with tools = ["claude-code", "gemini-cli"]. Or to keep Grok Build, use can = ["read", "web"], which allows the web in every tool. Or delete the can line, which removes all of reviewer's limits. Without its own copy, Grok Build can still load reviewer's Claude Code copy, without all its limits.
 ```
 
 It offers `"web"` only if Grok Build could then enforce the rest. After these errors, `asink init` adds `asink init changed nothing. Fix the agents above, then run asink init again.`
@@ -1509,7 +1509,7 @@ Marks as in [Permissions](#what-each-tool-supports): **D** docs, **S** source, *
 $ asink import
 left out  .codex/agents/pr_explorer.toml: a name is lowercase letters, digits and hyphens. Change its name to pr-explorer there, then run asink import.
 The agents you choose go in .asink/agents.toml, which you commit. Leave out any you want to keep private.
-3 agents. 1 isn't checked, because its limits may not be what you expect. Read its line first.
+3 agents. 1 isn't checked, because importing it would change what it can do, or drop what may be a limit. Read its line first.
 ? Which agents should asink take over? (space to check, enter to confirm)
    [x] implementer  from .claude/agents/implementer.md, .codex/agents/implementer.toml
    [ ] researcher   would also get WebFetch; can read and use the web, so not in Codex; from .claude/agents/researcher.md

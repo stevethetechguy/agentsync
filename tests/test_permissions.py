@@ -662,7 +662,7 @@ def test_asinks_own_file_edited_by_hand_is_an_error_and_yours_stays(home, capsys
             define(home, source)
             before = everything(home)
             code, out, err = run(capsys, "sync")
-            assert (code, out) == (1, "") and f"~/{rel} was edited by hand" in err and everything(home) == before
+            assert (code, out) == (1, "") and f"~/{rel} was edited after asink wrote it" in err and everything(home) == before
     write(home / rel, "mine\n")
     define(home, PUSH)
     code, _, err = run(capsys, "sync")

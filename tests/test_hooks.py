@@ -368,7 +368,7 @@ def test_sync_from_a_hook_changes_no_entry_and_tells_you(approved, capsys):
     run(capsys, "sync")
     assert say() == ""
     write(approved / ".asink/hooks/guard.py", "changed")
-    assert "Run asink approve --global in a terminal" in json.loads(say())["systemMessage"]
+    assert "Run asink approve in a terminal" in json.loads(say())["systemMessage"]
     write(approved / ".asink/agents.toml", section(timeout=0))
     assert "Run asink check --global" in json.loads(say())["systemMessage"]
 
@@ -388,7 +388,7 @@ def test_sync_never_approves(home, capsys, terminal):
     define(home)
     for command in (["sync"], ["init", "--tools", ",".join(FOUR)], ["sync"]):
         code, _, err = run(capsys, *command)
-        assert code == 1 and "aren't approved on this machine" in err and "asink approve --global in a terminal" in err
+        assert code == 1 and "aren't approved on this machine" in err and "asink approve in a terminal" in err
     assert terminal == [] and not (home / hooks.RECORD).exists()
 
 
@@ -465,13 +465,21 @@ def test_an_entry_isnt_taken_out_where_an_ai_tool_runs_sync(approved, capsys, mo
     assert gates(approved) == {}
 
 
+@not_on_windows
 def test_approve_is_only_for_your_home_folder(home, tmp_path, monkeypatch, capsys, terminal):
     write(tmp_path / "project/.asink/agents.toml", "")
     monkeypatch.chdir(tmp_path / "project")
-    assert cli.main(["approve"]) == 1  # before asink init --global, even in a project
-    assert capsys.readouterr().err.startswith("asink: asink isn't set up in your home folder. To set up every project at once, run asink init --global.")
     define(home)
     assert cli.main(["approve"]) == 0 and "Approved." in capsys.readouterr().out and (home / hooks.RECORD).exists()  # as with --global
+
+
+@not_on_windows
+def test_approve_lets_commands_through_again_once_asinks_folder_is_gone(approved, capsys):
+    shutil.rmtree(approved / ".asink")
+    problem = lambda: hooks.approval_problem(approved, hooks.load_hooks(approved), hooks.read_scripts(approved))
+    assert problem() and "asink's hooks changed" in blocked(approved)
+    assert run(capsys, "approve")[0] == 0 and problem() is None
+    assert hook(approved)[0] == 0
 
 
 @not_on_windows
@@ -683,7 +691,7 @@ def test_no_hook_lets_a_command_through_only_once_thats_approved(approved, capsy
 @not_on_windows
 def test_a_block_tells_the_ai_to_ask_you_and_not_to_approve_it(approved):
     write(approved / ".asink/hooks/guard.py", "")
-    assert blocked(approved).endswith("Ask the user to run asink sync --global, then asink approve --global, in a terminal. Don't run them yourself.")
+    assert blocked(approved).endswith("Ask the user to run asink sync --global, then asink approve, in a terminal. Don't run them yourself.")
 
 
 @not_on_windows
@@ -1029,7 +1037,7 @@ def test_the_docs_hook_does_what_it_says(home, capsys, terminal, tmp_path):
 @not_on_windows
 def test_a_script_thats_gone_says_how_to_get_going_again(approved, capsys):
     (approved / ".asink/hooks/guard.py").unlink()
-    fix = "Put the file back, or take the hook's section out and run asink sync --global, then asink approve --global, in a terminal."
+    fix = "Put the file back, or take the hook's section out and run asink sync --global, then asink approve, in a terminal."
     assert blocked(approved).endswith(f"which isn't there. {fix} Ask the user to do that. Don't do it yourself.")
     assert fix in run(capsys, "approve")[2]
     write(approved / ".asink/hooks/guard.py", GUARD)
@@ -1180,7 +1188,7 @@ def test_asink_blocks_even_if_its_own_code_cant_run(tool, broken):
     assert _blocks(tool, ran.returncode, ran.stdout, ran.stderr) and b"asink blocked this command" in ran.stdout + ran.stderr and b"Traceback" not in ran.stderr
 
 
-DEACTIVATE = "Deactivate the environment, so it's off your PATH, then run asink approve --global again, or write the program's full path in run."
+DEACTIVATE = "Deactivate the environment, so it's off your PATH, then run asink approve again, or write the program's full path in run."
 
 
 @not_on_windows

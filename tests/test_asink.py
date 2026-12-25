@@ -343,17 +343,17 @@ def test_grok_builds_copies_of_a_limited_agent_are_readonly(tmp_path):
      'Leave it out with tools = ["gemini-cli"], or delete the can and mcp lines, which removes all of x\'s limits.'),
     ("can = []\ntools = ['gemini-cli', 'grok-build']", ["claude-code", "gemini-cli", "grok-build"],  # nor here, by the agent's own tools
      "Grok Build can't keep an agent off the web, so x can't be held to can = [] there. "
-     'Leave it out with tools = ["gemini-cli"], or delete the can line, which removes all of x\'s limits. To keep Grok Build, use can = ["web"], which allows the web in every tool.'),
+     'Leave it out with tools = ["gemini-cli"]. Or to keep Grok Build, use can = ["web"], which allows the web in every tool. Or delete the can line, which removes all of x\'s limits.'),
     ("can = []\ntools = ['claude-code', 'gemini-cli', 'grok-build']", ["gemini-cli", "grok-build"],  # no Claude Code copy to load
      "Grok Build can't keep an agent off the web, so x can't be held to can = [] there. "
-     'Leave it out with tools = ["claude-code", "gemini-cli"], or delete the can line, which removes all of x\'s limits. To keep Grok Build, use can = ["web"], which allows the web in every tool.'),
+     'Leave it out with tools = ["claude-code", "gemini-cli"]. Or to keep Grok Build, use can = ["web"], which allows the web in every tool. Or delete the can line, which removes all of x\'s limits.'),
     ("can = ['read']", list(cli.TOOLS),
      "Codex can't keep an agent from editing files, Grok Build can't keep one off the web, and Antigravity can't keep one off your MCP servers, so x can't be held to "
-     'can = ["read"] there. Leave them out with tools = ["claude-code", "gemini-cli"], or delete the can line, which removes all of x\'s limits. To keep Grok Build, use can = ["read", "web"], which allows the web '
-     "in every tool. Without its own copy, Grok Build can still load x's Claude Code copy, without all its limits."),
+     'can = ["read"] there. Leave them out with tools = ["claude-code", "gemini-cli"]. Or to keep Grok Build, use can = ["read", "web"], which allows the web '
+     "in every tool. Or delete the can line, which removes all of x's limits. Without its own copy, Grok Build can still load x's Claude Code copy, without all its limits."),
     ("can = ['read']", ["grok-build"],
      "Grok Build can't keep an agent off the web, so x can't be held to can = [\"read\"] there. "
-     "Delete the can line, which removes all of x's limits. To keep Grok Build, use can = [\"read\", \"web\"], which allows the web in every tool."),
+     "To keep Grok Build, use can = [\"read\", \"web\"], which allows the web in every tool, or delete the can line, which removes all of x's limits."),
     ("can = ['read', 'shell']", ["claude-code", "grok-build"],
      "Grok Build can't let an agent edit files or run commands and still keep it off your MCP servers, so x can't be held to can = [\"read\", \"shell\"] there. "
      "Leave it out with tools = [\"claude-code\"], or delete the can line, which removes all of x's limits. "
@@ -2576,7 +2576,7 @@ def test_your_home_has_no_local_agents_or_gitignore(home):
 def test_global_errors_name_the_global_command(home, capsys):
     (home / "agents").mkdir()  # a folder of your own, not one an earlier asink made
     assert cli.main(["sync", "--global"]) == 1
-    assert capsys.readouterr().err == "asink: asink isn't set up in your home folder. To set up every project at once, run asink init --global. For one project, run asink init there.\n"
+    assert capsys.readouterr().err == "asink: asink isn't set up in your home folder. To set up every project at once, run asink init --global. For one project, run asink init in it.\n"
     write(home / ".asink/agents.toml", "")
     assert cli.main(["check", "--global"]) == 1
     assert "Run asink init --global to choose your tools." in capsys.readouterr().out
@@ -4225,6 +4225,29 @@ def test_before_init_every_command_says_so_once_and_changes_nothing(home, monkey
     said = "".join(capsys.readouterr())
     assert said.partition(" ")[2].strip() == "asink isn't set up in ~/shop. Run asink init here, or go to the project where you did."
     assert [*(home / "shop").iterdir()] == []
+
+
+@pytest.mark.parametrize("command", ["sync", "check"])
+def test_a_link_out_of_the_project_isnt_taken_for_no_init(tmp_path, monkeypatch, capsys, command):
+    (tmp_path / "shop/.git").mkdir(parents=True)
+    symlink(tmp_path / "shop/.asink", tmp_path / "gone")
+    monkeypatch.chdir(tmp_path / "shop")
+    assert cli.main([command]) == 1
+    said = "".join(capsys.readouterr())
+    assert "out of the project, through a symlink" in said and "set up" not in said
+
+
+@pytest.mark.skipif(os.name == "nt" or os.name == "posix" and os.getuid() == 0, reason="needs a folder you can't read")
+def test_a_folder_you_cant_read_isnt_taken_for_no_init(tmp_path, monkeypatch, capsys):
+    root = make_project(tmp_path, BUILDER)
+    monkeypatch.chdir(root)
+    (root / ".asink").chmod(0)
+    try:
+        assert cli.main(["sync"]) == 1
+    finally:
+        (root / ".asink").chmod(0o755)
+    err = capsys.readouterr().err
+    assert "Permission denied" in err and "set up" not in err
 
 
 def test_init_in_your_home_folder_needs_global(home, monkeypatch, capsys):

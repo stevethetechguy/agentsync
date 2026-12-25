@@ -72,7 +72,7 @@ APPROVED = "These hooks catch mistakes. A project's settings can switch them off
 # approval is for one machine. Only asink approve writes it.
 RECORD = ".local/state/asink/home-hooks.json"
 RECORD_VERSION = 1
-APPROVE, SYNC = "asink approve --global", "asink sync --global"
+APPROVE, SYNC = "asink approve", "asink sync --global"
 PUT_BACK = f"Put the file back, or take the hook's section out and run {SYNC}, then {APPROVE}, in a terminal."
 # Variables that AI tools set for the commands they run. One only ever makes asink approve refuse.
 AI_MARKS = (

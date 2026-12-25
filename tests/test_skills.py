@@ -601,7 +601,7 @@ def test_a_copy_edited_by_hand_is_never_changed(tmp_path, edit, then):
             path.unlink()
     elif then == "no [skills]":
         write(root / ".asink/agents.toml", "")
-    refused(root, r"^\.claude/skills/review was edited by hand, so asink won't change it\. Make the change in \.agents/skills, then delete the copy and run asink sync\.$")
+    refused(root, r"^\.claude/skills/review was edited after asink wrote it\. To keep the change, make it in \.agents/skills\. Then delete the copy and run asink sync\.$")
 
 
 def test_a_link_put_in_a_copy_is_an_edit(tmp_path):
@@ -609,7 +609,7 @@ def test_a_link_put_in_a_copy_is_an_edit(tmp_path):
     put(root)
     sync(root)
     symlink(root / COPY / "notes", root / ".asink")
-    refused(root, "was edited by hand")
+    refused(root, "was edited after asink wrote it")
 
 
 def test_a_formatter_that_changes_a_skill_and_its_copy_alike_is_no_edit(tmp_path):
@@ -772,7 +772,7 @@ def test_a_file_of_yours_in_an_unfinished_copy_is_never_lost(tmp_path, then, edi
         folder.rename(root / "moved")
     elif then == "no [skills]":
         write(root / ".asink/agents.toml", "")
-    refused(root, r"\.claude/skills/review was edited by hand, so asink won't change it\. Move any file of your own out first\. Make the change in \.agents/skills, then delete")
+    refused(root, r"\.claude/skills/review was edited after asink wrote it\. Move any file of your own out first\. To keep the change, make it in \.agents/skills\. Then delete")
 
 
 def test_a_merge_conflict_never_loses_a_file_of_yours(tmp_path):
@@ -783,10 +783,10 @@ def test_a_merge_conflict_never_loses_a_file_of_yours(tmp_path):
     first, header, rest = copy.read_text().split("\n", 2)
     copy.write_text(f"{first}\n<<<<<<< HEAD\n{header}\n=======\n{header[:-1]}0\n>>>>>>> other\n{rest}")
     write(root / COPY / "mine", "x")
-    refused(root, "was edited by hand")
+    refused(root, "was edited after asink wrote it")
     (root / COPY / "mine").unlink()
     write(root / ".asink/agents.toml", "")  # with no skill to write over it, nothing shows the rest is asink's
-    refused(root, "was edited by hand")
+    refused(root, "was edited after asink wrote it")
 
 
 @pytest.mark.parametrize("section", ["", ON])
@@ -1048,7 +1048,7 @@ def test_global_skills_are_copied_in_your_home_folder(home, tmp_path, monkeypatc
     assert "wrote ~/.claude/skills/review/SKILL.md" in capsys.readouterr().out
     (home / COPY / "SKILL.md").write_text((home / COPY / "SKILL.md").read_text() + "x")
     assert cli.main(["sync", "--global"]) == 1
-    assert "Make the change in ~/.agents/skills, then delete the copy and run asink sync --global." in capsys.readouterr().err
+    assert "make it in ~/.agents/skills. Then delete the copy and run asink sync --global." in capsys.readouterr().err
 
 
 def test_watch_follows_skills_and_reports_a_problem_once(tmp_path, capsys):

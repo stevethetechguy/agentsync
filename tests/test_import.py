@@ -101,7 +101,7 @@ def test_agents_are_imported_and_a_sync_then_changes_nothing(tmp_path, monkeypat
     assert out.startswith(
         "left out  .codex/agents/pr_explorer.toml: a name is lowercase letters, digits and hyphens. Change its name to pr-explorer there, then run asink import.\n"
         "The agents you choose go in .asink/agents.toml, which you commit. Leave out any you want to keep private.\n"
-        "3 agents. 1 isn't checked, because its limits may not be what you expect. Read its line first.\n"
+        "3 agents. 1 isn't checked, because importing it would change what it can do, or drop what may be a limit. Read its line first.\n"
     )
     assert asked["checked"] == ["reviewer", "implementer"]
     assert asked["lines"] == {
