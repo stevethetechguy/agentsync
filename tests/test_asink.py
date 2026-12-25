@@ -291,8 +291,8 @@ def test_a_tool_without_a_model_keeps_the_sessions(tmp_path):
                     "readonly = true\nmcp = ['github']"], {
         "can = []\nmcp = ['github', 'my_server']": "keep an agent to an MCP server with _ in its name",
         "can = ['agents']\nmcp = ['my_server']": "keep an agent to an MCP server with _ in its name",  # first, since taking "agents" out doesn't fix it
-        "can = ['agents']": "let an agent start other agents and keep its other limits",
-        "can = ['edit', 'shell', 'web', 'agents']": "let an agent start other agents and keep its other limits",
+        "can = ['agents']": "let an agent with limits start other agents",
+        "can = ['edit', 'shell', 'web', 'agents']": "let an agent with limits start other agents",
     }),
     ("grok-build", ["readonly = true", "can = ['web']", "can = ['web', 'read']", "readonly = true\nmcp = []", "can = ['web']\nmcp = []"], {
         "can = []": "keep an agent off the web",
@@ -303,7 +303,7 @@ def test_a_tool_without_a_model_keeps_the_sessions(tmp_path):
         "can = ['web']\nmcp = ['github']": "keep an agent to the MCP servers it names",
         "can = []\nmcp = ['github']": "keep an agent to the MCP servers it names",  # first, since no change to can fixes it
         "can = ['agents']": "keep an agent off the web",
-        "can = ['web', 'agents']": "let an agent start other agents and keep its other limits",
+        "can = ['web', 'agents']": "let an agent with limits start other agents",
     }),
     ("codex", [], {
         **{fields: "keep an agent from editing files" for fields in ("readonly = true", "can = []", "can = ['web']", "can = ['read', 'shell']", "can = ['agents']")},
@@ -377,13 +377,13 @@ def test_grok_builds_copies_of_a_limited_agent_are_readonly(tmp_path):
      "keep one to the MCP servers it names, so x can't be readonly with mcp = [\"a_b\"] there. Delete the readonly and mcp lines, which removes all of x's limits."),
     # Where "agents" is all a tool lacks, taking it out keeps the other limits.
     ("can = ['read', 'agents']", ["claude-code", "gemini-cli"],
-     "Gemini CLI can't let an agent start other agents and keep its other limits, so x can't be held to can = [\"read\", \"agents\"] there. "
+     "Gemini CLI can't let an agent with limits start other agents, so x can't be held to can = [\"read\", \"agents\"] there. "
      'Leave it out with tools = ["claude-code"]. Or take "agents" out of can. Or delete the can line, which removes all of x\'s limits.'),
     ("can = ['web', 'agents']", ["gemini-cli", "grok-build"],
-     "Gemini CLI can't let an agent start other agents and keep its other limits, and Grok Build can't let one start other agents and keep its other limits, "
+     "Gemini CLI can't let an agent with limits start other agents, and Grok Build can't let one with limits start other agents, "
      "so x can't be held to can = [\"web\", \"agents\"] there. Take \"agents\" out of can, or delete the can line, which removes all of x's limits."),
     ("can = ['agents']", list(cli.TOOLS),
-     "Codex can't keep an agent from editing files, Gemini CLI can't let one start other agents and keep its other limits, Grok Build can't keep one off the web, "
+     "Codex can't keep an agent from editing files, Gemini CLI can't let one with limits start other agents, Grok Build can't keep one off the web, "
      "and Antigravity can't keep one off your MCP servers, so x can't be held to can = [\"agents\"] there. "
      'Leave them out with tools = ["claude-code"]. Or to keep Gemini CLI, take "agents" out of can. Or delete the can line, which removes all of x\'s limits. '
      "Without its own copy, Grok Build can still load x's Claude Code copy, without all its limits."),
@@ -667,7 +667,8 @@ def test_config_never_points_at_can(tmp_path):
 @pytest.mark.parametrize("read, text", [
     *((parse_agents, text) for text in ("[packages]\nx = 1", "[skills]\ncopy = true\nx = 1", *(f"[agents.x]\ndescription = 'd'\ninstructions = 'i'\n{field}" for field in (
         "prompt = 'x'", "can = ['fly']", "tools = ['qwen-code']", "model = { qwen-code = 'x' }")))),
-    (hooks.parse_hooks, "[hooks.x]\nx = 1"), (mcp.parse_servers, "[mcp.x]\nx = 1"), (permissions.parse_permissions, "[permissions.x]\nx = 1"),
+    (hooks.parse_hooks, "[hooks.x]\nx = 1"), (hooks.parse_hooks, "[hooks.x]\nevent = 'turn-end'"),
+    (hooks.parse_hooks, "[hooks.x]\nevent = 'before-tool'\nactions = ['edit']"), (mcp.parse_servers, "[mcp.x]\nx = 1"), (permissions.parse_permissions, "[permissions.x]\nx = 1"),
     (permissions.parse_permissions, "[permissions.x]\nask = ['x']\npartial = ['qwen-code']"),
 ])
 def test_a_name_a_newer_asink_may_know_says_to_upgrade(read, text):
@@ -4541,6 +4542,12 @@ def test_the_examples_for_open_models_can_be_read():
     assert [kind for kind, _ in examples] == ["json", "toml", "toml", "toml"] and all(read)
     [agent] = parse_agents(examples[-1][1])
     assert agent.model.keys() == {"claude-code", "codex"}
+
+
+def test_every_accepted_risk_says_who_accepted_it_or_that_nobody_has():
+    table = (REPO_ROOT / "THREAT-MODEL.md").read_text(encoding="utf-8").split("\n| Risk | Why | Accepted | Revisit when |\n")[1].split("\n\n")[0].splitlines()[1:]
+    accepted = [row.strip("|").split(" | ")[2] for row in table]
+    assert accepted and all(re.fullmatch(r"Maintainer, \d{4}-\d\d-\d\d|Not yet\..+", cell) for cell in accepted), accepted
 
 
 def test_every_page_links_to_every_page():

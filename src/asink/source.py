@@ -529,7 +529,7 @@ ASKS: dict[str, tuple[Callable[[Agent], bool], str]] = {
     "no MCP": (lambda agent: agent.limited, "keep {one} off your MCP servers"),
     "some MCP": (lambda agent: bool(agent.mcp), "keep {one} to the MCP servers it names"),
     "MCP with _": (lambda agent: any("_" in server for server in agent.mcp or ()), "keep {one} to an MCP server with _ in its name"),
-    "agents": (lambda agent: "agents" in (agent.can or ()), "let {one} start other agents and keep its other limits"),
+    "agents": (lambda agent: "agents" in (agent.can or ()), "let {one} with limits start other agents"),
 }
 MCP_ASKS = ("some MCP", "MCP with _")
 # What each tool can't enforce, so an agent that asks it is an error there. A wrong gap here writes a copy that

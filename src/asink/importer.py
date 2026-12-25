@@ -336,7 +336,8 @@ def _limits(fmt: str, value: str | list[str], tools: list[str]) -> tuple[tuple[s
         for name in listed:
             rest.pop(name)
             if "(" in base[name]:
-                changes.append(f"{_safe(_short(base[name]), chr(34))} already allows every {EVERY[word]} in Claude Code, and so would this")
+                so = ", unless a whole session runs as this agent, and this would allow every agent there too" if word == "agents" else ", and so would this"
+                changes.append(f"{_safe(_short(base[name]), chr(34))} already allows every {EVERY[word]} in Claude Code{so}")
                 if word in IN_GROK and "grok-build" in tools and not any(plain(one) in grants[word] for one in names):  # or it gives it there already
                     changes.append(f"in Grok Build it {IN_GROK[word]} today, and would")
         can += [word] if listed and word != "read" else []

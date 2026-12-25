@@ -121,12 +121,12 @@ def parse_hooks(text: str) -> list[Hook]:
                 raise ValueError(f"{where}: unknown field {_safe(key, "'")}. The fields are {', '.join(HOOK_FIELDS)}. {NEWER}")
         event, actions, run, timeout = fields.get("event"), fields.get("actions"), fields.get("run"), fields.get("timeout", TIMEOUT)
         if event != EVENT:
-            raise ValueError(f"{where}: event must be {EVENT}. {', '.join(LATER_EVENTS[:-1])} and {LATER_EVENTS[-1]} aren't built yet.")
+            raise ValueError(f"{where}: event must be {EVENT}. {', '.join(LATER_EVENTS[:-1])} and {LATER_EVENTS[-1]} aren't built yet. {NEWER}")
         if not isinstance(actions, list) or not actions or not all(isinstance(action, str) for action in actions):
             raise ValueError(f'{where}: {EVENT} needs actions, such as actions = ["{ACTION}"]')
         for action in actions:
             if action != ACTION:
-                raise ValueError(f"{where}: actions has {_safe(action, '"')}. A hook can watch only {ACTION} for now. {' and '.join(LATER_ACTIONS)} aren't built yet.")
+                raise ValueError(f"{where}: actions has {_safe(action, '"')}. A hook can watch only {ACTION} for now. {' and '.join(LATER_ACTIONS)} aren't built yet. {NEWER}")
         if not isinstance(run, list) or not run or not all(isinstance(item, str) and "\0" not in item for item in run) or not run[0].strip():
             raise ValueError(f'{where}: run must be a list: the program, then its arguments, such as ["python3", "-I", "-B", "{SCRIPTS}/check.py"]')
         if type(timeout) is not int or not 1 <= timeout <= MOST_TIMEOUT:  # True is an int too

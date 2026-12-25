@@ -367,7 +367,6 @@ def test_import_does_not_load_the_checkbox_library_outside_a_terminal(tmp_path):
     (CLAUDE, "tools: Read, Task", ("agents",), None),  # its older name
     (CLAUDE, "tools: Read, Task, Agent, Bash", ("shell", "agents"), None),
     (CLAUDE, "tools: Read, mcp__demo, mcp__my_app__*, mcp__my_app__one", (), ("demo", "my_app")),
-    (GEMINI, "tools: [read_file, Task]", (), None),  # which isn't Agent there
     (GEMINI, "kind: local\ntools:\n  - read_file\n  - replace\n  - mcp_github_*", ("edit",), ("github",)),
 ])
 def test_a_list_that_can_keeps_starts_checked(tmp_path, rel, fields, can, mcp):
@@ -384,7 +383,7 @@ def test_a_list_that_can_keeps_starts_checked(tmp_path, rel, fields, can, mcp):
     (CLAUDE, "tools: Read, PowerShell", ("shell",), "would also get Bash"),  # which gives nothing where there's none
     (CLAUDE, "tools: Read, Bash(git *)", ("shell",), '"Bash(git *)" already allows every command in Claude Code, and so would this; in Grok Build it gives no shell today, and would'),
     (CLAUDE, "tools: Bash(git *, touch *), Read", ("shell",), '"Bash(git *, touch *)" already allows every command'),
-    *((CLAUDE, f"tools: Read, {name}(worker)", ("agents",), f'"{name}(worker)" already allows every agent in Claude Code, and so would this; in Grok Build it starts no agents today, and would')
+    *((CLAUDE, f"tools: Read, {name}(worker)", ("agents",), f'"{name}(worker)" already allows every agent in Claude Code, unless a whole session runs as this agent, and this would allow every agent there too; in Grok Build it starts no agents today, and would')
       for name in ("Agent", "Task")),
     *((CLAUDE, f"tools: {name}", ("agents",), "would also get Read, Grep, Glob") for name in ("Agent", "Task")),
     (CLAUDE, "tools: Read(./src/**)", (), '"Read(./src/**)" already allows every file'),
@@ -472,6 +471,11 @@ def test_what_an_agent_may_do_is_said_in_words(tmp_path, fields, says):
 def test_what_an_agent_can_do_no_more_without_is_said_and_stays_checked(tmp_path, rel, fields, without):
     agent, checked, line = one(tmp_path, rel, md(fields=fields))
     assert checked and f"without {without}; from " in line and agent.model == {}
+
+
+def test_task_is_no_tool_of_gemini_clis(tmp_path):
+    agent, checked, line = one(tmp_path, GEMINI, md(fields="tools: [read_file, Task]"), ("gemini-cli",))
+    assert agent.can == () and checked and "without Task; from " in line
 
 
 def test_every_tool_has_its_own_list_of_fields():

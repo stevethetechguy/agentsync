@@ -14,7 +14,9 @@ You can run asink's agents on a model on your own computer, with a server such a
 1. Install Ollama, and download a model that can use tools.
 2. Give it a context of at least 64,000 tokens, as Ollama advises for coding. The default can be as low as 4,000. More context needs more memory. [Ollama's guide](https://docs.ollama.com/context-length) shows how.
 
-In the examples, replace the model's name with one that `ollama list` shows. If you already have the settings file, add these lines to it.
+In the examples, replace the model's name with one that `ollama list` shows. If you already have the settings file, add these lines to it. If the server is on another computer, use `https`, since your code and prompts go to it.
+
+This changes the model only. The tool may still contact its maker.
 
 ## Claude Code
 
@@ -35,7 +37,7 @@ In `~/.claude/settings.json`:
 }
 ```
 
-The token can be any word, but Claude Code won't start without one. The last three lines are for agents that ask for `opus`, `sonnet` or `haiku`.
+The token can be any word, but Claude Code won't start without one. Don't use a real key. The last three lines are for agents that ask for `opus`, `sonnet` or `haiku`.
 
 This changes every project. To go back, remove these lines.
 
@@ -81,7 +83,7 @@ instructions = "..."
 
 asink doesn't check that the model exists. If it doesn't, the tool says so when the agent starts.
 
-An agent's limits stay the same, because the tool enforces them, not the model. A small model may follow instructions less well.
+An agent's limits stay the same, because the tool enforces them, not the model. A small model may follow instructions less well, and be easier to mislead.
 
 ---
 
