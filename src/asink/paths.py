@@ -3,6 +3,7 @@ tools and their folders, the guard against symlinks out of the project, and path
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import ntpath
@@ -390,7 +391,8 @@ def _inside(root: Path, rel: str) -> Path:
 def _write(root: Path, rel: str, text: str, mode: int | None = None, lasting: bool = False) -> None:
     """Write a new file beside the old one, then move it into place, so asink running in another
     hook never reads half a file. A symlink is followed, and stays one, as dotfiles need.
-    The file gets the mode given, or else keeps its own. With lasting, it's on the disk before it's in place, so a power cut can't leave it empty."""
+    The file gets the mode given, or else keeps its own. With lasting, it's on the disk before it's in place, so a power cut can't leave it empty.
+    An error names your file, not the new one."""
     place = _inside(root, rel)
     place.parent.mkdir(parents=True, exist_ok=True)
     new = place.with_name(f".{place.name}.{os.urandom(4).hex()}.tmp")  # starts with a dot, so plan() skips it
@@ -413,7 +415,14 @@ def _write(root: Path, rel: str, text: str, mode: int | None = None, lasting: bo
             except PermissionError:
                 time.sleep(wait)
         os.replace(new, place)
+    except OSError as error:
+        # Windows says only that there's no such file. 259 characters is the most it takes, unless you've turned long paths on.
+        too_long = os.name == "nt" and isinstance(error, FileNotFoundError) and len(str(new)) > 259
+        raise OSError(error.errno, "This path is too long for Windows" if too_long else error.strerror, str(place)) from None
     finally:
+        if os.name == "nt":  # which won't remove a read-only file, as the new one is if yours is
+            with contextlib.suppress(FileNotFoundError):
+                os.chmod(new, 0o600)
         new.unlink(missing_ok=True)
 
 

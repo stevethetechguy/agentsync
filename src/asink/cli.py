@@ -745,7 +745,9 @@ def main(argv: list[str] | None = None) -> int:
         run_hooks(argv[1:])
     for stream in (sys.stdout, sys.stderr):  # a character the output can't hold is escaped
         if hasattr(stream, "reconfigure"):
-            stream.reconfigure(errors="backslashreplace")
+            # A pipe or a file on Windows gets UTF-8, which Git Bash, CI and the AI tools read, and Python itself writes from 3.15, not cp1252.
+            utf8 = os.name == "nt" and not stream.isatty() and not os.environ.get("PYTHONIOENCODING")
+            stream.reconfigure(encoding="utf-8" if utf8 else None, errors="backslashreplace")
     parser = argparse.ArgumentParser(
         prog="asink",
         description="Write AI coding agents once in .asink/agents.toml and copy them into the format each coding tool reads.",

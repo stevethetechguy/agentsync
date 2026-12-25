@@ -2669,7 +2669,8 @@ def test_a_path_in_your_home_folder_in_any_error_is_shown_from_there(home, monke
     project = make_project(home / "code/project", BUILDER)
     (project / ".claude/agents/demo-builder.md").mkdir(parents=True)  # where a copy goes, so the system won't put it there
     reply = json.loads(run_hook(project, monkeypatch, capsys, "SessionStart").out)["systemMessage"]
-    assert re.fullmatch(r"asink: .+: ~/code/project/\.claude/agents/\..+\.tmp -> ~/code/project/\.claude/agents/demo-builder\.md", reply), reply
+    assert re.fullmatch(r"asink: [^:]+: ~/code/project/\.claude/agents/demo-builder\.md", reply), reply  # not the new file asink moves there
+    assert os.listdir(project / ".claude/agents") == ["demo-builder.md"]
     (project / ".asink/agents.toml").unlink()
     reply = json.loads(run_hook(project, monkeypatch, capsys, "SessionStart").out)["systemMessage"]
     assert reply == "asink: no .asink/agents.toml in ~/code/project. Run asink init first."
@@ -4043,13 +4044,63 @@ def test_a_symlinks_target_cant_add_lines_to_a_message(tmp_path, monkeypatch, ca
 
 
 def test_output_a_character_cant_be_written_in_is_escaped_not_an_error(tmp_path):
-    # As in a pipe on Windows, whose output is cp1252 unless you set PYTHONUTF8, and a project in C:\\Users\\Łukasz.
+    # As in a pipe on Windows with PYTHONIOENCODING set, and a project in C:\\Users\\Łukasz.
     project = tmp_path / "Łukasz"
     project.mkdir()
     env = {**os.environ, "PYTHONIOENCODING": "cp1252", "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
     result = subprocess.run([sys.executable, "-m", "asink", "check"], cwd=project, env=env, capture_output=True)
     assert result.returncode == 1 and result.stderr == b""
     assert result.stdout.decode("cp1252").startswith("error  no .asink/agents.toml in ~/\\u0141ukasz. Run asink init first.")
+
+
+def test_output_in_a_pipe_is_utf_8_and_a_hooks_reply_is_plain_ascii(tmp_path):
+    # Python before 3.15 writes a pipe on Windows in the ANSI code page, such as cp1252, where the tools and Git Bash read UTF-8.
+    project = tmp_path / "José 名前"
+    project.mkdir()
+    env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    for name in ("PYTHONIOENCODING", "PYTHONUTF8"):
+        env.pop(name, None)
+    run = lambda *args: subprocess.run([sys.executable, "-m", "asink", *args], cwd=project, env=env, capture_output=True, stdin=subprocess.DEVNULL)
+    assert run("check").stdout.decode("utf-8").startswith("error  no .asink/agents.toml in ~/José 名前. Run asink init first.")
+    assert "~/José 名前" in run("sync").stderr.decode("utf-8")
+    reply = run("sync", "--hook", "SessionStart").stdout.decode("ascii")  # so no code page can change it
+    assert json.loads(reply)["systemMessage"] == "asink: no .asink/agents.toml in ~/José 名前. Run asink init first."
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows won't replace or remove a read-only file")
+def test_a_read_only_copy_is_named_and_leaves_nothing_behind(tmp_path, monkeypatch, capsys):
+    root = make_project(tmp_path, BUILDER)
+    sync(root)
+    copy = root / ".claude/agents/demo-builder.md"
+    write(root / ".asink/agents.toml", BUILDER.replace("You build things.", "You build more."))
+    copy.chmod(stat.S_IREAD)
+    try:
+        monkeypatch.chdir(root)
+        assert cli.main(["sync"]) == 1
+        err = capsys.readouterr().err
+        assert err.endswith("/.claude/agents/demo-builder.md\n") and ".tmp" not in err, err
+        run_hook(root, monkeypatch, capsys, "PostToolUse")
+        assert os.listdir(copy.parent) == ["demo-builder.md"] and not os.access(copy, os.W_OK)
+    finally:
+        copy.chmod(stat.S_IREAD | stat.S_IWRITE)
+    sync(root)
+    assert "You build more." in copy.read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows has such a limit")
+def test_a_path_too_long_for_windows_says_so(tmp_path):
+    root = tmp_path
+    while len(str(root)) < 225:
+        root /= "a" * min(50, 229 - len(str(root)))
+    make_project(root, BUILDER)
+    try:
+        write(root / f".claude/agents/{'b' * (262 - len(str(root / '.claude/agents')))}", "")
+    except FileNotFoundError:
+        pass
+    else:
+        pytest.skip("long paths are on, on this computer")
+    with pytest.raises(FileNotFoundError, match=r"This path is too long for Windows: .*demo-builder\.\w+'$"):
+        sync(root)
 
 
 def test_cli_version_check_and_sync(tmp_path, monkeypatch, capsys):
