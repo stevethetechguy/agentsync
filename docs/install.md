@@ -65,7 +65,7 @@ With uv:
 uv tool install --python 3.14 asink-cli@latest
 ```
 
-With pipx:
+With pipx. This needs Python 3.14, so if you don't have it, get it from [python.org](https://www.python.org/downloads/) first:
 
 ```sh
 pipx uninstall asink-cli

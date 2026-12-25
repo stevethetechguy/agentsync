@@ -4067,6 +4067,17 @@ def test_output_in_a_pipe_is_utf_8_and_a_hooks_reply_is_plain_ascii(tmp_path):
     assert json.loads(reply)["systemMessage"] == "asink: no .asink/agents.toml in ~/José 名前. Run asink init first."
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows folders have no such permissions")
+def test_a_folder_that_cant_be_made_is_the_one_an_error_names(tmp_path):
+    root = make_project(tmp_path, BUILDER)
+    (root / ".claude").mkdir(mode=0o500)
+    if os.access(root / ".claude", os.W_OK):
+        pytest.skip("this account can write anywhere")
+    with pytest.raises(PermissionError) as error:
+        paths._write(root, ".claude/agents/demo-builder.md", "")
+    assert error.value.filename == str(root / ".claude/agents")
+
+
 @pytest.mark.skipif(os.name != "nt", reason="only Windows won't replace or remove a read-only file")
 def test_a_read_only_copy_is_named_and_leaves_nothing_behind(tmp_path, monkeypatch, capsys):
     root = make_project(tmp_path, BUILDER)
@@ -4352,6 +4363,7 @@ UV_COMMAND = rf"C:\Users\Sam\.local\bin\uv.exe tool install --python {PYTHON} --
 def on_windows(pypi, monkeypatch):
     monkeypatch.setattr(cli.upgrade, "__defaults__", (None, True))
     monkeypatch.setattr(cli, "_find_program", lambda name: rf"C:\Users\Sam\.local\bin\{name}.exe")
+    monkeypatch.setattr(cli.sys, "base_prefix", r"C:\Python314")
     return pypi
 
 
@@ -4360,7 +4372,7 @@ def on_windows(pypi, monkeypatch):
     ("uv-receipt.toml", ["0.13.0"], UV_COMMAND.replace("@latest", "==0.13.0")),
     ("pipx_metadata.json", [], r"C:\Users\Sam\.local\bin\pipx.exe upgrade asink-cli"),  # which keeps its Python
     ("pipx_metadata.json", ["0.13.0"],  # not install --force, which can choose a Python too old for asink
-     rf"C:\Users\Sam\.local\bin\pipx.exe uninstall asink-cli{chr(10)}C:\Users\Sam\.local\bin\pipx.exe install --python {PYTHON} asink-cli==0.13.0"),
+     rf"C:\Users\Sam\.local\bin\pipx.exe uninstall asink-cli{chr(10)}C:\Users\Sam\.local\bin\pipx.exe install --python C:\Python314\python.exe asink-cli==0.13.0"),
 ])
 def test_upgrade_on_windows_changes_nothing_and_gives_the_command(on_windows, tmp_path, capsys, installed_by, args, commands):
     # There, uv and pipx left asink half removed, since they couldn't replace its Python while it ran.
@@ -4371,6 +4383,31 @@ def test_upgrade_on_windows_changes_nothing_and_gives_the_command(on_windows, tm
     assert on_windows == [] and out == ""
     assert err.startswith("asink: nothing changed, since Windows can't replace asink while it runs. To go from 0.12.0 to 0.13.0, ")
     assert err.endswith(f", then run this in cmd or PowerShell:\n\n{commands}\n")  # each on its own line, to copy
+
+
+@pytest.mark.parametrize("base, python", [
+    (r"C:\Users\Sam Lee\Python314", r'"C:\Users\Sam Lee\Python314\python.exe"'),
+    (r"C:\100%\Python314", f"3.{sys.version_info.minor}"),
+])
+def test_upgrade_on_windows_to_a_version_with_pipx_keeps_asinks_python(on_windows, tmp_path, monkeypatch, capsys, base, python):
+    # The first command removes asink, so the second mustn't need a Python that may not be there.
+    (tmp_path / "uv-receipt.toml").rename(tmp_path / "pipx_metadata.json")
+    monkeypatch.setattr(cli.sys, "base_prefix", base)
+    assert cli.main(["upgrade", "0.13.0"]) == 1
+    assert capsys.readouterr().err.endswith(f"pipx.exe install --python {python} asink-cli==0.13.0\n")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="runs cmd and PowerShell")
+@pytest.mark.parametrize("shell", ["cmd", "powershell", "pwsh"])
+@pytest.mark.parametrize("path", [r"C:\Python314\python.exe", r"C:\Users\Sam Lee\R&D (x)\it's\python.exe"])
+def test_an_argument_to_paste_arrives_whole_in_cmd_and_powershell(tmp_path, path, shell):
+    if shutil.which(shell) is None:
+        pytest.skip(f"{shell} isn't here")
+    write(tmp_path / "said.py", "import sys\nprint(sys.argv[1:])\n")
+    command = f"{paths._to_paste(sys.executable)} said.py --python {paths._argument_to_paste(path)} last"
+    typed = f"cmd /d /c {command}" if shell == "cmd" else [shell, "-NoProfile", "-Command", command]
+    ran = subprocess.run(typed, cwd=tmp_path, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    assert ran.stdout.strip() == str(["--python", path, "last"]), ran
 
 
 @pytest.mark.skipif(os.name != "nt", reason="what upgrade does when it runs on Windows")
@@ -4463,7 +4500,7 @@ def test_the_commands_upgrade_gives_run_your_pipx_in_cmd_and_powershell(on_windo
     for command in commands.splitlines():
         typed = f"cmd /d /c {command}" if shell == "cmd" else [shell, "-NoProfile", "-Command", command]
         result = UNPATCHED_RUN(typed, cwd=folder_to_use, env=env, capture_output=True, stdin=subprocess.DEVNULL)
-        ran += re.findall(r"unrecognized subcommand '(\w+)'", result.stderr.decode("utf-8", "replace"))
+        ran += re.findall(r"(?:unrecognized subcommand '|`uv )(\w+)", result.stderr.decode("utf-8", "replace"))  # uv has an upgrade of its own, which needs a project
     assert ran == (["uninstall", "install"] if args else ["upgrade"])
 
 

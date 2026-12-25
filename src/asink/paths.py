@@ -220,6 +220,13 @@ def _to_paste(path: str) -> str | None:
     return f'{path[:3]}"{path[3:]}"' if re.fullmatch(r'[A-Za-z]:\\[^"“”„%$`]+', path) else None
 
 
+def _argument_to_paste(path: str) -> str | None:
+    """A path as a program's argument, as you'd paste it into cmd or PowerShell, or None as for _to_paste. Here the quotes go around
+    all of it, since a program takes the \\" in C:\\"Sam Lee" for a quote that's part of the path."""
+    pasted = _to_paste(path)
+    return f'"{path}"' if pasted and pasted != path else pasted
+
+
 def _read(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
@@ -420,7 +427,8 @@ def _write(root: Path, rel: str, text: str, mode: int | None = None, lasting: bo
     except OSError as error:
         # Windows says only that there's no such file. 259 characters is the most it takes, unless you've turned long paths on.
         too_long = os.name == "nt" and isinstance(error, FileNotFoundError) and len(str(new)) > 259
-        raise OSError(error.errno, "This path is too long for Windows" if too_long else error.strerror, str(place)) from None
+        named = place if too_long or error.filename is None or str(error.filename) == str(new) else error.filename  # such as a folder it can't make
+        raise OSError(error.errno, "This path is too long for Windows" if too_long else error.strerror, str(named)) from None
     finally:
         if os.name == "nt":  # which won't remove a read-only file, as the new one is if yours is
             with contextlib.suppress(FileNotFoundError):
