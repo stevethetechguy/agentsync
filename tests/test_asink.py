@@ -581,8 +581,8 @@ def test_instructions_get_a_final_newline():
     *((f"[agents.x]\ndescription = 'd'\ninstructions = 'i'\n{fields}\n", rf"^\.asink/agents\.toml: \[agents\.x\]: {re.escape(message)}$") for fields, message in [
         ("can = 'edit'", 'can must be a list of words, such as ["read", "shell"]'),
         ("can = [1]", 'can must be a list of words, such as ["read", "shell"]'),
-        ("can = ['write']", 'can has "write". The words are read, edit, shell and web, and reading is always allowed.'),
-        ("can = ['a\"b']", r'can has "a\"b". The words are read, edit, shell and web, and reading is always allowed.'),
+        ("can = ['write']", 'can has "write". The words are read, edit, shell and web, and reading is always allowed. ' + source.NEWER),
+        ("can = ['a\"b']", r'can has "a\"b". The words are read, edit, shell and web, and reading is always allowed. ' + source.NEWER),
         ("readonly = true\ncan = []", "has both readonly and can. Delete the readonly line: can already sets the limits."),
         ("readonly = false\ncan = []", "has both readonly and can. Delete the readonly line: can already sets the limits."),
         ("can = []\nmcp = 'github'", 'mcp must be a list of MCP server names, such as ["github"]'),
@@ -595,7 +595,7 @@ def test_instructions_get_a_final_newline():
         *((f"{fields}mcp = {mcp}", "mcp needs can, such as can = [\"read\"]. Without it, the agent already has every MCP server you've set up.")
           for fields in ("", "readonly = false\n") for mcp in ("[]", "['github']")),
         ("model = 'haiku'", 'model must be a table of tools and models, such as model = { claude-code = "haiku", codex = "gpt-6-luna" }'),
-        ("model = { claude = 'haiku' }", "model has unknown tool 'claude'. The tools are claude-code, codex, gemini-cli, grok-build, antigravity."),
+        ("model = { claude = 'haiku' }", "model has unknown tool 'claude'. The tools are claude-code, codex, gemini-cli, grok-build, antigravity. " + source.NEWER),
         *((f"model = {{ codex = {name} }}", "model for codex must be a model name on one line")
           for name in ("1", "' '", "''", '"a\\nb"', '"a\\u001bb"', '"a\\u2028b"')),
         *((f"model = {{ claude-code = {name} }}", "model for claude-code can't start or end with a space") for name in ("' opus '", "'opus '", "' opus'")),
@@ -624,7 +624,7 @@ def test_bad_files_explain_the_problem(text, message):
     ("description = 'd'\ninstructions = 'i'\ncann = ['read']\nmcp = ['github']", "unknown field 'cann'. Did you mean can?"),
     ("description = 'd'\ninstructions = 'i'\nreadOnly = true\nmcp = ['github']", "unknown field 'readOnly'. Did you mean readonly?"),
     # Not one that's there already, or too far off.
-    *((f"description = 'd'\ninstructions = 'i'\n{key} = 'd'", f"unknown field '{key}'. The fields are description, readonly, can, mcp, model, tools, instructions.")
+    *((f"description = 'd'\ninstructions = 'i'\n{key} = 'd'", f"unknown field '{key}'. The fields are description, readonly, can, mcp, model, tools, instructions. {source.NEWER}")
       for key in ("descriptions", "prompt", "reason")),
     *((f"description = 'd'\ninstructions = 'i'\ntools = {tools}", "tools lists coding tools, such as claude-code. For what the agent can do, use can.")
       for tools in ("['Read']", "['Read', 'Bash(git *)', 'web', 'grep_search']", "['claude-code', 'edit']")),
@@ -638,6 +638,25 @@ def test_a_likely_mistake_is_one_problem_with_its_fix(fields, problem):
 def test_config_never_points_at_can(tmp_path):
     with pytest.raises(ValueError, match="unknown tool 'Read'"):
         init(tmp_path, ["Read"])
+
+
+@pytest.mark.parametrize("read, text", [
+    *((parse_agents, text) for text in ("[packages]\nx = 1", "[skills]\ncopy = true\nx = 1", *(f"[agents.x]\ndescription = 'd'\ninstructions = 'i'\n{field}" for field in (
+        "prompt = 'x'", "can = ['fly']", "tools = ['qwen-code']", "model = { qwen-code = 'x' }")))),
+    (hooks.parse_hooks, "[hooks.x]\nx = 1"), (mcp.parse_servers, "[mcp.x]\nx = 1"), (permissions.parse_permissions, "[permissions.x]\nx = 1"),
+    (permissions.parse_permissions, "[permissions.x]\nask = ['x']\npartial = ['qwen-code']"),
+])
+def test_a_name_a_newer_asink_may_know_says_to_upgrade(read, text):
+    with pytest.raises(ValueError) as error:
+        read(text)
+    assert str(error.value).endswith(" If it's from a newer asink, run asink upgrade.")
+
+
+@pytest.mark.parametrize("text", ["tools = ['qwen-code']", "tools = ['codex']\nx = 1"])
+def test_a_setting_a_newer_asink_may_know_says_to_upgrade(tmp_path, text):
+    write(tmp_path / ".asink/config.toml", text)
+    with pytest.raises(ValueError, match=re.escape(source.NEWER) + "$"):
+        source.load_config(tmp_path)
 
 
 SEVERAL = """

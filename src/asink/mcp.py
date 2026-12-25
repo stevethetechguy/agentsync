@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlsplit
 
 from .entries import _read_settings, _settings, _settings_text
 from .paths import TOOLS, _apply, _check_way, _command, _find_program, _inside, _message, _named, _short, shown, tighten
-from .source import NOT_SHOWN, SERVER, SOURCE, _read_source, _safe, check_tools, has_key, load_config, load_toml, parse_sections, random_looking
+from .source import NEWER, NOT_SHOWN, SERVER, SOURCE, _read_source, _safe, check_tools, has_key, load_config, load_toml, parse_sections, random_looking
 
 # Where each tool in config.toml keeps your MCP servers, in your home folder. Both of Grok Build's forms read .cursor/mcp.json.
 SERVER_FILES = {
@@ -115,7 +115,7 @@ def parse_servers(text: str) -> list[Server]:
             raise ValueError(f"{where}: must be a section, with fields on the lines below it")
         for key in fields:
             if key not in SERVER_FIELDS:
-                raise ValueError(f"{where}: unknown field {_safe(key, "'")}. The fields are {', '.join(SERVER_FIELDS)}.")
+                raise ValueError(f"{where}: unknown field {_safe(key, "'")}. The fields are {', '.join(SERVER_FIELDS)}. {NEWER}")
         if ("command" in fields) == ("url" in fields):
             raise ValueError(f"{where}: needs one of command, for a program on your machine, or url, for a remote server{', not both' if 'url' in fields else ''}")
         kind, others = ("command", ("bearer", "headers")) if "command" in fields else ("url", ("args", "env"))
