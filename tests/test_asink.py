@@ -294,10 +294,9 @@ def test_a_tool_without_a_model_keeps_the_sessions(tmp_path):
         "can = []\nmcp = ['github']": "keep an agent to the MCP servers it names",  # first, since no change to can fixes it
     }),
     ("codex", [], {
-        "readonly = true": "keep an agent from editing files",
-        # Not editing or the web, which can could allow, only for the next sync to stop at MCP servers.
+        **{fields: "keep an agent from editing files" for fields in ("readonly = true", "can = []", "can = ['web']", "can = ['read', 'shell']")},
         **{fields: "keep an agent off your MCP servers" for fields in (
-            "can = []", "can = ['web']", "can = ['edit']", "can = ['edit', 'shell', 'web']", "can = ['edit', 'shell', 'web']\nmcp = ['github']"
+            "can = ['edit']", "can = ['edit', 'shell', 'web']", "can = ['edit', 'shell', 'web']\nmcp = ['github']"
         )},
     }),
     ("antigravity", [], {
@@ -334,7 +333,7 @@ def test_grok_builds_copies_of_a_limited_agent_are_readonly(tmp_path):
     ("readonly = true", ["codex", "antigravity"],
      "Codex can't keep an agent from editing files, and Antigravity can't keep one off your MCP servers, so x can't be readonly there. Drop readonly."),
     ("can = ['web', 'edit']", ["codex", "claude-code"],
-     "Codex can't keep an agent off your MCP servers, so x can't be held to can = [\"edit\", \"web\"] there. "
+     "Codex can't keep an agent off your MCP servers, so x can't be held to can = [\"web\", \"edit\"] there. "
      'Leave it out with tools = ["claude-code"], or drop can.'),
     ("can = ['web']\nmcp = ['github']", ["claude-code", "grok-build"],
      "Grok Build can't keep an agent to the MCP servers it names, so x can't have mcp = [\"github\"] there. "
@@ -344,10 +343,19 @@ def test_grok_builds_copies_of_a_limited_agent_are_readonly(tmp_path):
      'Leave it out with tools = ["gemini-cli"], or drop can and mcp.'),
     ("can = []\ntools = ['gemini-cli', 'grok-build']", ["claude-code", "gemini-cli", "grok-build"],  # nor here, by the agent's own tools
      "Grok Build can't keep an agent off the web, so x can't be held to can = [] there. "
-     'Leave it out with tools = ["gemini-cli"], or drop can.'),
+     'Leave it out with tools = ["gemini-cli"], or drop can. To keep Grok Build, add "web" to can: x could then use the web in every tool.'),
     ("can = []\ntools = ['claude-code', 'gemini-cli', 'grok-build']", ["gemini-cli", "grok-build"],  # no Claude Code copy to load
      "Grok Build can't keep an agent off the web, so x can't be held to can = [] there. "
-     'Leave it out with tools = ["claude-code", "gemini-cli"], or drop can.'),
+     'Leave it out with tools = ["claude-code", "gemini-cli"], or drop can. To keep Grok Build, add "web" to can: x could then use the web in every tool.'),
+    ("can = ['read']", list(cli.TOOLS),
+     "Codex can't keep an agent from editing files, Grok Build can't keep one off the web, and Antigravity can't keep one off your MCP servers, so x can't be held to "
+     'can = ["read"] there. Leave them out with tools = ["claude-code", "gemini-cli"], or drop can. To keep Grok Build, add "web" to can: x could then use the web '
+     "in every tool. If you leave it out, Grok Build can still load x's Claude Code copy, without all its limits."),
+    ("can = ['read']", ["grok-build"],
+     "Grok Build can't keep an agent off the web, so x can't be held to can = [\"read\"] there. "
+     'To keep Grok Build, add "web" to can: x could then use the web in every tool. Or drop can.'),
+    ("can = ['read', 'shell']", ["grok-build"],  # where the web wouldn't be enough
+     "Grok Build can't let an agent edit files or run commands and still keep it off your MCP servers, so x can't be held to can = [\"read\", \"shell\"] there. Drop can."),
     ("readonly = true\nmcp = ['a_b']", ["codex", "gemini-cli", "grok-build"],
      "Codex can't keep an agent from editing files, Gemini CLI can't keep one to an MCP server with _ in its name, and Grok Build can't "
      "keep one to the MCP servers it names, so x can't be readonly with mcp = [\"a_b\"] there. Drop readonly and mcp."),
@@ -508,7 +516,11 @@ def test_instructions_get_a_final_newline():
 
 
 @pytest.mark.parametrize("text, message", [
-    ("not toml =\n", r"^\.asink/agents\.toml: Expected '='"),
+    ("not toml =\n", r"^\.asink/agents\.toml: line 1 isn't valid TOML\. Check its quotes and brackets\. Expected '=' .+\(at line 1, column 5\)$"),
+    ("x = 1\n[agents.x]\ndescription = Reviews\n", r"^\.asink/agents\.toml: line 3 isn't valid TOML\. Check its quotes and brackets\. Invalid value \(at line 3, column 15\)$"),
+    ("x = '''\n", r"^\.asink/agents\.toml: this isn't valid TOML\. Check its quotes and brackets\. Expected .+\(at end of document\)$"),
+    ("[agents.x]\n[agents.x]\n", r"^\.asink/agents\.toml: line 2 isn't valid TOML\. Cannot declare \('agents', 'x'\) twice"),  # its quotes are fine
+    ("[ghp_abcdefgh12345678]\n[ghp_abcdefgh12345678]\n", r"^\.asink/agents\.toml: line 2 isn't valid TOML\. .*A mistake \(at line 2, column \d+\), not shown"),
     ("[agents.x]\ninstructions = 'i'\n", r"\[agents\.x\]: needs description"),
     ("[agents.x]\ndescription = 'd'\n", r"\[agents\.x\]: needs instructions"),
     ("[agents.x]\ndescription = ' '\ninstructions = 'i'\n", "needs description"),
@@ -519,10 +531,10 @@ def test_instructions_get_a_final_newline():
     ("[agents.x]\ndescription = 'd'\ninstructions = 'i'\ntools = ['cursor']\n", "unknown tool 'cursor'"),
     ("[agents.x]\ndescription = 'd'\ninstructions = 'i'\ntools = []\n", "choose at least one tool"),
     *((f"[agents.x]\ndescription = 'd'\ninstructions = 'i'\n{fields}\n", rf"^\.asink/agents\.toml: \[agents\.x\]: {re.escape(message)}$") for fields, message in [
-        ("can = 'edit'", 'can must be a list of words, such as ["edit", "shell"]'),
-        ("can = [1]", 'can must be a list of words, such as ["edit", "shell"]'),
-        ("can = ['write']", 'can has "write". The words are edit, shell and web, and reading is always allowed.'),
-        ("can = ['a\"b']", r'can has "a\"b". The words are edit, shell and web, and reading is always allowed.'),
+        ("can = 'edit'", 'can must be a list of words, such as ["read", "shell"]'),
+        ("can = [1]", 'can must be a list of words, such as ["read", "shell"]'),
+        ("can = ['write']", 'can has "write". The words are read, edit, shell and web, and reading is always allowed.'),
+        ("can = ['a\"b']", r'can has "a\"b". The words are read, edit, shell and web, and reading is always allowed.'),
         ("readonly = true\ncan = []", "has both readonly and can. Use one: readonly = true, or can with the words it needs."),
         ("readonly = false\ncan = []", "has both readonly and can. Use one: readonly = true, or can with the words it needs."),
         ("can = []\nmcp = 'github'", 'mcp must be a list of MCP server names, such as ["github"]'),
@@ -532,7 +544,7 @@ def test_instructions_get_a_final_newline():
         *((f"can = []\nmcp = ['{name}']", f"\"{name}\" isn't an MCP server name asink can use. Names are letters, digits, hyphens and single underscores between them.")
           for name in ("linear tools", "a__b", "_a", "github_", "*", "a, Bash", "")),
         ("can = []\nmcp = [\"a\\nb\"]", r'"a\nb" isn' + "'t an MCP server name asink can use. Names are letters, digits, hyphens and single underscores between them."),
-        *((f"{fields}mcp = {mcp}", "mcp needs readonly or can. Without either, the agent already has every MCP server you've set up.")
+        *((f"{fields}mcp = {mcp}", "mcp needs can, such as can = [\"read\"]. Without it, the agent already has every MCP server you've set up.")
           for fields in ("", "readonly = false\n") for mcp in ("[]", "['github']")),
         ("model = 'haiku'", 'model must be a table of tools and models, such as model = { claude-code = "haiku", codex = "gpt-6-luna" }'),
         ("model = { claude = 'haiku' }", "model has unknown tool 'claude'. The tools are claude-code, codex, gemini-cli, grok-build, antigravity."),
@@ -543,7 +555,7 @@ def test_instructions_get_a_final_newline():
     ]),
     ("[mcp.github]\ncommand = 'npx'\n", r"^\.asink/agents\.toml: MCP servers can't be defined in a project, since a definition starts a program, and a cloned repository "
      r"could bring one\. Define them in \[mcp\.<name>\] sections in ~/\.asink/agents\.toml, then run asink sync --global\.$"),
-    ("[agent.x]\ndescription = 'd'\n", "unknown section 'agent'"),
+    ("[agent.x]\ndescription = 'd'\n", r"^\.asink/agents\.toml: unknown section 'agent'\. An agent starts with \[agents\.<name>\], such as \[agents\.reviewer\]\.$"),
     ("agents = 'x'\n", r"agents must be \[agents\.<name>\] sections"),
     ("[agents]\nx = 'd'\n", "must be a section"),
     ("[agents.My_Agent]\ndescription = 'd'\ninstructions = 'i'\n", "lowercase"),
@@ -556,6 +568,28 @@ def test_instructions_get_a_final_newline():
 def test_bad_files_explain_the_problem(text, message):
     with pytest.raises(ValueError, match=message):
         parse_agents(text)
+
+
+@pytest.mark.parametrize("fields, problem", [
+    ("desciption = 'd'\ninstructions = 'i'", "unknown field 'desciption'. Did you mean description?"),  # and not that it needs one
+    ("description = 'd'\nInstruction = 'i'", "unknown field 'Instruction'. Did you mean instructions?"),
+    ("description = 'd'\ninstructions = 'i'\ncann = ['read']\nmcp = ['github']", "unknown field 'cann'. Did you mean can?"),
+    ("description = 'd'\ninstructions = 'i'\nreadOnly = true\nmcp = ['github']", "unknown field 'readOnly'. Did you mean readonly?"),
+    # Not one that's there already, or too far off.
+    *((f"description = 'd'\ninstructions = 'i'\n{key} = 'd'", f"unknown field '{key}'. The fields are description, readonly, can, mcp, model, tools, instructions.")
+      for key in ("descriptions", "prompt", "reason")),
+    *((f"description = 'd'\ninstructions = 'i'\ntools = {tools}", "tools lists coding tools, such as claude-code. For what the agent can do, use can.")
+      for tools in ("['Read']", "['Read', 'Bash(git *)', 'web', 'grep_search']", "['claude-code', 'edit']")),
+])
+def test_a_likely_mistake_is_one_problem_with_its_fix(fields, problem):
+    with pytest.raises(ValueError) as error:
+        parse_agents(f"[agents.x]\n{fields}\n")
+    assert source.problems_in(error.value) == [f".asink/agents.toml: [agents.x]: {problem}"]
+
+
+def test_config_never_points_at_can(tmp_path):
+    with pytest.raises(ValueError, match="unknown tool 'Read'"):
+        init(tmp_path, ["Read"])
 
 
 SEVERAL = """
@@ -586,7 +620,7 @@ ITS_PROBLEMS = [
     "[agents.x]: model has unknown tool 'claude'.", "[agents.x]: model for codex can't start or end with a space",
     "[agents.x]: unknown tool 'cursor'.", "[agents.x]: unknown tool 'vim'.", "[agents.x]: needs instructions",
     "[agents.con]: Windows keeps that name", "[agents.con]: needs description", "[agents.con]: needs instructions", "[agents.con]: has both readonly and can.",
-    "[agents.last]: needs instructions", "[agents.last]: mcp needs readonly or can.",
+    "[agents.last]: needs instructions", "[agents.last]: mcp needs can,",
 ]
 
 
@@ -614,7 +648,7 @@ def test_problems_in_both_files_are_reported_at_once(tmp_path, monkeypatch, caps
     write(tmp_path / ".asink/agents.local.toml", "not toml")
     assert cli.main(["sync"]) == 1
     shared, local = capsys.readouterr().err.splitlines()
-    assert "agents.toml: [agents.demo-qa]: unknown field 'readOnly'" in shared and "agents.local.toml: Expected '='" in local
+    assert "agents.toml: [agents.demo-qa]: unknown field 'readOnly'" in shared and "agents.local.toml: line 1 isn't valid TOML. Check its quotes and brackets. Expected '='" in local
     write(tmp_path / ".asink/agents.toml", QA + BUILDER)
     write(tmp_path / ".asink/agents.local.toml", BUILDER + QA)
     assert cli.main(["sync"]) == 1
@@ -3953,7 +3987,7 @@ def test_antigravity_hooks_add_a_problem_to_the_edits_output(tmp_path, monkeypat
     antigravity_gives(monkeypatch, hookEventName="PostToolUse", toolCall={"name": "edit_file"}, result="Edited .asink/agents.toml.")
     reply = json.loads(run_hook(root, monkeypatch, capsys, "antigravity").out)
     assert reply == {"overwriteResult": "Edited .asink/agents.toml.\n\nasink couldn't update the agent copies: "
-                                        ".asink/agents.toml: [agents.demo-qa]: unknown field 'readOnly'. The fields are description, readonly, can, mcp, model, tools, instructions."}
+                                        ".asink/agents.toml: [agents.demo-qa]: unknown field 'readOnly'. Did you mean readonly?"}
     # An older Antigravity, which doesn't pass the output, keeps it: the next session reports the problem.
     antigravity_gives(monkeypatch, hookEventName="PostToolUse", toolCall={"name": "edit_file"})
     assert "injectSteps" in json.loads(run_hook(root, monkeypatch, capsys, "antigravity").out)

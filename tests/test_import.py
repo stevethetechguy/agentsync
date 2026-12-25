@@ -427,8 +427,16 @@ def test_only_a_sandbox_that_was_never_a_limit_starts_checked(tmp_path, mode, lo
 
 def test_codexs_read_only_sandbox_says_how_to_keep_what_was_meant(tmp_path):
     _, checked, line = one(tmp_path, ".codex/agents/reviewer.toml", codex(fields='sandbox_mode = "read-only"'))
-    says = 'sandbox_mode = "read-only" does nothing in Codex today, and would go. For that limit, give it readonly = true in .asink/agents.toml; from '
+    says = 'sandbox_mode = "read-only" does nothing in Codex today, and would go. For that limit, give it can = ["read"] in .asink/agents.toml; from '
     assert not checked and says in line
+
+
+@pytest.mark.parametrize("fields, line", [("tools: Read", 'can = ["read"]'), ("tools: Read, Bash", 'can = ["read", "shell"]')])
+def test_an_agents_limits_are_written_as_the_docs_teach_them(tmp_path, monkeypatch, asked, fields, line):
+    root = project(tmp_path, {CLAUDE: md(fields=fields)})
+    monkeypatch.chdir(root)
+    assert cli.main(["import"]) == 0
+    assert line in (root / ".asink/agents.toml").read_text().splitlines()
 
 
 @pytest.mark.parametrize("fields, says", [

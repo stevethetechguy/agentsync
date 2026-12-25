@@ -223,11 +223,14 @@ def _check_limits(agents: list[Agent], tools: list[str]) -> Iterator[str]:
         if only_mcp:
             limit, drop = f"have {servers}", "drop mcp"
         else:
-            limit = "be readonly" if agent.readonly else f"be held to can = {json.dumps(agent.can)}"
+            limit = "be readonly" if agent.readonly else f"be held to can = {json.dumps(agent.written)}"
             limit += f" with {servers}" if agent.mcp else ""
             drop = f"drop {'readonly' if agent.readonly else 'can'}{'' if agent.mcp is None else ' and mcp'}"  # mcp needs one of them
         rest = [tool for tool in dict.fromkeys(agent.tools or tools) if not _unmet(tool, agent)]
         fix = f"Leave {'it' if len(unmet) == 1 else 'them'} out with tools = {json.dumps(rest)}, or {drop}." if rest else f"{drop.capitalize()}."
+        if unmet.get("grok-build") == ["no web"]:  # so with the web, it could enforce the rest
+            web = f'To keep Grok Build, add "web" to can: {agent.name} could then use the web in every tool.'
+            fix = f"{fix} {web}" if rest else f"{web} Or {drop}."  # what keeps a limit first
         if "grok-build" in unmet and "claude-code" in rest and "claude-code" in tools:  # it reads .claude/agents/ too
             fix += f" If you leave it out, Grok Build can still load {agent.name}'s Claude Code copy, without all its limits."
         yield f"{LOCAL_SOURCE if agent.local else SOURCE}: [agents.{agent.name}]: {reason}, so {agent.name} can't {limit} there. {fix}"

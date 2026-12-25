@@ -262,7 +262,7 @@ def _convert(tool: str, fmt: str, stem: str, where: str, data: bytes, tools: lis
         if key in HARMLESS[fmt] or fmt == "codex" and key == "sandbox_mode" and fields[key] in LOOSE_SANDBOXES:
             without.append(shown)
         elif key == "sandbox_mode" and fmt == "codex" and fields[key] == "read-only":
-            changes.append(f'sandbox_mode = "read-only" does nothing in Codex today, and would go. For that limit, give it readonly = true in {SOURCE}')
+            changes.append(f'sandbox_mode = "read-only" does nothing in Codex today, and would go. For that limit, give it can = ["read"] in {SOURCE}')
         elif key in IGNORED.get(fmt, ()):
             changes.append(f"{shown} does nothing in {TOOLS[tool][0]} today, and would go")
         else:
@@ -352,7 +352,7 @@ def _limits(fmt: str, value: str | list[str], tools: list[str]) -> tuple[tuple[s
 
 def _section(agent: Agent) -> str:
     """An agent's section in agents.toml."""
-    fields = {"can": agent.can, "mcp": agent.mcp or None, "tools": agent.tools or None}
+    fields = {"can": None if agent.can is None else ["read", *agent.can], "mcp": agent.mcp or None, "tools": agent.tools or None}
     lines = [f"[agents.{agent.name}]", f"description = {_string(agent.description)}", *(["readonly = true"] if agent.readonly else [])]
     lines += [f"{key} = {json.dumps(value)}" for key, value in fields.items() if value is not None]
     if agent.model:

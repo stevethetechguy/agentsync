@@ -134,6 +134,10 @@ def hidden_characters(text: str, where: str) -> Iterator[str]:
         found = HIDDEN.search(text, start)
 
 
+class NotTOML(ValueError):
+    """What Python's reader says is wrong with TOML."""
+
+
 def toml_reason(error: Exception) -> str:
     """What's wrong with TOML, which can name a key you wrote twice. If that looks like a secret, only where it is."""
     reason = _reason(error)
@@ -152,10 +156,24 @@ def load_toml(text: str, parse_float: Callable[[str], object] = float) -> dict:
             raise ValueError(f"a key or [header] has more than {MOST_PARTS} parts with dots between them (at line {number})")
     try:
         return tomllib.loads(text, parse_float=parse_float)
-    except (tomllib.TOMLDecodeError, RecursionError) as error:
+    except tomllib.TOMLDecodeError as error:
+        raise NotTOML(toml_reason(error)) from None
+    except RecursionError as error:
         raise ValueError(toml_reason(error)) from None
     except ValueError:  # Python's own, for a whole number of over 4,300 digits
         raise ValueError("a number is too long") from None
+
+
+def load_own(text: str, filename: str) -> dict:
+    """The TOML of one of asink's own files, or an error that names the file, and says which line is wrong before Python's reason."""
+    try:
+        return load_toml(text)
+    except NotTOML as error:
+        reason, line = str(error), re.search(r"\(at (line \d+)", str(error))
+        hint = "" if reason.startswith(("Cannot", "Duplicate")) else "Check its quotes and brackets. "  # those are for a name that's there twice
+        raise ValueError(f"{filename}: {line[1] if line else 'this'} isn't valid TOML. {hint}{reason[0].upper()}{reason[1:]}") from None
+    except ValueError as error:
+        raise ValueError(f"{filename}: {error}") from None
 
 
 # Problems, which are reported together.
@@ -197,6 +215,7 @@ class Agent:
     can: tuple[str, ...] | None = None  # the WORDS it lists, or None without can
     mcp: tuple[str, ...] | None = None  # MCP servers' names, or None without mcp
     model: dict[str, str] = field(default_factory=dict)  # by tool
+    written: tuple[str, ...] = field(default=(), compare=False)  # can as you wrote it, for messages
 
     @property
     def limited(self) -> bool:
@@ -212,10 +231,14 @@ def parse_sections(text: str, filename: str) -> dict:
     text = text.replace("\r\n", "\n")
     if CONFLICT_MARKER.search(text):
         raise ValueError(f"{filename}: has merge conflict markers. Resolve the conflict, then run asink sync.")
-    try:
-        return load_toml(text)
-    except ValueError as error:
-        raise ValueError(f"{filename}: {error}") from None
+    return load_own(text, filename)
+
+
+def _near(name: str, names: list[str]) -> str | None:
+    """The one of names that this is probably a typo of."""
+    import difflib  # only here, since asink hook loads this module before every shell command
+
+    return next(iter(difflib.get_close_matches(_short(name).lower(), names, 1, 0.8)), None)
 
 
 def parse_agents(text: str, filename: str = SOURCE, local: bool = False, home: bool = False) -> list[Agent]:
@@ -236,7 +259,7 @@ def parse_agents(text: str, filename: str = SOURCE, local: bool = False, home: b
             name, fields["description"], readonly, instructions, local, tuple(fields.get("tools", ())),
             can=tuple(word for word in WORDS if word in fields["can"]) if "can" in fields else None,
             mcp=tuple(dict.fromkeys(fields["mcp"])) if "mcp" in fields else None,
-            model=fields.get("model", {}),
+            model=fields.get("model", {}), written=tuple(dict.fromkeys(fields.get("can", ()))),
         ))
     return agents
 
@@ -263,6 +286,8 @@ def _problems(data: dict, filename: str, local: bool, home: bool) -> Iterator[st
                 f"{filename}: permissions can't be set in a project, since a cloned repository could allow its own code to run without asking you. "
                 "Set them in [permissions.<name>] sections in ~/.asink/agents.toml, then run asink sync --global."
             )
+        elif key != "agents" and _near(key, ["agents"]):
+            yield f"{filename}: unknown section {_safe(key, "'")}. An agent starts with [agents.<name>], such as [agents.reviewer]."
         elif key != "agents":
             yield (
                 f"{filename}: unknown section {_safe(key, "'")}. Agents go in [agents.<name>] sections, [skills] turns on copying skills, "
@@ -281,8 +306,12 @@ def _problems(data: dict, filename: str, local: bool, home: bool) -> Iterator[st
         if not isinstance(fields, dict):
             yield f"{where}: must be a section, with fields on the lines below it"
             continue
+        missing, meant = [key for key in FIELDS if key not in fields], set()
         for key, value in fields.items():
-            if key not in FIELDS:
+            if key not in FIELDS and (near := _near(key, missing)):
+                meant.add(near)
+                yield f"{where}: unknown field {_safe(key, "'")}. Did you mean {near}?"
+            elif key not in FIELDS:
                 yield f"{where}: unknown field {_safe(key, "'")}. The fields are {', '.join(FIELDS)}."
             elif key in FIELD_CHECKS:
                 yield from FIELD_CHECKS[key](value, where)
@@ -291,12 +320,12 @@ def _problems(data: dict, filename: str, local: bool, home: bool) -> Iterator[st
             elif FIELDS[key] is str:
                 yield from (f"{where}: {problem}" for problem in hidden_characters(value, f" of {key}"))
         for key in REQUIRED:
-            if isinstance(value := fields.get(key, ""), str) and not value.strip():
+            if key not in meant and isinstance(value := fields.get(key, ""), str) and not value.strip():
                 yield f"{where}: needs {key}"
         if "readonly" in fields and "can" in fields:
             yield f"{where}: has both readonly and can. Use one: readonly = true, or can with the words it needs."
-        if "mcp" in fields and fields.get("readonly", False) is False and "can" not in fields:
-            yield f"{where}: mcp needs readonly or can. Without either, the agent already has every MCP server you've set up."
+        if "mcp" in fields and fields.get("readonly", False) is False and "can" not in fields and not meant & {"readonly", "can"}:
+            yield f"{where}: mcp needs can, such as can = [\"read\"]. Without it, the agent already has every MCP server you've set up."
 
 
 def _check_skills(skills: object, filename: str, local: bool) -> Iterator[str]:
@@ -312,11 +341,11 @@ def _check_skills(skills: object, filename: str, local: bool) -> Iterator[str]:
 
 def _check_can(can: object, where: str) -> Iterator[str]:
     if not isinstance(can, list) or not all(isinstance(word, str) for word in can):
-        yield f'{where}: can must be a list of words, such as ["edit", "shell"]'
+        yield f'{where}: can must be a list of words, such as ["read", "shell"]'
         return
     for word in dict.fromkeys(can):
         if word not in (*WORDS, "read"):  # read is what every agent can do, so listing it changes nothing
-            yield f"{where}: can has {_safe(word, '"')}. The words are edit, shell and web, and reading is always allowed."
+            yield f"{where}: can has {_safe(word, '"')}. The words are read, edit, shell and web, and reading is always allowed."
 
 
 def _check_mcp(mcp: object, where: str) -> Iterator[str]:
@@ -363,7 +392,20 @@ def _check_tools(tools: object, where: str) -> Iterator[str]:
         yield f"{where}: choose at least one tool"
 
 
-FIELD_CHECKS = {"can": _check_can, "mcp": _check_mcp, "model": _check_model, "tools": _check_tools}
+def _check_agents_tools(tools: object, where: str) -> Iterator[str]:
+    """_check_tools, with one problem for all that belongs in can, such as Read and Bash."""
+    if isinstance(tools, list) and all(isinstance(tool, str) for tool in tools):
+        abilities = {name.casefold() for grants in GRANTS.values() for word in ("read", *WORDS) for name in (word, *grants[word])}
+        rest = [tool for tool in tools if tool.partition("(")[0].casefold() not in abilities]  # Bash(git *) too
+        if len(rest) < len(tools):
+            yield f"{where}: tools lists coding tools, such as claude-code. For what the agent can do, use can."
+            if not rest:
+                return
+        tools = rest
+    yield from _check_tools(tools, where)
+
+
+FIELD_CHECKS = {"can": _check_can, "mcp": _check_mcp, "model": _check_model, "tools": _check_agents_tools}
 
 
 def read_agents(root: Path, local: bool = False, missing_ok: bool = False) -> list[Agent]:
@@ -400,10 +442,7 @@ def load_config(root: Path, missing_ok: bool = False) -> list[str]:
         if missing_ok:
             return list(TOOLS)
         raise ValueError(f"no {CONFIG} in {_from_home(root)}. Run {_command(root, 'init')} to choose your tools.")
-    try:
-        settings = load_toml(text.replace("\r\n", "\n"))
-    except ValueError as error:
-        raise ValueError(f"{CONFIG}: {error}") from None
+    settings = load_own(text.replace("\r\n", "\n"), CONFIG)
     for key in settings:
         if key != "tools":
             raise ValueError(f"{CONFIG}: unknown setting {_safe(key, "'")}. The only setting is tools.")
@@ -465,7 +504,7 @@ GRANTS = {
 # What an agent's limits can ask of a tool: whether this agent's do, and how an error says a tool can't.
 # "one" stands for the agent. The last two come from mcp, and the others from readonly or can.
 ASKS: dict[str, tuple[Callable[[Agent], bool], str]] = {
-    "readonly": (lambda agent: agent.readonly, "keep {one} from editing files"),
+    "no edits": (lambda agent: agent.readonly or agent.can is not None and "edit" not in agent.can, "keep {one} from editing files"),
     "edits or commands, but no MCP": (
         lambda agent: bool({"edit", "shell"} & set(agent.can or ())), "let {one} edit files or run commands and still keep it off your MCP servers"
     ),
@@ -480,8 +519,8 @@ MCP_ASKS = ("some MCP", "MCP with _")
 # gives a tool's first gap, so those that no change to can would fix come first.
 LIMITS = {
     "claude-code": (),
-    # It can't withhold edits or the web either, but no agent with can gets past MCP servers.
-    "codex": ("readonly", "no MCP"),
+    # It can't withhold the web either, but no agent with limits gets past MCP servers.
+    "codex": ("no edits", "no MCP"),
     # It reads mcp_github_x_* as the server github, so it can't be given a server named github_x.
     "gemini-cli": ("MCP with _",),
     # Its one limit, readonly, refuses edits, commands and MCP servers together, and leaves the web on.
