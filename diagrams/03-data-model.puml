@@ -59,6 +59,7 @@ enum "Word (0.16.0)" as Word {
   edit
   shell
   web
+  agents (1.0.0)
 }
 
 class "ServerName (0.16.0)" as ServerName {
