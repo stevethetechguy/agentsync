@@ -671,7 +671,8 @@ def test_config_never_points_at_can(tmp_path):
     (hooks.parse_hooks, "[hooks.x]\nevent = 'before-tool'\nactions = ['edit']"), (mcp.parse_servers, "[mcp.x]\nx = 1"), (permissions.parse_permissions, "[permissions.x]\nx = 1"),
     (permissions.parse_permissions, "[permissions.x]\nask = ['x']\npartial = ['qwen-code']"),
 ])
-def test_a_name_a_newer_asink_may_know_says_to_upgrade(read, text):
+def test_a_name_a_newer_asink_may_know_says_to_upgrade(monkeypatch, read, text):
+    monkeypatch.setattr(hooks, "WINDOWS", False)  # where a hook is refused before its fields are read
     with pytest.raises(ValueError) as error:
         read(text)
     assert str(error.value).endswith(" If it's from a newer asink, run asink upgrade.")
